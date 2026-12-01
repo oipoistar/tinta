@@ -81,6 +81,7 @@ class BandRaster {
 public:
     bool init(UINT width) {
         width_ = width;
+        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
         return SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
                                           IID_PPV_ARGS(&wic_))) &&
                SUCCEEDED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, d2d_.GetAddressOf())) &&

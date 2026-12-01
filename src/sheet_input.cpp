@@ -1080,7 +1080,7 @@ void addFileCards(App& app, SheetDoc& doc, const std::vector<std::wstring>& file
         SheetCard& c = card(app, doc, doc.model.nodes.back());
         if (c.kind == SheetCard::Kind::Image) {
             IWICBitmapDecoder* decoder = nullptr;
-            if (app.wicFactory && SUCCEEDED(app.wicFactory->CreateDecoderFromFilename(usable[k].c_str(), nullptr, GENERIC_READ,
+            if (ensureWic(app) && SUCCEEDED(app.wicFactory->CreateDecoderFromFilename(usable[k].c_str(), nullptr, GENERIC_READ,
                                                                                    WICDecodeMetadataCacheOnDemand, &decoder))) {
                 IWICBitmapFrameDecode* frame = nullptr;
                 UINT w = 0, h = 0;

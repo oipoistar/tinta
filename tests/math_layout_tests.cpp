@@ -233,6 +233,7 @@ bool rasterize(const std::vector<MathBoxPtr>& boxes, const wchar_t* path = nullp
         width = std::max(width, static_cast<UINT>(std::ceil(mathBoxWidth(box))) + 32);
         height += static_cast<UINT>(std::ceil(mathBoxHeight(box))) + 24;
     }
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     ComPtr<IWICImagingFactory> wic;
     ComPtr<ID2D1Factory> d2d;
     if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,

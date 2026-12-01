@@ -11,6 +11,7 @@
 #include <shlobj.h>
 
 #include <d3d11.h>
+#include <dwmapi.h>
 
 #include <fstream>
 #include <sstream>
@@ -54,10 +55,13 @@
 #include "search_panel.h"
 #include "sheet_ui.h"
 #include "zotero.h"
+#include "command_line.h"
 #include <dbghelp.h>
 #pragma comment(lib, "dbghelp.lib")
 
 static App* g_app = nullptr;
+// WinMain has made the window's first render target (see WM_SIZE)
+static bool g_firstTargetMade = false;
 
 // Software target creation initializes a process-wide rasterizer. Do that
 // alongside settings/window/font setup, on a private factory: neither the
@@ -74,18 +78,13 @@ public:
         started = true;
         try {
             worker = std::thread([] {
-                const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-                if (FAILED(com)) return;
-                {
-                    Microsoft::WRL::ComPtr<ID2D1Factory> factory;
-                    if (SUCCEEDED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, factory.GetAddressOf()))) {
-                        const auto props = D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE,
-                            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
-                        Microsoft::WRL::ComPtr<ID2D1DCRenderTarget> target;
-                        factory->CreateDCRenderTarget(&props, target.GetAddressOf());
-                    }
+                Microsoft::WRL::ComPtr<ID2D1Factory> factory;
+                if (SUCCEEDED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, factory.GetAddressOf()))) {
+                    const auto props = D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+                        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+                    Microsoft::WRL::ComPtr<ID2D1DCRenderTarget> target;
+                    factory->CreateDCRenderTarget(&props, target.GetAddressOf());
                 }
-                CoUninitialize();
             });
         } catch (...) {
             // Thread creation is optional; it must not prevent opening a file.
@@ -1463,17 +1462,24 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     app->printSaved.height = HIWORD(lParam);
                     closePrintPreview(*app, hwnd);
                 }
-                app->width = LOWORD(lParam);
-                app->height = HIWORD(lParam);
-                app->clearEditorLineLayoutCache();
+                const int newWidth = LOWORD(lParam);
+                const int newHeight = HIWORD(lParam);
+                const bool sizeChanged = (newWidth != app->width || newHeight != app->height);
+                app->width = newWidth;
+                app->height = newHeight;
+                if (sizeChanged) app->clearEditorLineLayoutCache();
                 // Resize the target in place: device resources (image and
-                // diagram bitmaps) stay valid, unlike a full recreation
-                if (!app->renderTarget ||
-                    FAILED(app->renderTarget->Resize(
-                        D2D1::SizeU(app->width, app->height)))) {
+                // diagram bitmaps) stay valid, unlike a full recreation.
+                // During startup ShowWindow may send WM_SIZE before the first
+                // render target is created; leave initial creation to WinMain.
+                // After that a window without a target lost it (a driver
+                // reset, a remote session coming back) and gets one here
+                if (app->renderTarget
+                        ? FAILED(app->renderTarget->Resize(D2D1::SizeU(app->width, app->height)))
+                        : g_firstTargetMade) {
                     createRenderTarget(*app);
                 }
-                app->layoutDirty = true;
+                if (sizeChanged) app->layoutDirty = true;
                 InvalidateRect(hwnd, nullptr, FALSE);
             }
             return 0;
@@ -2025,21 +2031,117 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
 
     auto startupStart = Clock::now();
 
-    SoftwareRenderWarmup softwareWarmup;
-    // Most launches with an existing window only hand it a file. Leave
-    // those alone; start below if this launch actually needs its own window.
-    if (!FindWindowW(L"Tinta", nullptr)) softwareWarmup.start();
+    // Parse command line first so a second-instance plain file launch can hand
+    // off via WM_COPYDATA immediately without initializing App, themes, i18n,
+    // full settings, or Direct2D/WARP.
+    std::string inputFile;
+    bool lightMode = false;
+    bool showStatsArg = false;
+    bool forceTabStripArg = false;
+    bool forceRegister = false;
+    bool cascadeWindow = false;   // offset from the saved position (new-file windows)
+    bool startInEditMode = false; // open straight into the editor
+    bool quickNote = false;       // Ctrl+N: untitled buffer, no backing file
+    std::wstring printPagesDir;   // debug: render print pages as PNGs and exit
+    std::wstring exportHtmlPath;  // debug: write the HTML export and exit
+    std::wstring exportDocxPath;  // debug: write the DOCX export and exit
+    std::wstring exportPdfPath;   // debug: write the PDF export and exit
+    int posX = 0, posY = 0;       // --pos: spawn position (tab drag-out)
+    bool hasPos = false;
 
-    App app;
+    const std::vector<std::wstring> argv = splitCommandLine(GetCommandLineW());
+    const int argc = (int)argv.size();
+    for (int i = 1; i < argc; i++) {
+        const std::wstring& arg = argv[i];
+        if (arg == L"-l" || arg == L"--light") {
+            lightMode = true;
+        } else if (arg == L"-s" || arg == L"--stats") {
+            showStatsArg = true;
+        } else if (arg == L"/register" || arg == L"--register") {
+            forceRegister = true;
+        } else if (arg == L"--cascade") {
+            cascadeWindow = true;
+        } else if (arg == L"--tabbed") {
+            // Drag-out satellites keep the tab row even with one tab
+            forceTabStripArg = true;
+        } else if (arg == L"--edit") {
+            startInEditMode = true;
+        } else if (arg == L"--new") {
+            quickNote = true;
+        } else if (arg == L"--printpages" && i + 1 < argc) {
+            printPagesDir = argv[++i];
+        } else if (arg == L"--exporthtml" && i + 1 < argc) {
+            exportHtmlPath = argv[++i];
+        } else if (arg == L"--exportdocx" && i + 1 < argc) {
+            exportDocxPath = argv[++i];
+        } else if (arg == L"--exportpdf" && i + 1 < argc) {
+            exportPdfPath = argv[++i];
+        } else if (arg == L"--pos" && i + 2 < argc) {
+            // Drag-out spawn: place the new window at the drop point
+            posX = _wtoi(argv[++i].c_str());
+            posY = _wtoi(argv[++i].c_str());
+            hasPos = true;
+        } else if (arg.empty() || (arg[0] != L'-' && arg[0] != L'/')) {
+            int len = WideCharToMultiByte(CP_UTF8, 0, arg.c_str(), -1, nullptr, 0, nullptr, nullptr);
+            inputFile.clear();
+            if (len > 1) {
+                inputFile.resize(len - 1);
+                WideCharToMultiByte(CP_UTF8, 0, arg.c_str(), -1, &inputFile[0], len, nullptr, nullptr);
+            }
+        }
+    }
+
+    // Fast single-instance handoff: a plain file launch joins the existing
+    // window as a new tab (Win11 Notepad model) in ~2-3 ms before any
+    // theme/i18n/Direct2D setup runs.
+    HWND existingWindow = FindWindowW(L"Tinta", nullptr);
+    if (existingWindow && !inputFile.empty() && !quickNote && !cascadeWindow &&
+        !forceRegister && printPagesDir.empty() && exportHtmlPath.empty() &&
+        exportDocxPath.empty() && exportPdfPath.empty() &&
+        fastReadOpenInTabs()) {
+        std::wstring full = absoluteFilePath(inputFile);
+        if (!full.empty()) inputFile = toUtf8(full);
+        COPYDATASTRUCT data;
+        data.dwData = 1;
+        data.cbData = (DWORD)inputFile.size() + 1;
+        data.lpData = (void*)inputFile.c_str();
+        SendMessageW(existingWindow, WM_COPYDATA, 0, (LPARAM)&data);
+        if (IsIconic(existingWindow)) ShowWindow(existingWindow, SW_RESTORE);
+        SetForegroundWindow(existingWindow);
+        return 0;
+    }
+
+    SoftwareRenderWarmup softwareWarmup;
+    // Start WARP software warm-up immediately when this launch owns a window.
+    if (!forceRegister) softwareWarmup.start();
+
+    // Skip compiling Midnight CSS in App's constructor; the real startup theme
+    // is selected from savedSettings immediately below.
+    App app{App::SkipDefaultTheme{}};
+    app.showStats = showStatsArg;
+    app.forceTabStrip = forceTabStripArg;
     auto t0 = startupStart;
     g_app = &app;
 
-    // Load user themes before settings: saved theme indices may point at them
-    loadCustomThemes();
+    // Load saved settings first so we can defer scanning custom user themes
+    // when the active theme is one of the built-ins.
+    Settings savedSettings = loadSettings();
+
+    // A choice that is not certainly a built-in theme (themeChoiceIsBuiltin)
+    // has the user's themes loaded before one is chosen
+    auto isBuiltinThemeChoice = [](const std::string& name, int idx) {
+        return themeChoiceIsBuiltin(name, idx);
+    };
+    const bool needsCustomThemesEarly = forceRegister ||
+        !isBuiltinThemeChoice(savedSettings.themeName, savedSettings.themeIndex) ||
+        (savedSettings.followSystemTheme &&
+         (!isBuiltinThemeChoice(savedSettings.lightThemeName, savedSettings.lightThemeIndex) ||
+          !isBuiltinThemeChoice(savedSettings.darkThemeName, savedSettings.darkThemeIndex)));
+    if (needsCustomThemesEarly) {
+        loadCustomThemes();
+    }
     loadLanguageOverrides();
 
-    // Load saved settings
-    Settings savedSettings = loadSettings();
     app.followSystemTheme = savedSettings.followSystemTheme;
 
     // Update check state (the timer arms after the window exists)
@@ -2102,96 +2204,32 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
     app.keyOverrides = savedSettings.keyOverrides;
     applyKeymap(app, savedSettings);
 
-    // Parse command line
-    std::string inputFile;
-    bool lightMode = false;
-    bool forceRegister = false;
-    bool cascadeWindow = false;   // offset from the saved position (new-file windows)
-    bool startInEditMode = false; // open straight into the editor
-    bool quickNote = false;       // Ctrl+N: untitled buffer, no backing file
-    std::wstring printPagesDir;   // debug: render print pages as PNGs and exit
-    std::wstring exportHtmlPath;  // debug: write the HTML export and exit
-    std::wstring exportDocxPath;  // debug: write the DOCX export and exit
-    std::wstring exportPdfPath;   // debug: write the PDF export and exit
-    int posX = 0, posY = 0;       // --pos: spawn position (tab drag-out)
-    bool hasPos = false;
-
-    int argc;
-    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    for (int i = 1; i < argc; i++) {
-        std::wstring arg = argv[i];
-        if (arg == L"-l" || arg == L"--light") {
-            lightMode = true;
-        } else if (arg == L"-s" || arg == L"--stats") {
-            app.showStats = true;
-        } else if (arg == L"/register" || arg == L"--register") {
-            forceRegister = true;
-        } else if (arg == L"--cascade") {
-            cascadeWindow = true;
-        } else if (arg == L"--tabbed") {
-            // Drag-out satellites keep the tab row even with one tab
-            app.forceTabStrip = true;
-        } else if (arg == L"--edit") {
-            startInEditMode = true;
-        } else if (arg == L"--new") {
-            quickNote = true;
-        } else if (arg == L"--printpages" && i + 1 < argc) {
-            printPagesDir = argv[++i];
-        } else if (arg == L"--exporthtml" && i + 1 < argc) {
-            exportHtmlPath = argv[++i];
-        } else if (arg == L"--exportdocx" && i + 1 < argc) {
-            exportDocxPath = argv[++i];
-        } else if (arg == L"--exportpdf" && i + 1 < argc) {
-            exportPdfPath = argv[++i];
-        } else if (arg == L"--pos" && i + 2 < argc) {
-            // Drag-out spawn: place the new window at the drop point
-            posX = _wtoi(argv[++i]);
-            posY = _wtoi(argv[++i]);
-            hasPos = true;
-        } else if (arg[0] != L'-' && arg[0] != L'/') {
-            // Convert to UTF-8
-            int len = WideCharToMultiByte(CP_UTF8, 0, arg.c_str(), -1, nullptr, 0, nullptr, nullptr);
-            inputFile.resize(len - 1);
-            WideCharToMultiByte(CP_UTF8, 0, arg.c_str(), -1, &inputFile[0], len, nullptr, nullptr);
-        }
-    }
-    LocalFree(argv);
-
     // Relative paths resolve against the launch folder, then the process
     // leaves it: Explorer starts Tinta inside the document's folder, and
     // Windows will not delete or rename a folder that a running process
-    // works in (#253)
+    // works in (#253). Save launchDir cheaply so syntax.md is only resolved
+    // when the bare-launch fallback branch actually runs.
+    wchar_t launchDirBuf[MAX_PATH]{};
+    DWORD launchDirLen = GetCurrentDirectoryW(MAX_PATH, launchDirBuf);
+    const std::wstring launchDir = (launchDirLen > 0 && launchDirLen < MAX_PATH)
+        ? std::wstring(launchDirBuf, launchDirLen) : std::wstring();
     auto resolveArgument = [](const std::wstring& path) {
         std::wstring full = path.empty() ? std::wstring() : absoluteFilePath(toUtf8(path));
         return full.empty() ? path : full;
     };
-    inputFile = toUtf8(resolveArgument(toWide(inputFile)));
-    printPagesDir = resolveArgument(printPagesDir);
-    exportHtmlPath = resolveArgument(exportHtmlPath);
-    exportDocxPath = resolveArgument(exportDocxPath);
-    exportPdfPath = resolveArgument(exportPdfPath);
-    const std::string tutorialFile = toUtf8(resolveArgument(L"syntax.md"));
+    if (!inputFile.empty()) inputFile = toUtf8(resolveArgument(toWide(inputFile)));
+    if (!printPagesDir.empty()) printPagesDir = resolveArgument(printPagesDir);
+    if (!exportHtmlPath.empty()) exportHtmlPath = resolveArgument(exportHtmlPath);
+    if (!exportDocxPath.empty()) exportDocxPath = resolveArgument(exportDocxPath);
+    if (!exportPdfPath.empty()) exportPdfPath = resolveArgument(exportPdfPath);
     parkWorkingDirectory();
 
-    // Single instance: a plain file launch joins the existing window as a
-    // new tab (Win11 Notepad model). --new/--cascade windows and the
-    // openInTabs=false setting keep the one-window-per-document behavior.
-    if (!inputFile.empty() && !quickNote && !cascadeWindow &&
-        printPagesDir.empty() && exportHtmlPath.empty() &&
-        exportDocxPath.empty() && exportPdfPath.empty() &&
-        savedSettings.openInTabs) {
-        HWND existing = FindWindowW(L"Tinta", nullptr);
-        if (existing) {
-            // inputFile is absolute by now: the receiving window has its
-            // own working directory
-            COPYDATASTRUCT data;
-            data.dwData = 1;
-            data.cbData = (DWORD)inputFile.size() + 1;
-            data.lpData = (void*)inputFile.c_str();
-            SendMessageW(existing, WM_COPYDATA, 0, (LPARAM)&data);
-            if (IsIconic(existing)) ShowWindow(existing, SW_RESTORE);
-            SetForegroundWindow(existing);
-            return 0;
+    // Apply per-document saved zoom before creating text formats so we never
+    // build ~38 IDWriteTextFormat objects twice when a document has custom zoom.
+    if (!startInEditMode && !inputFile.empty()) {
+        float docZoom = findReadingZoom(savedSettings, inputFile);
+        if (docZoom > 0.0f && fabsf(docZoom - app.zoomFactor) > 0.01f) {
+            app.zoomFactor = docZoom;
         }
     }
 
@@ -2212,8 +2250,6 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
 
     // Ask about file association on first run
     askAndRegisterFileAssociation(savedSettings);
-
-    softwareWarmup.start();
 
     if (lightMode) {
         app.currentThemeIndex = 0;  // Paper (first light theme)
@@ -2307,7 +2343,11 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         return 1;
     }
 
-    // Create text formats and typography
+    // Create text formats and typography (defer secondary overlay/editor
+    // formats until after Frame 1 unless launching straight into the editor).
+    // A pinned contents panel is drawn with them in the first frame
+    app.deferSecondaryFormats = !startInEditMode && !quickNote &&
+        app.openMode == OPEN_READING && !app.showStats && !app.tocPinned;
     updateTextFormats(app);
     createTypography(app);
 
@@ -2317,26 +2357,16 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
     app.width = rc.right - rc.left;
     app.height = rc.bottom - rc.top;
 
-    // Create render target
-    t0 = Clock::now();
-    softwareWarmup.wait();
-    if (!createRenderTarget(app)) {
-        MessageBoxW(nullptr, tr(app, "error.render_target_failed"),
-                   tr(app, "error.title"), MB_OK);
-        return 1;
-    }
-    app.metrics.renderTargetUs = usElapsed(t0);
-
     // Load document
     t0 = Clock::now();
 
-    auto loadDocumentContent = [&](const std::string& content, std::string_view path) {
+    auto loadDocumentContent = [&](std::string content, std::string_view path) {
         auto result = parseDocument(app.parser, content, path);
         if (result.success) {
             app.root = result.root;
             app.parseTimeUs = result.parseTimeUs;
             // Review annotations derive from the raw source (#126)
-            app.sourceText = content;
+            app.sourceText = std::move(content);
             for (const auto& e : app.root->children)
                 if (e->type == ElementType::Properties) observeFrontmatter(app, e->properties);
             annotationsParseSource(app);
@@ -2345,13 +2375,46 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
     };
 
     auto loadFile = [&](const std::string& path) -> bool {
-        // Use wide string path for ifstream to support non-ASCII paths (MSVC extension)
+        // Direct Win32 ReadFile into a single pre-sized buffer + in-place CRLF
+        // normalization (matches text-mode ifstream without extra copies).
         std::wstring widePath = toWide(path);
-        std::ifstream file(widePath);
-        if (!file) return false;
-        std::stringstream buffer;
-        buffer << file.rdbuf();
-        return loadDocumentContent(buffer.str(), path);
+        HANDLE h = CreateFileW(widePath.c_str(), GENERIC_READ,
+                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                               nullptr, OPEN_EXISTING,
+                               FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN,
+                               nullptr);
+        if (h == INVALID_HANDLE_VALUE) return false;
+        LARGE_INTEGER fileSize{};
+        if (!GetFileSizeEx(h, &fileSize) || fileSize.QuadPart < 0) {
+            CloseHandle(h);
+            return false;
+        }
+        const size_t total = static_cast<size_t>(fileSize.QuadPart);
+        std::string content(total, '\0');
+        size_t got = 0;
+        while (got < total) {
+            DWORD chunk = 0;
+            const DWORD want = static_cast<DWORD>(std::min<size_t>(total - got, 1u << 22));
+            if (!ReadFile(h, content.data() + got, want, &chunk, nullptr) || chunk == 0) break;
+            got += chunk;
+        }
+        CloseHandle(h);
+        // As a text-mode stream reads it, which is how every other way of
+        // opening a file reads it: Ctrl+Z ends the text, CR LF is a newline
+        if (const void* end = got > 0 ? memchr(content.data(), 0x1A, got) : nullptr) {
+            got = static_cast<size_t>(static_cast<const char*>(end) - content.data());
+        }
+        content.resize(got);
+        if (got > 0 && memchr(content.data(), '\r', got) != nullptr) {
+            // Convert \r\n to \n in place (matching text-mode std::ifstream)
+            size_t w = 0;
+            for (size_t r = 0; r < got; ++r) {
+                if (content[r] == '\r' && r + 1 < got && content[r + 1] == '\n') continue;
+                content[w++] = content[r];
+            }
+            content.resize(w);
+        }
+        return loadDocumentContent(std::move(content), path);
     };
 
     // Last session's tabs come back on plain launches (files that vanished
@@ -2359,13 +2422,16 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
     // off the session stays parked: one window, one document — a file
     // launch must not drag the previous session in as extra tabs (#147).
     // With "Reopen tabs from last time" off only the pinned tabs come
-    // back, beside the file the launch was given (#323)
+    // back, beside the file the launch was given (#323).
+    // When launching an explicit inputFile, defer session tab disk checks until
+    // after Frame 1 so offline/slow previous tabs cannot stall opening the file.
     bool restoreSession = !quickNote && !cascadeWindow && !startInEditMode &&
                           printPagesDir.empty() && savedSettings.openInTabs &&
                           !savedSettings.sessionTabs.empty();
+    bool deferSessionSeed = restoreSession && !inputFile.empty();
     std::vector<std::string> sessionPaths;
     int sessionActive = 0;
-    if (restoreSession) {
+    if (restoreSession && !deferSessionSeed) {
         SessionTabs session = sessionToReopen(savedSettings);
         sessionPaths = std::move(session.paths);
         sessionActive = session.active;
@@ -2374,9 +2440,15 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
 
     // Windows that come up with nothing to show land on the start page
     // (design t7) instead of the old tutorial document: an empty
-    // document is all it takes, the launcher is the empty state
-    auto showStartPage = [&]() { loadDocumentContent(std::string(), {}); };
+    // document is all it takes, the launcher is the empty state.
+    // Seed recents directly from savedSettings so Frame 1 skips re-reading settings.ini.
+    auto showStartPage = [&]() {
+        loadDocumentContent(std::string(), {});
+        startPageSeedRecents(app, savedSettings);
+        app.startPageShowing = true;
+    };
 
+    bool shouldPersistRecent = false;
     if (quickNote) {
         // Untitled quick note: an empty document, no backing file
         loadDocumentContent(std::string(), {});
@@ -2385,8 +2457,15 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
             app.currentFile = inputFile;
             app.focusMermaidOnNextLayout = isMermaidDocumentPath(inputFile) ||
                                            isPlantUmlDocumentPath(inputFile);
-            persistRecentFile(app.currentFile);
+            shouldPersistRecent = true;
         } else {
+            // The file is gone or cannot be read: the zoom it was last
+            // read at, taken before the formats were made, is not the
+            // window's, and would be saved as everyone's on the way out
+            if (app.zoomFactor != savedSettings.zoomFactor) {
+                app.zoomFactor = savedSettings.zoomFactor;
+                updateTextFormats(app);
+            }
             showStartPage();
         }
     } else if (restoreSession) {
@@ -2401,7 +2480,10 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         }
     } else {
         // Try syntax.md in the launch folder
-        if (loadFile(tutorialFile)) {
+        const std::string tutorialFile = launchDir.empty()
+            ? std::string()
+            : toUtf8(launchDir + (launchDir.back() == L'\\' ? L"syntax.md" : L"\\syntax.md"));
+        if (!tutorialFile.empty() && loadFile(tutorialFile)) {
             app.currentFile = tutorialFile;
         } else {
             showStartPage();
@@ -2416,6 +2498,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         app.pendingScrollRestore = findReadingPosition(savedSettings, app.currentFile);
         foldsEnter(app);  // a document opening folded starts at its top (#316)
         // Per-document zoom overrides the global one for known documents
+        // (for explicit inputFile this was already applied before updateTextFormats).
         float docZoom = findReadingZoom(savedSettings, app.currentFile);
         if (docZoom > 0.0f && fabsf(docZoom - app.zoomFactor) > 0.01f) {
             app.zoomFactor = docZoom;
@@ -2430,7 +2513,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
 
     // The startup document becomes the first (tabless) tab; a restored
     // session rebuilds the whole row in its saved order
-    if (restoreSession && !app.currentFile.empty()) {
+    if (restoreSession && !deferSessionSeed && !app.currentFile.empty()) {
         tabsSeedSession(app, sessionPaths);
         tabsPinPaths(app, savedSettings.sessionPinned);
     } else {
@@ -2441,16 +2524,62 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
     updateFileWriteTime(app);
     SetTimer(app.hwnd, TIMER_FILE_WATCH, 500, nullptr);
 
+    // Overlap viewport-first DirectWrite layout with the background WARP
+    // warm-up whenever the document does not need renderTarget during layout.
+    auto tryPreLayout = [&]() {
+        if (!quickNote && !startInEditMode && !app.startPageShowing &&
+            app.openMode == OPEN_READING && printPagesDir.empty() &&
+            app.root && (app.root->docFlags & DocFlagTracked) &&
+            !(app.root->docFlags & (DocFlagImage | DocFlagPlantUml)) &&
+            app.pendingScrollRestore < 0.0f && !app.focusMermaidOnNextLayout &&
+            app.width > 0 && app.height > 0) {
+            app.lastViewportWidth = documentViewportWidth(app);
+            layoutDocumentViewportFirst(app);
+            if (!app.layoutComplete) {
+                PostMessage(app.hwnd, WM_APP_LAYOUT_CHUNK, 0, 0);
+            }
+        }
+    };
+    if (!savedSettings.windowMaximized) {
+        tryPreLayout();
+    }
+
     // Show window (respect saved maximized state)
+    // Disable the DWM open fade so the first painted frame appears immediately,
+    // and show without synchronous activation for normal launches so Frame 1
+    // paints before WM_ACTIVATE / WM_IME_SETCONTEXT run.
     t0 = Clock::now();
+    BOOL disableTransitions = TRUE;
+    DwmSetWindowAttribute(app.hwnd, DWMWA_TRANSITIONS_FORCEDISABLED,
+                          &disableTransitions, sizeof(disableTransitions));
+    const bool deferActivate = !savedSettings.windowMaximized &&
+        (nCmdShow == SW_SHOWNORMAL || nCmdShow == SW_SHOWDEFAULT || nCmdShow == SW_SHOW);
     if (savedSettings.windowMaximized) {
         ShowWindow(app.hwnd, SW_SHOWMAXIMIZED);
+    } else if (deferActivate) {
+        ShowWindow(app.hwnd, SW_SHOWNOACTIVATE);
     } else {
         ShowWindow(app.hwnd, nCmdShow);
     }
     if (app.alwaysOnTop) {
         SetWindowPos(app.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
+    if (savedSettings.windowMaximized && app.layoutDirty) {
+        tryPreLayout();
+    }
+
+    // Create render target right before the first paint so document load and
+    // ShowWindow overlap with the background WARP warm-up.
+    auto rtStart = Clock::now();
+    softwareWarmup.wait();
+    if (!createRenderTarget(app)) {
+        MessageBoxW(nullptr, tr(app, "error.render_target_failed"),
+                   tr(app, "error.title"), MB_OK);
+        return 1;
+    }
+    app.metrics.renderTargetUs = usElapsed(rtStart);
+    g_firstTargetMade = true;
+
     // The file the launch was given, or the tab the session came back on,
     // goes to the view Markdown files open in (#322). Here, with the
     // window at its size and nothing drawn yet: the first frame is the
@@ -2460,6 +2589,40 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
     }
     UpdateWindow(app.hwnd);
     app.metrics.showWindowUs = usElapsed(t0);
+
+    // Frame 1 is painted — restore normal window transitions, take focus, and
+    // finish deferred startup work (recent-file persistence, custom themes,
+    // secondary overlay/editor formats, and background session tabs).
+    disableTransitions = FALSE;
+    DwmSetWindowAttribute(app.hwnd, DWMWA_TRANSITIONS_FORCEDISABLED,
+                          &disableTransitions, sizeof(disableTransitions));
+    if (deferActivate) {
+        SetForegroundWindow(app.hwnd);
+        SetFocus(app.hwnd);
+    }
+    ensureSecondaryFormats(app);
+    // COM for whatever comes next, as it was before the first frame until
+    // now: a link, a folder or a file handed to the shell wants it. And the
+    // crash handler's library is loaded while loading is still safe: after
+    // a corrupted heap it may not be, and a crash would leave no dump
+    ensureCom(app);
+    LoadLibraryW(L"dbghelp.dll");
+    if (!needsCustomThemesEarly) {
+        loadCustomThemes();
+        int ignored = 0;
+        settingsGiveThemes(savedSettings, ignored, app.lightThemeIndex, app.darkThemeIndex);
+    }
+    if (shouldPersistRecent) {
+        persistRecentFile(app.currentFile);
+    }
+    if (deferSessionSeed && !app.currentFile.empty()) {
+        SessionTabs session = sessionToReopen(savedSettings);
+        if (!session.paths.empty()) {
+            tabsSeedSession(app, session.paths);
+            tabsPinPaths(app, savedSettings.sessionPinned);
+            InvalidateRect(app.hwnd, nullptr, FALSE);
+        }
+    }
 
     // Update check: portable builds only, at most once a day, and only
     // long after startup has finished (10 s timer arms a worker thread)

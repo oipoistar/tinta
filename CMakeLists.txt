@@ -13,9 +13,47 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 # Compiler flags
+option(TINTA_LTO "Enable whole-program optimization (/GL + /LTCG) for tinta Release builds" ON)
+set(TINTA_PGO "" CACHE STRING "Profile-Guided Optimization mode for tinta Release builds (OFF, GEN, USE)")
+# The released exe runs wherever 64-bit Windows 10 does, and that includes
+# processors without SSE4 (a Phenom II, an Athlon II): the default asks for
+# no more than x64 itself has. A build for one's own machine may ask for more.
+set(TINTA_ARCH "SSE2" CACHE STRING "Minimum x64 instruction set for MSVC Release builds (SSE2, SSE4.2, AVX, AVX2)")
+
 if(MSVC)
-    add_compile_options(/W4)
-    add_compile_options($<$<CONFIG:Release>:/O2>)
+    # No dynamic_cast/typeid anywhere in the tree; disabling RTTI strips
+    # type descriptors and COL tables from .rdata.
+    string(REGEX REPLACE "(^| )/GR( |$)" " " CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
+    # Per-file Release optimization is set below (/O1 /Ob1 for cold modules, /O2 /Ob3 for hot paths).
+    string(REGEX REPLACE "(^| )/O2( |$)" " " CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE}")
+    string(REGEX REPLACE "(^| )/Ob2( |$)" " " CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE}")
+    string(REGEX REPLACE "(^| )/Ob2( |$)" " " CMAKE_C_FLAGS_RELEASE "${CMAKE_C_FLAGS_RELEASE}")
+    add_compile_options(
+        /W4
+        $<$<COMPILE_LANGUAGE:CXX>:/GR->
+        $<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:/Zc:inline>
+        $<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:/Zc:throwingNew>
+        $<$<CONFIG:Release>:/Gy>
+        $<$<CONFIG:Release>:/Gw>
+        $<$<CONFIG:Release>:/GF>
+        $<$<CONFIG:Release>:/Oi>
+        $<$<CONFIG:Release>:/fp:contract>
+    )
+    string(TOUPPER "${TINTA_ARCH}" _tinta_arch)
+    if(NOT CMAKE_GENERATOR_PLATFORM STREQUAL "ARM64" AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|aarch64)$")
+        if(_tinta_arch STREQUAL "SSE4.2" AND MSVC_VERSION GREATER_EQUAL 1939)
+            # x86-64-v2, by request only: hardware ROUNDSS/ROUNDSD, POPCNT, and SSE4.2 vector ops
+            add_compile_options($<$<CONFIG:Release>:/arch:SSE4.2>)
+        elseif(_tinta_arch MATCHES "^(AVX|AVX2|AVX512)$")
+            add_compile_options($<$<CONFIG:Release>:/arch:${_tinta_arch}>)
+        endif()
+    endif()
+    add_link_options(
+        $<$<CONFIG:Release>:/INCREMENTAL:NO>
+        $<$<CONFIG:Release>:/OPT:REF>
+        $<$<CONFIG:Release>:/OPT:ICF=5>
+        $<$<CONFIG:Release>:/RELEASE>
+    )
     add_compile_definitions(NOMINMAX _CRT_SECURE_NO_WARNINGS)
     # Static CRT: the exe must run on clean Windows installs without the
     # VC++ redistributable (costs ~250 KB, keeps the single-file promise)
@@ -60,8 +98,11 @@ endif()
 add_library(md4c STATIC "${MD4C_COPY}")
 target_include_directories(md4c PUBLIC "${md4c_SOURCE_DIR}/src")
 target_compile_definitions(md4c PRIVATE MD4C_USE_UTF8)
-# The warning level md4c builds itself at
-target_compile_options(md4c PRIVATE $<$<C_COMPILER_ID:MSVC>:/W3>)
+# The warning level md4c builds itself at, plus aggressive Release inlining
+target_compile_options(md4c PRIVATE
+    $<$<C_COMPILER_ID:MSVC>:/W3>
+    $<$<AND:$<C_COMPILER_ID:MSVC>,$<CONFIG:Release>>:/Ot>
+    $<$<AND:$<C_COMPILER_ID:MSVC>,$<CONFIG:Release>>:/Ob3>)
 
 # Scholar (docs/specs/scholar.md): every target that parses documents
 # through document.cpp needs these
@@ -170,7 +211,44 @@ set(SOURCES
     src/source_style.cpp
     src/ui_paint.cpp
     src/zotero.cpp
+    src/command_line.cpp
 )
+
+if(MSVC)
+    # Optimize cold feature modules for minimal code size (/O1 /Ob1) to shrink
+    # the executable image, cold-start page faults, and I-cache footprint while
+    # keeping startup, parsing, CSS cascade, layout, rendering, and source
+    # editing hot paths at maximum speed (/O2 /Ot /Ob3).
+    set(COLD_SOURCES
+        src/csl_bundle.cpp src/bib.cpp src/cite.cpp src/json.cpp src/xml.cpp
+        src/csl_text.cpp src/csl_style.cpp src/csl_render.cpp src/csl_process.cpp
+        src/font_faces.cpp src/css_import.cpp
+        src/keymap.cpp src/config_dir.cpp src/signals.cpp
+        src/tableedit.cpp src/search.cpp src/search_input.cpp src/search_panel.cpp
+        src/image_loader.cpp src/file_utils.cpp src/overlays.cpp
+        src/frontmatter_ui.cpp src/sidepanels.cpp src/context_menu.cpp
+        src/input.cpp src/touch.cpp src/autoscroll.cpp
+        src/mermaid.cpp src/mermaid_ext.cpp src/mermaid_seq.cpp src/mermaid_pie.cpp
+        src/mermaid_uml.cpp src/mermaid_git.cpp src/mermaid_gantt.cpp
+        src/mermaid_charts.cpp src/mermaid_narrative.cpp src/mermaid_grid.cpp
+        src/mermaid_charts2.cpp src/mermaid_block.cpp src/mermaid_c4.cpp
+        src/inline_style.cpp src/print.cpp src/inspector.cpp src/paper.cpp src/i18n.cpp
+        src/selection.cpp src/math_render.cpp src/math_parser.cpp src/math_macros.cpp
+        src/tabs.cpp src/export_html.cpp src/export_docx.cpp
+        src/annotations.cpp src/drafts.cpp src/editrail.cpp src/folding.cpp
+        src/pandoc.cpp src/plantuml.cpp src/plantuml_queue.cpp src/plantuml_app.cpp
+        src/wordcount.cpp
+        src/sheet_model.cpp src/sheet_doc.cpp src/sheet_render.cpp src/sheet_input.cpp
+        src/live_text.cpp src/live_draw.cpp src/live_menu.cpp src/live_editor.cpp
+        src/source_style.cpp src/zotero.cpp
+    )
+    set(HOT_SOURCES ${SOURCES})
+    list(REMOVE_ITEM HOT_SOURCES ${COLD_SOURCES})
+    set_source_files_properties(${COLD_SOURCES} PROPERTIES
+        COMPILE_OPTIONS "$<$<CONFIG:Release>:/O1>;$<$<CONFIG:Release>:/Ob1>")
+    set_source_files_properties(${HOT_SOURCES} PROPERTIES
+        COMPILE_OPTIONS "$<$<CONFIG:Release>:/O2>;$<$<CONFIG:Release>:/Ot>;$<$<CONFIG:Release>:/Ob3>")
+endif()
 
 set(HEADERS
     include/markdown.h
@@ -211,6 +289,7 @@ set(HEADERS
     include/sheet.h
     include/sheet_ui.h
     include/zotero.h
+    include/command_line.h
 )
 
 # Citation styles and locales Tinta ships (resources/csl, docs/specs/scholar.md):
@@ -219,6 +298,7 @@ set(HEADERS
 # generated csl_bundle.inc
 add_executable(csl_pack tools/csl_pack.cpp)
 target_link_libraries(csl_pack PRIVATE cabinet)
+target_compile_options(csl_pack PRIVATE $<$<AND:$<CXX_COMPILER_ID:MSVC>,$<CONFIG:Release>>:/O2>)
 set(CSL_BUNDLE apa chicago-author-date ieee nature
     china-national-standard-gb-t-7714-2015-numeric locales-en-US locales-zh-CN)
 # The ten built-in themes are CSS files (resources/themes). Their text is
@@ -309,11 +389,26 @@ target_link_libraries(tinta PRIVATE
 )
 
 if(MSVC)
-    # These APIs are first used by downloads, dialogs, or the GPU warm-up
-    # after the software frame. Keep them off the process loader's path.
+    # Keep DLLs not needed for the first software frame off the process loader's
+    # critical path. They demand-load on first use (dialogs, crashes, Zotero,
+    # CSL bundles, IME editing, shell actions, WIC/COM images, GPU warm-up).
     target_link_libraries(tinta PRIVATE delayimp)
-    target_link_options(tinta PRIVATE /DELAYLOAD:urlmon.dll /DELAYLOAD:winhttp.dll
-        /DELAYLOAD:comdlg32.dll /DELAYLOAD:d3d11.dll)
+    target_link_options(tinta PRIVATE
+        /DELAYLOAD:urlmon.dll /DELAYLOAD:winhttp.dll /DELAYLOAD:comdlg32.dll
+        /DELAYLOAD:d3d11.dll /DELAYLOAD:dbghelp.dll /DELAYLOAD:ws2_32.dll
+        /DELAYLOAD:cabinet.dll /DELAYLOAD:shlwapi.dll /DELAYLOAD:imm32.dll
+        /DELAYLOAD:shell32.dll /DELAYLOAD:ole32.dll)
+    if(TINTA_LTO)
+        target_compile_options(tinta PRIVATE $<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:/GL>)
+        string(TOUPPER "${TINTA_PGO}" _tinta_pgo)
+        if(_tinta_pgo STREQUAL "GEN")
+            target_link_options(tinta PRIVATE $<$<CONFIG:Release>:/LTCG:PGINSTRUMENT>)
+        elseif(_tinta_pgo STREQUAL "USE")
+            target_link_options(tinta PRIVATE $<$<CONFIG:Release>:/LTCG:PGOPTIMIZE>)
+        else()
+            target_link_options(tinta PRIVATE $<$<CONFIG:Release>:/LTCG>)
+        endif()
+    endif()
 endif()
 
 target_compile_definitions(tinta PRIVATE UNICODE _UNICODE
@@ -330,9 +425,13 @@ if(BUILD_TESTING)
     # window, including layout-dependent character sequences (#195).
     set(INPUT_TEST_SOURCES ${SOURCES})
     list(REMOVE_ITEM INPUT_TEST_SOURCES src/main_d2d.cpp)
-    add_executable(input_tests tests/input_tests.cpp tests/deleted_tab_tests.cpp tests/file_change_tests.cpp tests/pinned_tab_tests.cpp tests/reopen_closed_tab_tests.cpp tests/scholar_app_tests.cpp tests/paper_export_tests.cpp tests/citation_completion_tests.cpp tests/table_input_tests.cpp tests/docked_preview_tests.cpp tests/table_layout_tests.cpp tests/highlight_layout_tests.cpp tests/window_drag_tests.cpp tests/tab_drop_tests.cpp tests/tab_hover_card_tests.cpp tests/search_panel_tests.cpp tests/superscript_tests.cpp tests/sidepanel_tests.cpp tests/image_tests.cpp tests/search_input_tests.cpp tests/wrapped_cursor_tests.cpp tests/file_fragment_tests.cpp tests/editor_context_tests.cpp tests/editor_features_tests.cpp tests/ui_font_tests.cpp tests/monitor_text_tests.cpp tests/settings_layout_tests.cpp tests/ui_surfaces_tests.cpp tests/find_bar_tests.cpp tests/clipboard_keys_tests.cpp tests/open_mode_tests.cpp tests/reopen_tabs_tests.cpp tests/code_wrap_tests.cpp tests/html_table_tests.cpp tests/print_export_tests.cpp tests/scroll_sync_tests.cpp tests/notification_setting_tests.cpp tests/goto_line_tests.cpp tests/word_delete_tests.cpp tests/autoscroll_tests.cpp tests/tab_find_keys_tests.cpp tests/reading_position_tests.cpp tests/split_scrollbar_tests.cpp tests/touch_tests.cpp tests/editor_drag_tests.cpp tests/byte_order_mark_tests.cpp tests/sheet_tests.cpp tests/live_tests.cpp tests/source_highlight_tests.cpp tests/math_markdown_tests.cpp tests/folding_tests.cpp tests/case_fold_tests.cpp tests/live_parts_tests.cpp tests/preview_unsaved_tests.cpp tests/review_note_tests.cpp tests/link_open_tests.cpp ${INPUT_TEST_SOURCES} ${CSL_RC})
+    add_executable(input_tests tests/input_tests.cpp tests/deleted_tab_tests.cpp tests/file_change_tests.cpp tests/pinned_tab_tests.cpp tests/reopen_closed_tab_tests.cpp tests/scholar_app_tests.cpp tests/paper_export_tests.cpp tests/citation_completion_tests.cpp tests/table_input_tests.cpp tests/docked_preview_tests.cpp tests/table_layout_tests.cpp tests/highlight_layout_tests.cpp tests/window_drag_tests.cpp tests/tab_drop_tests.cpp tests/tab_hover_card_tests.cpp tests/search_panel_tests.cpp tests/superscript_tests.cpp tests/sidepanel_tests.cpp tests/image_tests.cpp tests/search_input_tests.cpp tests/wrapped_cursor_tests.cpp tests/file_fragment_tests.cpp tests/editor_context_tests.cpp tests/editor_features_tests.cpp tests/ui_font_tests.cpp tests/monitor_text_tests.cpp tests/settings_layout_tests.cpp tests/ui_surfaces_tests.cpp tests/find_bar_tests.cpp tests/clipboard_keys_tests.cpp tests/open_mode_tests.cpp tests/reopen_tabs_tests.cpp tests/code_wrap_tests.cpp tests/html_table_tests.cpp tests/print_export_tests.cpp tests/scroll_sync_tests.cpp tests/notification_setting_tests.cpp tests/goto_line_tests.cpp tests/word_delete_tests.cpp tests/autoscroll_tests.cpp tests/tab_find_keys_tests.cpp tests/reading_position_tests.cpp tests/split_scrollbar_tests.cpp tests/touch_tests.cpp tests/editor_drag_tests.cpp tests/byte_order_mark_tests.cpp tests/sheet_tests.cpp tests/live_tests.cpp tests/source_highlight_tests.cpp tests/math_markdown_tests.cpp tests/folding_tests.cpp tests/case_fold_tests.cpp tests/live_parts_tests.cpp tests/preview_unsaved_tests.cpp tests/review_note_tests.cpp tests/link_open_tests.cpp tests/cold_start_tests.cpp ${INPUT_TEST_SOURCES} ${CSL_RC})
     add_dependencies(input_tests csl_bundle)
     target_sources(input_tests PRIVATE tests/performance_tests.cpp)
+    if(MSVC)
+        set_source_files_properties(tests/performance_tests.cpp PROPERTIES
+            COMPILE_OPTIONS "$<$<CONFIG:Release>:/O2>")
+    endif()
     add_test(NAME performance_regressions COMMAND ${CMAKE_COMMAND}
         -DTEST_BINARY=$<TARGET_FILE:input_tests>
         -DTEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/performance-test-$<CONFIG>
@@ -581,6 +680,11 @@ if(BUILD_TESTING)
         -DTEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/autoscroll-test-$<CONFIG>
         -DTEST_DOC=${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/middle-click-scroll-331.md
         -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_autoscroll_tests.cmake)
+    add_test(NAME cold_start COMMAND ${CMAKE_COMMAND}
+        -DTEST_BINARY=$<TARGET_FILE:input_tests>
+        -DTEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/cold-start-test-$<CONFIG>
+        -DTEST_DOC=${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/cold-start-344
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_cold_start_tests.cmake)
     add_test(NAME tab_find_keys COMMAND ${CMAKE_COMMAND}
         -DTEST_BINARY=$<TARGET_FILE:input_tests>
         -DTEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/tab-find-keys-test-$<CONFIG>

@@ -76,9 +76,29 @@ enum class ElementType {
 struct Element;
 using ElementPtr = std::shared_ptr<Element>;
 
+// Document-level presence bitflags recorded on the root Element during parsing
+// so post-parse passes, Scholar numbering, and layout can skip full-tree walks
+// for features absent from the document.
+enum DocFlags : uint32_t {
+    DocFlagNone        = 0,
+    DocFlagHeading     = 1u << 0,
+    DocFlagBlockQuote  = 1u << 1,
+    DocFlagTable       = 1u << 2,
+    DocFlagImage       = 1u << 3,
+    DocFlagMathDisplay = 1u << 4,
+    DocFlagHtmlBlock   = 1u << 5,
+    DocFlagFigure      = 1u << 6,
+    DocFlagCrossRef    = 1u << 7,
+    DocFlagCitation    = 1u << 8,
+    DocFlagPlantUml    = 1u << 9,
+    DocFlagMathInline  = 1u << 10,  // $...$: it may carry a \tag or a \label
+    DocFlagTracked     = 1u << 31,  // set by MarkdownParser when flags are populated
+};
+
 // Base element structure
 struct Element {
     ElementType type;
+    uint32_t docFlags = DocFlagNone;  // populated on Document root by parser
     std::string text;
     std::vector<fm::Property> properties; // top-level YAML fields
     std::string url;          // for links/images

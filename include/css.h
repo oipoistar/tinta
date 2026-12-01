@@ -285,6 +285,8 @@ public:
     void load(std::vector<std::shared_ptr<const Sheet>> sheets, const Media& media);
     void setMedia(const Media& media);  // light/dark or print: recomputes lazily
     const Media& media() const;
+    // True when any loaded selector inspects sibling order (+, ~, :nth-*, :first-*, :last-*).
+    bool needsSiblingContext() const;
 
     Context root();  // the html element, :root
     // An element under `parent`. `previous` are its earlier element siblings

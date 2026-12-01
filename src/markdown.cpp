@@ -268,6 +268,7 @@ static int enterBlockCallback(MD_BLOCKTYPE type, void* detail, void* userdata) {
             auto* h = static_cast<MD_BLOCK_H_DETAIL*>(detail);
             elem = std::make_shared<Element>(ElementType::Heading);
             elem->level = h->level;
+            ctx->root->docFlags |= DocFlagHeading;
             break;
         }
 
@@ -276,6 +277,11 @@ static int enterBlockCallback(MD_BLOCKTYPE type, void* detail, void* userdata) {
             elem = std::make_shared<Element>(ElementType::CodeBlock);
             if (code->lang.text && code->lang.size > 0) {
                 elem->language = std::string(code->lang.text, code->lang.size);
+                if (_stricmp(elem->language.c_str(), "plantuml") == 0 ||
+                    _stricmp(elem->language.c_str(), "puml") == 0 ||
+                    _stricmp(elem->language.c_str(), "pu") == 0) {
+                    ctx->root->docFlags |= DocFlagPlantUml;
+                }
             }
             break;
         }
@@ -286,6 +292,7 @@ static int enterBlockCallback(MD_BLOCKTYPE type, void* detail, void* userdata) {
             ctx->nestPushed.push_back(treeDepth(ctx->current()) < kMaxBlockNesting);
             if (!ctx->nestPushed.back()) return 0;
             elem = std::make_shared<Element>(ElementType::BlockQuote);
+            ctx->root->docFlags |= DocFlagBlockQuote;
             break;
 
         case MD_BLOCK_UL:
@@ -327,6 +334,7 @@ static int enterBlockCallback(MD_BLOCKTYPE type, void* detail, void* userdata) {
             elem = std::make_shared<Element>(ElementType::Table);
             auto* table = static_cast<MD_BLOCK_TABLE_DETAIL*>(detail);
             elem->col_count = (int)table->col_count;
+            ctx->root->docFlags |= DocFlagTable;
             break;
         }
 
@@ -349,6 +357,7 @@ static int enterBlockCallback(MD_BLOCKTYPE type, void* detail, void* userdata) {
 
         case MD_BLOCK_HTML:
             elem = std::make_shared<Element>(ElementType::HtmlBlock);
+            ctx->root->docFlags |= DocFlagHtmlBlock;
             break;
 
         default:
@@ -425,10 +434,12 @@ static int enterSpanCallback(MD_SPANTYPE type, void* detail, void* userdata) {
 
         case MD_SPAN_LATEXMATH:
             elem = std::make_shared<Element>(ElementType::MathInline);
+            ctx->root->docFlags |= DocFlagMathInline;
             break;
 
         case MD_SPAN_LATEXMATH_DISPLAY:
             elem = std::make_shared<Element>(ElementType::MathDisplay);
+            ctx->root->docFlags |= DocFlagMathDisplay;
             break;
 
         case MD_SPAN_A: {
@@ -446,6 +457,7 @@ static int enterSpanCallback(MD_SPANTYPE type, void* detail, void* userdata) {
         case MD_SPAN_IMG: {
             auto* img = static_cast<MD_SPAN_IMG_DETAIL*>(detail);
             elem = std::make_shared<Element>(ElementType::Image);
+            ctx->root->docFlags |= DocFlagImage;
             if (img->src.text && img->src.size > 0) {
                 elem->url = std::string(img->src.text, img->src.size);
             }
@@ -993,11 +1005,28 @@ static ElementPtr makeTextElement(std::string text, Element* parent) {
 // GitHub alerts: a blockquote whose first line is exactly [!NOTE], [!TIP],
 // [!IMPORTANT], [!WARNING] or [!CAUTION] renders as a styled callout.
 // The marker must be alone on its line, matching github.com behavior.
-static void detectGitHubAlerts(const ElementPtr& parent) {
+static void detectGitHubAlerts(const ElementPtr& parent, bool inHtml = false) {
+    // Markdown keeps a quote in these; an HTML block may nest one in
+    // anything it has (a <p>, an <a>), so all of it is looked through
+    if (!inHtml) {
+        switch (parent->type) {
+            case ElementType::Document:
+            case ElementType::BlockQuote:
+            case ElementType::List:
+            case ElementType::ListItem:
+            case ElementType::Footnotes:
+            case ElementType::FootnoteDefinition:
+            case ElementType::HtmlBlock:
+                break;
+            default:
+                return;
+        }
+    }
     static const char* MARKERS[] = {"[!note]", "[!tip]", "[!important]", "[!warning]", "[!caution]"};
 
+    const bool html = inHtml || parent->type == ElementType::HtmlBlock;
     for (auto& child : parent->children) {
-        detectGitHubAlerts(child);
+        detectGitHubAlerts(child, html);
     }
 
     if (parent->type != ElementType::BlockQuote || parent->children.empty()) return;
@@ -1155,12 +1184,19 @@ static void splitInlineExtensions(const ElementPtr& parent, bool partsSplit = fa
     // and block boundaries end a run.
     std::vector<ElementPtr> rebuilt;
     bool changed = false;
+    auto ensureRebuilt = [&](size_t upto) {
+        if (!changed) {
+            changed = true;
+            rebuilt.reserve(parent->children.size());
+            rebuilt.insert(rebuilt.end(), parent->children.begin(), parent->children.begin() + upto);
+        }
+    };
     size_t depth = SIZE_MAX;  // parent's, once a span is found
     for (size_t i = 0; i < parent->children.size();) {
-        auto child = parent->children[i];
+        const auto& child = parent->children[i];
         if (!joinsRun(child->type)) {
             splitInlineExtensions(child);
-            rebuilt.push_back(child);
+            if (changed) rebuilt.push_back(child);
             ++i;
             continue;
         }
@@ -1173,7 +1209,7 @@ static void splitInlineExtensions(const ElementPtr& parent, bool partsSplit = fa
             ++i;
         }
         if (i == begin + 1 && child->type != ElementType::Text) {
-            rebuilt.push_back(child);
+            if (changed) rebuilt.push_back(child);
             continue;
         }
         // Most runs hold no sign at all: they stay as they are, unread
@@ -1183,7 +1219,7 @@ static void splitInlineExtensions(const ElementPtr& parent, bool partsSplit = fa
             signs = part->type == ElementType::Text && part->text.find_first_of("~=^") != std::string::npos;
         }
         if (!signs) {
-            rebuilt.insert(rebuilt.end(), parent->children.begin() + begin, parent->children.begin() + i);
+            if (changed) rebuilt.insert(rebuilt.end(), parent->children.begin() + begin, parent->children.begin() + i);
             continue;
         }
         SiblingRun run(parent, begin, i);
@@ -1203,7 +1239,10 @@ static void splitInlineExtensions(const ElementPtr& parent, bool partsSplit = fa
                 from = m.start + 1;
                 continue;
             }
-            any = true;
+            if (!any) {
+                any = true;
+                ensureRebuilt(begin);
+            }
             run.append(cursor, m.start, parent, rebuilt);
             auto span = std::make_shared<Element>(m.type);
             span->parent = parent.get();
@@ -1215,11 +1254,12 @@ static void splitInlineExtensions(const ElementPtr& parent, bool partsSplit = fa
             cursor = from = contentEnd + m.delimLen;
         }
         if (!any) {
-            rebuilt.insert(rebuilt.end(), parent->children.begin() + begin,
-                           parent->children.begin() + i);
+            if (changed) {
+                rebuilt.insert(rebuilt.end(), parent->children.begin() + begin,
+                               parent->children.begin() + i);
+            }
             continue;
         }
-        changed = true;
         run.append(cursor, text.size(), parent, rebuilt);
     }
     if (changed) parent->children = std::move(rebuilt);
@@ -1254,21 +1294,33 @@ static void splitWikiLinks(const ElementPtr& parent) {
     auto inRun = [](ElementType type) { return type == ElementType::Text || isInlineHtmlSpan(type); };
     std::vector<ElementPtr> rebuilt;
     bool changed = false;
+    auto ensureRebuilt = [&](size_t upto) {
+        if (!changed) {
+            changed = true;
+            rebuilt.reserve(parent->children.size());
+            rebuilt.insert(rebuilt.end(), parent->children.begin(), parent->children.begin() + upto);
+        }
+    };
     for (size_t i = 0; i < parent->children.size();) {
-        auto child = parent->children[i];
+        const auto& child = parent->children[i];
         if (!inRun(child->type)) {
             splitWikiLinks(child);
-            rebuilt.push_back(child);
+            if (changed) rebuilt.push_back(child);
             ++i;
             continue;
         }
         size_t begin = i;
+        bool hasBracket = false;
         while (i < parent->children.size() && inRun(parent->children[i]->type)) {
-            if (parent->children[i]->type != ElementType::Text) splitWikiLinks(parent->children[i]);
+            const auto& part = parent->children[i];
+            if (part->type != ElementType::Text) splitWikiLinks(part);
+            else if (!hasBracket && part->text.find('[') != std::string::npos) hasBracket = true;
             ++i;
         }
-        if (i == begin + 1 && child->type != ElementType::Text) {
-            rebuilt.push_back(child);
+        if ((i == begin + 1 && child->type != ElementType::Text) || !hasBracket) {
+            if (changed) {
+                rebuilt.insert(rebuilt.end(), parent->children.begin() + begin, parent->children.begin() + i);
+            }
             continue;
         }
 
@@ -1295,7 +1347,10 @@ static void splitWikiLinks(const ElementPtr& parent) {
                 from = open + 2;
                 continue;
             }
-            any = true;
+            if (!any) {
+                any = true;
+                ensureRebuilt(begin);
+            }
             run.append(cursor, open, parent, rebuilt);
             auto link = std::make_shared<Element>(ElementType::Link);
             link->parent = parent.get();
@@ -1306,11 +1361,12 @@ static void splitWikiLinks(const ElementPtr& parent) {
             cursor = from = close + 2;
         }
         if (!any) {
-            rebuilt.insert(rebuilt.end(), parent->children.begin() + begin,
-                           parent->children.begin() + i);
+            if (changed) {
+                rebuilt.insert(rebuilt.end(), parent->children.begin() + begin,
+                               parent->children.begin() + i);
+            }
             continue;
         }
-        changed = true;
         run.append(cursor, text.size(), parent, rebuilt);
     }
     if (changed) parent->children = std::move(rebuilt);
@@ -1322,7 +1378,7 @@ static void splitWikiLinks(const ElementPtr& parent) {
 // scholar.cpp gives it what it reads as. Runs after the wiki links, so
 // [[a@b]] stays a link, and before file references and emoji shortcodes,
 // which would take @tbl:x.csv or :100: apart.
-static void splitCitations(const ElementPtr& parent, const CitationFinder& find) {
+static void splitCitations(const ElementPtr& parent, const CitationFinder& find, uint32_t& rootFlags) {
     switch (parent->type) {
         case ElementType::Code:
         case ElementType::CodeBlock:
@@ -1341,35 +1397,55 @@ static void splitCitations(const ElementPtr& parent, const CitationFinder& find)
     };
     std::vector<ElementPtr> rebuilt;
     bool changed = false;
+    auto ensureRebuilt = [&](size_t upto) {
+        if (!changed) {
+            changed = true;
+            rebuilt.reserve(parent->children.size());
+            rebuilt.insert(rebuilt.end(), parent->children.begin(), parent->children.begin() + upto);
+        }
+    };
     for (size_t i = 0; i < parent->children.size();) {
-        auto child = parent->children[i];
+        const auto& child = parent->children[i];
         if (!inRun(child->type)) {
-            splitCitations(child, find);
-            rebuilt.push_back(child);
+            splitCitations(child, find, rootFlags);
+            if (changed) rebuilt.push_back(child);
             ++i;
             continue;
         }
         size_t begin = i;
-        bool anyText = false;
+        bool hasAt = false;
         while (i < parent->children.size() && inRun(parent->children[i]->type)) {
-            if (parent->children[i]->type == ElementType::Text) anyText = true;
-            else if (parent->children[i]->type != ElementType::SoftBreak) splitCitations(parent->children[i], find);
+            const auto& part = parent->children[i];
+            if (part->type == ElementType::Text) {
+                if (!hasAt && part->text.find('@') != std::string::npos) hasAt = true;
+            } else if (part->type != ElementType::SoftBreak) {
+                splitCitations(part, find, rootFlags);
+            }
             ++i;
+        }
+        if (!hasAt) {
+            if (changed) {
+                rebuilt.insert(rebuilt.end(), parent->children.begin() + begin, parent->children.begin() + i);
+            }
+            continue;
         }
         SiblingRun run(parent, begin, i, true);
         const std::string& text = run.text();
-        std::vector<CitationSpan> spans;
-        if (anyText && text.find('@') != std::string::npos) spans = find(text);
+        std::vector<CitationSpan> spans = find(text);
         size_t cursor = 0;
         bool any = false;
         for (const auto& span : spans) {
             if (span.begin < cursor || span.end <= span.begin || span.end > text.size()) continue;
             std::string written = text.substr(span.begin, span.end - span.begin);
             if (written.find('\x01') != std::string::npos) continue;  // spans an element: not ours
-            any = true;
+            if (!any) {
+                any = true;
+                ensureRebuilt(begin);
+            }
             run.append(cursor, span.begin, parent, rebuilt);
             auto cite = std::make_shared<Element>(span.crossReference ? ElementType::CrossReference
                                                                        : ElementType::Citation);
+            rootFlags |= span.crossReference ? DocFlagCrossRef : DocFlagCitation;
             cite->parent = parent.get();
             cite->text = written;
             cite->children.push_back(makeTextElement(written, cite.get()));
@@ -1380,10 +1456,11 @@ static void splitCitations(const ElementPtr& parent, const CitationFinder& find)
             cursor = span.end;
         }
         if (!any) {
-            rebuilt.insert(rebuilt.end(), parent->children.begin() + begin, parent->children.begin() + i);
+            if (changed) {
+                rebuilt.insert(rebuilt.end(), parent->children.begin() + begin, parent->children.begin() + i);
+            }
             continue;
         }
-        changed = true;
         run.append(cursor, text.size(), parent, rebuilt);
     }
     if (changed) parent->children = std::move(rebuilt);
@@ -1637,10 +1714,18 @@ static void splitFileRefs(const ElementPtr& parent) {
 
     std::vector<ElementPtr> rebuilt;
     bool changed = false;
-    for (auto& child : parent->children) {
+    auto ensureRebuilt = [&](size_t upto) {
+        if (!changed) {
+            changed = true;
+            rebuilt.reserve(parent->children.size());
+            rebuilt.insert(rebuilt.end(), parent->children.begin(), parent->children.begin() + upto);
+        }
+    };
+    for (size_t idx = 0; idx < parent->children.size(); ++idx) {
+        const auto& child = parent->children[idx];
         if (child->type != ElementType::Text) {
             splitFileRefs(child);
-            rebuilt.push_back(child);
+            if (changed) rebuilt.push_back(child);
             continue;
         }
 
@@ -1651,6 +1736,12 @@ static void splitFileRefs(const ElementPtr& parent) {
         while (scan < text.size()) {
             size_t dot = text.find('.', scan);
             if (dot == std::string::npos) break;
+            // Fast skip: every known file-ref extension begins with an ASCII
+            // letter (skips sentence-ending periods, decimals, ellipses).
+            if (dot + 2 >= text.size() || !std::isalpha(static_cast<unsigned char>(text[dot + 1]))) {
+                scan = dot + 1;
+                continue;
+            }
             size_t extLength = 0;
             for (const char* extension : kFileRefExtensions) {
                 size_t length = strlen(extension);
@@ -1678,7 +1769,10 @@ static void splitFileRefs(const ElementPtr& parent) {
                 scan = end;
                 continue;
             }
-            any = true;
+            if (!any) {
+                any = true;
+                ensureRebuilt(idx);
+            }
             if (start > cursor) {
                 rebuilt.push_back(makeTextElement(
                     text.substr(cursor, start - cursor), parent.get()));
@@ -1692,10 +1786,9 @@ static void splitFileRefs(const ElementPtr& parent) {
             scan = end;
         }
         if (!any) {
-            rebuilt.push_back(child);
+            if (changed) rebuilt.push_back(child);
             continue;
         }
-        changed = true;
         if (cursor < text.size()) {
             rebuilt.push_back(
                 makeTextElement(text.substr(cursor), parent.get()));
@@ -1819,7 +1912,7 @@ static void takeHeadingAttributes(const ElementPtr& heading) {
     if (unnumbered) heading->language = "unnumbered";
 }
 
-static void attachCaptions(const ElementPtr& parent) {
+static void attachCaptions(const ElementPtr& parent, uint32_t& rootFlags) {
     switch (parent->type) {
         case ElementType::Document:
         case ElementType::BlockQuote:
@@ -1834,12 +1927,22 @@ static void attachCaptions(const ElementPtr& parent) {
     std::vector<ElementPtr> rebuilt;
     bool changed = false;
     auto& kids = parent->children;
+    auto ensureRebuilt = [&](size_t upto) {
+        if (!changed) {
+            changed = true;
+            rebuilt.reserve(kids.size());
+            rebuilt.insert(rebuilt.end(), kids.begin(), kids.begin() + upto);
+        }
+    };
+    const bool checkMath = (rootFlags & (DocFlagMathDisplay | DocFlagHtmlBlock)) != 0;
+    const bool checkImage = (rootFlags & (DocFlagImage | DocFlagHtmlBlock)) != 0;
+    const bool checkTable = (rootFlags & (DocFlagTable | DocFlagHtmlBlock)) != 0;
     for (size_t i = 0; i < kids.size(); ++i) {
         const ElementPtr& child = kids[i];
-        attachCaptions(child);
+        attachCaptions(child, rootFlags);
         if (child->type == ElementType::Heading) takeHeadingAttributes(child);
         // $$...$$ {#eq:id}: the id names the equation
-        if (child->type == ElementType::Paragraph) {
+        if (checkMath && child->type == ElementType::Paragraph && child->children.size() > 1) {
             for (size_t k = 0; k + 1 < child->children.size(); ++k) {
                 if (child->children[k]->type != ElementType::MathDisplay) continue;
                 size_t next = k + 1;
@@ -1852,64 +1955,124 @@ static void attachCaptions(const ElementPtr& parent) {
             }
         }
         // ![caption](image){#fig:id}, alone in its paragraph
-        if (child->type == ElementType::Paragraph) {
-            std::vector<ElementPtr> parts;
+        if (checkImage && child->type == ElementType::Paragraph && child->children.size() >= 2) {
+            bool hasImg = false;
             for (const auto& part : child->children) {
-                if (part->type == ElementType::SoftBreak) continue;
-                if (part->type == ElementType::Text && part->text.find_first_not_of(" \t") == std::string::npos) continue;
-                parts.push_back(part);
+                if (part->type == ElementType::Image) { hasImg = true; break; }
             }
-            std::string id = parts.size() == 2 && parts[0]->type == ElementType::Image &&
-                                     parts[1]->type == ElementType::Text
-                                 ? attributeId(parts[1]->text, "fig")
-                                 : std::string();
-            if (!id.empty()) {
-                auto figure = std::make_shared<Element>(ElementType::Figure);
-                figure->parent = parent.get();
-                figure->language = "fig";
-                figure->title = id;
-                figure->sourceOffset = child->sourceOffset;
-                child->children = {parts[0]};
-                child->parent = figure.get();
-                auto caption = std::make_shared<Element>(ElementType::Caption);
-                caption->parent = figure.get();
-                for (const auto& alt : parts[0]->children) caption->children.push_back(cloneElement(alt, caption.get()));
-                figure->children = {child, caption};
-                rebuilt.push_back(figure);
-                changed = true;
-                continue;
+            if (hasImg) {
+                std::vector<ElementPtr> parts;
+                for (const auto& part : child->children) {
+                    if (part->type == ElementType::SoftBreak) continue;
+                    if (part->type == ElementType::Text && part->text.find_first_not_of(" \t") == std::string::npos) continue;
+                    parts.push_back(part);
+                }
+                std::string id = parts.size() == 2 && parts[0]->type == ElementType::Image &&
+                                         parts[1]->type == ElementType::Text
+                                     ? attributeId(parts[1]->text, "fig")
+                                     : std::string();
+                if (!id.empty()) {
+                    ensureRebuilt(i);
+                    auto figure = std::make_shared<Element>(ElementType::Figure);
+                    figure->parent = parent.get();
+                    figure->language = "fig";
+                    figure->title = id;
+                    figure->sourceOffset = child->sourceOffset;
+                    child->children = {parts[0]};
+                    child->parent = figure.get();
+                    auto caption = std::make_shared<Element>(ElementType::Caption);
+                    caption->parent = figure.get();
+                    for (const auto& alt : parts[0]->children) caption->children.push_back(cloneElement(alt, caption.get()));
+                    figure->children = {child, caption};
+                    rebuilt.push_back(figure);
+                    rootFlags |= DocFlagFigure;
+                    continue;
+                }
             }
         }
         // A table with a caption paragraph right before or after it
-        const bool captionFirst = startsTableCaption(child) && i + 1 < kids.size() &&
-                                  kids[i + 1]->type == ElementType::Table;
-        const bool captionAfter = child->type == ElementType::Table && i + 1 < kids.size() &&
-                                  startsTableCaption(kids[i + 1]);
-        if (captionFirst || captionAfter) {
-            const ElementPtr& paragraph = captionFirst ? child : kids[i + 1];
-            const ElementPtr& table = captionFirst ? kids[i + 1] : child;
-            auto figure = std::make_shared<Element>(ElementType::Figure);
-            figure->parent = parent.get();
-            figure->language = "tbl";
-            takeTableCaption(paragraph);
-            figure->title = takeTrailingId(paragraph, "tbl");
-            auto caption = makeCaption(paragraph, figure.get());
-            table->parent = figure.get();
-            if (captionFirst) figure->children = {caption, table};
-            else figure->children = {table, caption};
-            figure->sourceOffset = captionFirst ? paragraph->sourceOffset : table->sourceOffset;
-            rebuilt.push_back(figure);
-            changed = true;
-            ++i;
-            continue;
+        if (checkTable) {
+            const bool captionFirst = startsTableCaption(child) && i + 1 < kids.size() &&
+                                      kids[i + 1]->type == ElementType::Table;
+            const bool captionAfter = child->type == ElementType::Table && i + 1 < kids.size() &&
+                                      startsTableCaption(kids[i + 1]);
+            if (captionFirst || captionAfter) {
+                ensureRebuilt(i);
+                const ElementPtr& paragraph = captionFirst ? child : kids[i + 1];
+                const ElementPtr& table = captionFirst ? kids[i + 1] : child;
+                auto figure = std::make_shared<Element>(ElementType::Figure);
+                figure->parent = parent.get();
+                figure->language = "tbl";
+                takeTableCaption(paragraph);
+                figure->title = takeTrailingId(paragraph, "tbl");
+                auto caption = makeCaption(paragraph, figure.get());
+                table->parent = figure.get();
+                if (captionFirst) figure->children = {caption, table};
+                else figure->children = {table, caption};
+                figure->sourceOffset = captionFirst ? paragraph->sourceOffset : table->sourceOffset;
+                rebuilt.push_back(figure);
+                rootFlags |= DocFlagFigure;
+                ++i;
+                continue;
+            }
         }
-        rebuilt.push_back(child);
+        if (changed) rebuilt.push_back(child);
     }
     if (changed) parent->children = std::move(rebuilt);
 }
 
 MarkdownParser::MarkdownParser() = default;
 MarkdownParser::~MarkdownParser() = default;
+
+// Fast single-pass byte probe over raw markdown so post-parse AST walks skip
+// completely when their trigger characters never appear in the document.
+struct RawSyntaxHints {
+    bool hasInlineExt = false;  // '~', '=', '^'
+    bool hasWiki = false;       // "[["
+    bool hasAt = false;         // '@'
+    bool hasDotAlpha = false;   // '.' followed by ASCII letter (potential file ref)
+    bool hasColon = false;      // ':'
+};
+
+static RawSyntaxHints scanRawSyntaxHints(const std::string& markdown) {
+    RawSyntaxHints h;
+    const char* p = markdown.data();
+    const size_t n = markdown.size();
+    for (size_t i = 0; i < n; ++i) {
+        const unsigned char c = static_cast<unsigned char>(p[i]);
+        switch (c) {
+            case '~':
+            case '=':
+            case '^':
+                h.hasInlineExt = true;
+                break;
+            case '[':
+                // "[[", and the two that read as it once md4c is through:
+                // an escaped second bracket and a tag that leaves no element
+                if (i + 1 < n && (p[i + 1] == '[' || p[i + 1] == '\\' || p[i + 1] == '<')) h.hasWiki = true;
+                break;
+            case '@':
+                h.hasAt = true;
+                break;
+            case '.':
+                if (i + 2 < n && (std::isalpha(static_cast<unsigned char>(p[i + 1])) || p[i + 1] == '<')) h.hasDotAlpha = true;
+                break;
+            case '&':
+                // A numbered character reference can be any of the signs
+                // above once an HTML block's text is decoded
+                if (i + 1 < n && p[i + 1] == '#') {
+                    h.hasInlineExt = h.hasWiki = h.hasAt = h.hasDotAlpha = h.hasColon = true;
+                }
+                break;
+            case ':':
+                h.hasColon = true;
+                break;
+            default:
+                break;
+        }
+    }
+    return h;
+}
 
 static ParseResult parseCore(const std::string& markdown, FootnoteData* notes,
                              const CitationFinder& citations) {
@@ -1921,6 +2084,7 @@ static ParseResult parseCore(const std::string& markdown, FootnoteData* notes,
     ctx.inputStart = markdown.c_str();
     ctx.inputLength = markdown.size();
     ctx.notes = notes;
+    ctx.root->docFlags = DocFlagTracked;
 
     MD_PARSER parser = {
         0, // abi_version
@@ -1960,24 +2124,34 @@ static ParseResult parseCore(const std::string& markdown, FootnoteData* notes,
     }
 
     ctx.flushText();
-    splitInlineExtensions(ctx.root);
+    const RawSyntaxHints hints = scanRawSyntaxHints(markdown);
+    if (hints.hasInlineExt || ctx.escapedSigns) splitInlineExtensions(ctx.root);
     if (ctx.escapedSigns) restoreEscapedSigns(ctx.root);
-    splitWikiLinks(ctx.root);
-    if (citations) splitCitations(ctx.root, citations);
-    splitFileRefs(ctx.root);
-    splitEmojiShortcodes(ctx.root);
-    detectGitHubAlerts(ctx.root);
-    attachCaptions(ctx.root);
+    if (hints.hasWiki) splitWikiLinks(ctx.root);
+    if (citations && hints.hasAt) splitCitations(ctx.root, citations, ctx.root->docFlags);
+    if (hints.hasDotAlpha) splitFileRefs(ctx.root);
+    if (hints.hasColon) splitEmojiShortcodes(ctx.root);
+    if (ctx.root->docFlags & (DocFlagBlockQuote | DocFlagHtmlBlock)) detectGitHubAlerts(ctx.root);
+    if (ctx.root->docFlags & (DocFlagHeading | DocFlagTable | DocFlagImage | DocFlagMathDisplay | DocFlagHtmlBlock)) {
+        attachCaptions(ctx.root, ctx.root->docFlags);
+    }
     result.root = ctx.root;
     result.success = true;
     return result;
 }
 
 ParseResult MarkdownParser::parse(const std::string& markdown) {
+    // Fast path: when no "[^" sequence appears anywhere in the document, skip
+    // copying the full source string and per-line footnote scanning completely.
+    if (markdown.find("[^") == std::string::npos) {
+        return parseCore(markdown, nullptr, m_citations);
+    }
     auto notes = extractFootnotes(markdown);
     auto result = parseCore(notes.source, &notes, m_citations);
     if (result.success) appendFootnotes(result.root, notes, [&](const std::string& body) {
-        return parseCore(body, nullptr, m_citations); // Nested footnote references stay literal.
+        auto sub = parseCore(body, nullptr, m_citations); // Nested footnote references stay literal.
+        if (sub.success && sub.root && result.root) result.root->docFlags |= sub.root->docFlags;
+        return sub;
     });
     return result;
 }

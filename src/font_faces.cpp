@@ -7,6 +7,7 @@
 #include <windows.h>
 #include <dwrite_3.h>
 
+#include <atomic>
 #include <cwctype>
 #include <fstream>
 #include <iterator>
@@ -24,7 +25,11 @@ struct Face {
 };
 
 std::mutex lock;
-std::map<std::wstring, Face> faces;  // by family, lower case
+std::atomic<bool> g_hasAny{false};
+std::map<std::wstring, Face>& facesMap() {
+    static std::map<std::wstring, Face> map;  // by family, lower case
+    return map;
+}
 IDWriteFactory5* factory = nullptr;
 IDWriteInMemoryFontFileLoader* memory = nullptr;
 
@@ -185,35 +190,46 @@ void load(const std::vector<css::FontFace>& list, std::vector<css::Diagnostic>& 
             loaded.collection->Release();
             continue;
         }
+        auto& faces = facesMap();
         auto old = faces.find(key);
         if (old != faces.end() && old->second.collection) old->second.collection->Release();
         faces[key] = std::move(loaded);
+        g_hasAny.store(true, std::memory_order_release);
     }
 }
 
+bool hasAny() {
+    return g_hasAny.load(std::memory_order_acquire);
+}
+
 bool has(const std::wstring& family) {
+    if (!g_hasAny.load(std::memory_order_acquire)) return false;
     std::lock_guard<std::mutex> guard(lock);
-    return faces.count(lower(family)) != 0;
+    return facesMap().count(lower(family)) != 0;
 }
 
 const wchar_t* name(const wchar_t* family) {
-    if (!family) return family;
+    if (!family || !g_hasAny.load(std::memory_order_acquire)) return family;
     std::lock_guard<std::mutex> guard(lock);
+    auto& faces = facesMap();
     if (faces.empty()) return family;
     auto found = faces.find(lower(family));
     return found == faces.end() ? family : found->second.name.c_str();
 }
 
 IDWriteFontCollection* collection(const wchar_t* family) {
-    if (!family) return nullptr;
+    if (!family || !g_hasAny.load(std::memory_order_acquire)) return nullptr;
     std::lock_guard<std::mutex> guard(lock);
+    auto& faces = facesMap();
     if (faces.empty()) return nullptr;
     auto found = faces.find(lower(family));
     return found == faces.end() ? nullptr : found->second.collection;
 }
 
 std::vector<std::wstring> files(const std::wstring& family) {
+    if (!g_hasAny.load(std::memory_order_acquire)) return {};
     std::lock_guard<std::mutex> guard(lock);
+    auto& faces = facesMap();
     auto found = faces.find(lower(family));
     return found == faces.end() ? std::vector<std::wstring>() : found->second.files;
 }

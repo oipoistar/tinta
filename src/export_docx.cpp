@@ -232,6 +232,7 @@ constexpr float kRasterScale = 2.0f;
 std::string encodeWicPng(App& app, IWICBitmap* bitmap, UINT width,
                          UINT height) {
     std::string png;
+    if (!ensureWic(app)) return png;
     IStream* stream = nullptr;
     if (FAILED(CreateStreamOnHGlobal(nullptr, TRUE, &stream))) return png;
     IWICBitmapEncoder* encoder = nullptr;
@@ -267,7 +268,7 @@ struct RasterTarget {
     UINT width = 0, height = 0;
 
     bool open(App& app, float w, float h) {
-        if (!app.wicFactory || !app.d2dFactory) return false;
+        if (!ensureWic(app) || !app.d2dFactory) return false;
         width = (UINT)std::ceil(std::max(1.0f, w));
         height = (UINT)std::ceil(std::max(1.0f, h));
         if (width > 16000 || height > 16000) return false;
@@ -2206,7 +2207,7 @@ bool plantumlOpaquePixels(App& app, const std::wstring& pngPath, UINT scale,
                           std::vector<BYTE>& pixels, UINT& outW, UINT& outH) {
     pixels.clear();
     outW = outH = 0;
-    if (!app.wicFactory || pngPath.empty() || scale == 0) return false;
+    if (!ensureWic(app) || pngPath.empty() || scale == 0) return false;
 
     IWICBitmapDecoder* decoder = nullptr;
     IWICBitmapFrameDecode* frame = nullptr;
@@ -2339,7 +2340,7 @@ bool copyPlantumlImageToClipboard(App& app, const std::wstring& pngPath, bool* h
 // Ctrl+V in the editor with a bitmap on the clipboard: encode it as PNG
 // into the given file (screenshots land beside the document)
 bool clipboardImageToPngFile(App& app, HWND hwnd, const std::wstring& path) {
-    if (!IsClipboardFormatAvailable(CF_BITMAP) || !app.wicFactory) {
+    if (!IsClipboardFormatAvailable(CF_BITMAP) || !ensureWic(app)) {
         return false;
     }
     if (!openClipboard(hwnd)) return false;

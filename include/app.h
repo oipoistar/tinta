@@ -310,6 +310,12 @@ D2DTheme themeAsBase(int index);
 // still there, else wherever it moved; -1 when no theme has the name. With
 // no name, `index` as it is
 int themeIndexNamed(const std::string& name, int index);
+// Whether a saved choice (a name, and the index it had) is certainly one of
+// the built-in themes, which startup asks before the user's themes are
+// loaded: an index past the built-in ones is a theme of the user's, and
+// that one may carry a built-in theme's name ("Midnight.css" in the themes
+// folder), so only loading the themes can tell which was meant
+bool themeChoiceIsBuiltin(const std::string& name, int index);
 std::string themeNameAt(int index);  // UTF-8; empty out of range
 
 // The face headings render with: headingfont= when the theme sets one,
@@ -499,6 +505,10 @@ struct Settings {
 
 // Application state
 struct App {
+    struct SkipDefaultTheme {};
+    App() = default;
+    explicit App(SkipDefaultTheme) : theme{} {}
+
     // Win32
     HWND hwnd = nullptr;
     int width = 1024;
@@ -547,8 +557,23 @@ struct App {
     ID2D1SolidColorBrush* brush = nullptr;
     ID2D1DeviceContext* deviceContext = nullptr;  // For color emoji rendering
 
-    // WIC (Windows Imaging Component) for image loading
+    // WIC (Windows Imaging Component) for image loading (initialized lazily)
+    bool comInitialized = false;
     IWICImagingFactory* wicFactory = nullptr;
+    // Cached system font collection (avoids repeated GetSystemFontCollection calls)
+    IDWriteFontCollection* systemFontCollection = nullptr;
+    // When true during startup, updateOverlayFormats builds only folderBrowserFormat
+    // eagerly and defers the remaining overlay/editor formats to ensureSecondaryFormats().
+    bool deferSecondaryFormats = false;
+    // Cached start-page text formats (released in releaseOverlayFormats)
+    struct StartPageFormatEntry {
+        float sizeDip = 0.0f;
+        DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_NORMAL;
+        bool wrap = false;
+        bool ellipsis = false;
+        IDWriteTextFormat* format = nullptr;
+    };
+    std::vector<StartPageFormatEntry> startPageFormats;
 
     // Image cache
     struct ImageEntry {
@@ -1676,6 +1701,8 @@ struct App {
     float layoutIndent = 0.0f;
     float layoutMaxWidth = 0.0f;
     size_t layoutTimeUs = 0;      // total layout time for the current cycle
+    // Active intra-block continuation state for huge code blocks / tables
+    std::shared_ptr<void> pendingLayoutBlock;
 
     // Plain-text .md reference existence per resolved path (#127); cleared
     // with the layout so reload and file changes re-check the disk
@@ -2031,6 +2058,7 @@ struct App {
         layoutTextRuns.clear();
         layoutRects.clear();
         blockSpans.clear();
+        pendingLayoutBlock.reset();
         ++layoutSerial;
         frontmatterOverflow.clear();
         layoutLines.clear();
@@ -2081,6 +2109,10 @@ struct App {
             if (fmt.code) { fmt.code->Release(); fmt.code = nullptr; }
         }
         themePreviewFormats.clear();
+        for (auto& entry : startPageFormats) {
+            if (entry.format) { entry.format->Release(); entry.format = nullptr; }
+        }
+        startPageFormats.clear();
     }
 
     void releaseImageCache() {
@@ -2111,6 +2143,7 @@ struct App {
         releaseOverlayFormats();
         releaseImageCache();
         if (wicFactory) { wicFactory->Release(); wicFactory = nullptr; }
+        if (systemFontCollection) { systemFontCollection->Release(); systemFontCollection = nullptr; }
         if (brush) { brush->Release(); brush = nullptr; }
         if (dashedStrokeStyle) { dashedStrokeStyle->Release(); dashedStrokeStyle = nullptr; }
         if (deviceContext) { deviceContext->Release(); deviceContext = nullptr; }

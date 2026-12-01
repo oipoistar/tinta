@@ -13,6 +13,8 @@ bool startPageActive(const App& app);
 // Reloads app.startPageRecents from settings.ini; called on every
 // appearance transition so the list is always current
 void startPageRefreshRecents(App& app);
+// Seeds app.startPageRecents from already-loaded Settings at startup
+void startPageSeedRecents(App& app, const Settings& settings);
 
 // Lazily creates the shared hero icon bitmap (also used by the edit rail)
 void startPageEnsureIcon(App& app);

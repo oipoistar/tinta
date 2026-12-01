@@ -83,10 +83,11 @@ for variant in args.variants:
         for n in range(args.runs):
             events=list(csv.DictReader((base/'results'/variant/f'{case}-{n}.csv').open()))
             get=lambda name: next(e for e in events if e['event']==name)
+            opt=lambda name: next((float(e['duration_us'])/1000 for e in events if e['event']==name), 0.0)
             renders=[e for e in events if e['event']=='render' and e['visible']=='1']
             if not renders: raise RuntimeError('No visible first frame')
             first=renders[0]
-            values={name:float(get(name)['duration_us'])/1000 for name in ['loader','themes','language','settings','formats','typography','chrome','d2d_init','target','end_draw']}
+            values={name:opt(name) for name in ['loader','themes','language','settings','formats','typography','chrome','d2d_init','target','end_draw']}
             values['first_frame']=(int(first['start_us'])+int(first['duration_us']))/1000
             values['render']=float(first['duration_us'])/1000
             for label,start,end in [('window','before_window','after_window'),('file','before_load','after_load'),('show','before_show','after_show')]:

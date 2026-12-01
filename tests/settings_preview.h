@@ -1,5 +1,6 @@
 #pragma once
 #include "app.h"
+#include "d2d_init.h"
 #include "overlays.h"
 #include <filesystem>
 
@@ -36,7 +37,10 @@ inline bool saveSettingsPreview(App& app, const std::filesystem::path& path) {
     const auto drawn = target->EndDraw();
     app.renderTarget = previousTarget;
     app.brush = previousBrush;
-    if (!bitmap) return false;
+    if (!bitmap || !ensureWic(app)) {
+        if (bitmap) DeleteObject(bitmap);
+        return false;
+    }
     ComPtr<IWICBitmap> image;
     ComPtr<IWICStream> stream;
     ComPtr<IWICBitmapEncoder> encoder;

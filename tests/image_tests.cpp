@@ -26,6 +26,7 @@ void check(bool value, const char* message) {
 
 bool writeImage(App& app, const wchar_t* path, UINT width, UINT height,
                 bool jpeg = false, double dpiValue = 96.0, bool alpha = false) {
+    if (!ensureWic(app)) return false;
     ComPtr<IWICStream> stream;
     ComPtr<IWICBitmapEncoder> encoder;
     ComPtr<IWICBitmapFrameEncode> frame;
@@ -80,6 +81,7 @@ void generateAssets(App& app) {
 }
 
 void decoding(App& app) {
+    check(ensureWic(app), "WIC factory initializes on demand");
     DecodedImage decoded;
     check(SUCCEEDED(decodeImageFile(app.wicFactory, L"image-cache-assets/large.jpg", 8192, decoded)),
           "large JPEG decodes");

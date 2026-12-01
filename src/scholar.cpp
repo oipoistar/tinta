@@ -789,26 +789,35 @@ qmd::CitationFinder finder(const Session& session) {
 std::vector<std::string> finish(const ElementPtr& root, const Session& session) {
     std::vector<std::string> problems = session.problems;
     if (!root) return problems;
+    const uint32_t flags = root->docFlags;
+    const bool knownFlags = (flags & qmd::DocFlagTracked) != 0;
     const Words words = wordsFor(frontOf(root));
     Numbering numbering{words};
-    number(root, numbering);
+    if (!knownFlags || (flags & (qmd::DocFlagFigure | qmd::DocFlagTable | qmd::DocFlagMathDisplay | qmd::DocFlagMathInline |
+                                qmd::DocFlagHtmlBlock))) {
+        number(root, numbering);
+    }
     const auto& front = frontOf(root);
-    numberSections(root, truthy(scalar(front, "numbersections")) || truthy(scalar(front, "numberSections")),
-                   numbering.ids);
+    if (!knownFlags || (flags & (qmd::DocFlagHeading | qmd::DocFlagHtmlBlock))) {
+        numberSections(root, truthy(scalar(front, "numbersections")) || truthy(scalar(front, "numberSections")),
+                       numbering.ids);
+    }
 
     // @fig:id and friends
-    std::vector<ElementPtr> references;
-    collect(root, ElementType::CrossReference, references);
-    for (size_t i = 0; i < references.size(); ++i) {
-        const ElementPtr& ref = references[i];
-        auto found = cite::find(ref->text, [](std::string_view) { return true; });
-        if (found.empty()) continue;
-        std::string first;
-        const std::string reads = renderReference(found[0], words, numbering.ids, first, problems);
-        ref->children = {text(reads, ref.get())};
-        ref->url = first.empty() ? std::string() : "#" + first;
-        ref->title = "xref-" + std::to_string(i + 1);
-        ref->level = reads.find('?') != std::string::npos;  // names something missing
+    if (!knownFlags || (flags & qmd::DocFlagCrossRef)) {
+        std::vector<ElementPtr> references;
+        collect(root, ElementType::CrossReference, references);
+        for (size_t i = 0; i < references.size(); ++i) {
+            const ElementPtr& ref = references[i];
+            auto found = cite::find(ref->text, [](std::string_view) { return true; });
+            if (found.empty()) continue;
+            std::string first;
+            const std::string reads = renderReference(found[0], words, numbering.ids, first, problems);
+            ref->children = {text(reads, ref.get())};
+            ref->url = first.empty() ? std::string() : "#" + first;
+            ref->title = "xref-" + std::to_string(i + 1);
+            ref->level = reads.find('?') != std::string::npos;  // names something missing
+        }
     }
 
     // Citations, formatted all at once: numbers, disambiguation and ibid

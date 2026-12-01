@@ -6,6 +6,9 @@
 std::wstring getSettingsPath();
 void saveSettings(const Settings& settings);
 Settings loadSettings();
+// Minimal Win32 scan of settings.ini for openInTabs (default true) so
+// second-instance tab handoffs avoid full settings/theme/i18n setup.
+bool fastReadOpenInTabs();
 
 // Reading position memory (#77): most-recent-first list capped in remember.
 // The persist/lookup helpers load and save settings.ini themselves.

@@ -1066,29 +1066,8 @@ void renderTabStrip(App& app) {
 
     // App icon (16px, centered in a 40px cell)
     float iconCell = dpi(app, 40.0f);
-    if (!app.titleIconBitmap && app.wicFactory && app.renderTarget) {
-        HICON icon = (HICON)LoadImageW(GetModuleHandleW(nullptr), L"IDI_ICON1",
-                                       IMAGE_ICON, 32, 32, 0);
-        if (icon) {
-            IWICBitmap* wicBitmap = nullptr;
-            if (SUCCEEDED(app.wicFactory->CreateBitmapFromHICON(
-                    icon, &wicBitmap)) && wicBitmap) {
-                IWICFormatConverter* converter = nullptr;
-                if (SUCCEEDED(app.wicFactory->CreateFormatConverter(
-                        &converter)) && converter) {
-                    if (SUCCEEDED(converter->Initialize(
-                            wicBitmap, GUID_WICPixelFormat32bppPBGRA,
-                            WICBitmapDitherTypeNone, nullptr, 0.0,
-                            WICBitmapPaletteTypeCustom))) {
-                        app.renderTarget->CreateBitmapFromWicBitmap(
-                            converter, nullptr, &app.titleIconBitmap);
-                    }
-                    converter->Release();
-                }
-                wicBitmap->Release();
-            }
-            DestroyIcon(icon);
-        }
+    if (!app.titleIconBitmap && app.renderTarget) {
+        app.titleIconBitmap = createAppIconBitmap(app.renderTarget, 32);
     }
     if (!app.editMode || app.editorReadingPreview) renderAppMenuButtonBackground(app);
     if (app.titleIconBitmap) {
@@ -1119,19 +1098,19 @@ void renderTabStrip(App& app) {
         float labelRight = std::max(textLeft, maxRight - dpi(app, 74.0f));
         if (app.folderBrowserFormat) {
             app.brush->SetColor(muted);
-            app.renderTarget->DrawText(
-                title.c_str(), (UINT32)title.size(), app.folderBrowserFormat,
-                D2D1::RectF(textLeft, centre - dpi(app, 9.0f),
-                            labelRight, stripH),
-                app.brush);
             IDWriteTextLayout* layout = nullptr;
+            const float availW = std::max(1.0f, labelRight - textLeft);
+            const float topY = centre - dpi(app, 9.0f);
             app.dwriteFactory->CreateTextLayout(
                 title.c_str(), (UINT32)title.size(), app.folderBrowserFormat,
-                std::max(1.0f, labelRight - textLeft), stripH, &layout);
+                availW, std::max(1.0f, stripH - topY), &layout);
             if (layout) {
+                app.renderTarget->DrawTextLayout(
+                    D2D1::Point2F(textLeft, topY), layout, app.brush,
+                    D2D1_DRAW_TEXT_OPTIONS_CLIP);
                 DWRITE_TEXT_METRICS tm{};
                 layout->GetMetrics(&tm);
-                textRight += tm.width;
+                textRight += std::min(tm.width, availW);
                 layout->Release();
             }
         }

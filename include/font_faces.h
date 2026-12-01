@@ -16,6 +16,8 @@ namespace fontfaces {
 // Loads a sheet's faces, replacing any loaded before under the same family
 // names; what cannot be read goes to `problems` ("fonts/X.ttf cannot be read")
 void load(const std::vector<css::FontFace>& faces, std::vector<css::Diagnostic>& problems);
+// Fast lock-free check: true only after at least one @font-face has been loaded
+bool hasAny();
 // Whether a family is one a theme brought
 bool has(const std::wstring& family);
 // The name and collection to make a format of `family` with: a theme's own

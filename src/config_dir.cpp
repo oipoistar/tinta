@@ -34,9 +34,17 @@ std::wstring tintaConfigDir() {
         }
     }
 
+    // Read %APPDATA% directly from KERNEL32 to keep SHELL32.dll delay-loaded
+    // off the cold-start critical path; fall back to SHGetFolderPathW only if
+    // the environment variable is missing.
     wchar_t appDataPath[MAX_PATH];
-    if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, 0,
-                                   appDataPath))) {
+    DWORD envLen = GetEnvironmentVariableW(L"APPDATA", appDataPath, MAX_PATH);
+    bool haveAppData = (envLen > 0 && envLen < MAX_PATH);
+    if (!haveAppData) {
+        haveAppData = SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_APPDATA,
+                                                 nullptr, 0, appDataPath));
+    }
+    if (haveAppData) {
         std::wstring path = appDataPath;
         path += L"\\Tinta";
         CreateDirectoryW(path.c_str(), nullptr);  // Create if not exists

@@ -1,4 +1,5 @@
 #include "frontmatter_ui.h"
+#include "d2d_init.h"
 #include "render.h"
 #include "file_utils.h"
 #include "folding.h"
@@ -20,6 +21,7 @@
 #include "plantuml_queue.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -97,15 +99,7 @@ static LayoutInfo createLayout(App& app, std::wstring_view text, IDWriteTextForm
                 spaced->Release();
             }
         }
-        // Apply font fallback for emoji support
-        if (app.fontFallback) {
-            IDWriteTextLayout2* layout2 = nullptr;
-            if (SUCCEEDED(info.layout->QueryInterface(__uuidof(IDWriteTextLayout2),
-                    reinterpret_cast<void**>(&layout2)))) {
-                layout2->SetFontFallback(app.fontFallback);
-                layout2->Release();
-            }
-        }
+        // Document formats already carry app.fontFallback via IDWriteTextFormat1::SetFontFallback.
         DWRITE_TEXT_METRICS metrics{};
         info.layout->GetMetrics(&metrics);
         info.width = metrics.widthIncludingTrailingWhitespace;
@@ -794,12 +788,17 @@ void analyzeBreakOpportunities(App& app, const std::wstring& text, std::vector<b
 // when the layout has no line to measure
 static float layoutBaseline(IDWriteTextLayout* layout) {
     if (!layout) return -1.0f;
+    DWRITE_LINE_METRICS stackLines[4];
     UINT32 count = 0;
-    layout->GetLineMetrics(nullptr, 0, &count);
-    if (!count) return -1.0f;
-    std::vector<DWRITE_LINE_METRICS> lines(count);
-    if (FAILED(layout->GetLineMetrics(lines.data(), count, &count))) return -1.0f;
-    return lines.front().baseline;
+    HRESULT hr = layout->GetLineMetrics(stackLines, 4, &count);
+    if (SUCCEEDED(hr) && count > 0) return stackLines[0].baseline;
+    if (hr == E_NOT_SUFFICIENT_BUFFER && count > 0) {
+        std::vector<DWRITE_LINE_METRICS> lines(count);
+        if (SUCCEEDED(layout->GetLineMetrics(lines.data(), count, &count)) && count > 0) {
+            return lines.front().baseline;
+        }
+    }
+    return -1.0f;
 }
 
 // Where Latin text in this format sits below the top of its layout: the
@@ -1302,21 +1301,29 @@ static void layoutInlineContent(App& app, const std::vector<ElementPtr>& element
         LayoutInfo measureInfo = createLayout(app, text, format, lineHeight, typography, spacing);
         {
             if (measureInfo.layout) {
+                DWRITE_CLUSTER_METRICS stackClusters[128];
+                std::vector<DWRITE_CLUSTER_METRICS> heapClusters;
                 UINT32 clusterCount = 0;
-                measureInfo.layout->GetClusterMetrics(nullptr, 0, &clusterCount);
-                if (clusterCount > 0) {
-                    std::vector<DWRITE_CLUSTER_METRICS> clusters(clusterCount);
+                HRESULT chr = measureInfo.layout->GetClusterMetrics(stackClusters, 128, &clusterCount);
+                const DWRITE_CLUSTER_METRICS* cdata = nullptr;
+                if (SUCCEEDED(chr) && clusterCount > 0) {
+                    cdata = stackClusters;
+                } else if (chr == E_NOT_SUFFICIENT_BUFFER && clusterCount > 0) {
+                    heapClusters.resize(clusterCount);
                     if (SUCCEEDED(measureInfo.layout->GetClusterMetrics(
-                            clusters.data(), clusterCount, &clusterCount))) {
-                        size_t cpos = 0;
-                        float w = 0.0f;
-                        for (UINT32 ci = 0; ci < clusterCount && cpos < text.length(); ci++) {
-                            w += clusters[ci].width;
-                            cpos += clusters[ci].length;
-                            if (cpos <= text.length()) {
-                                cumW[cpos] = w;
-                                isBoundary[cpos] = true;
-                            }
+                            heapClusters.data(), clusterCount, &clusterCount)) && clusterCount > 0) {
+                        cdata = heapClusters.data();
+                    }
+                }
+                if (cdata) {
+                    size_t cpos = 0;
+                    float w = 0.0f;
+                    for (UINT32 ci = 0; ci < clusterCount && cpos < text.length(); ci++) {
+                        w += cdata[ci].width;
+                        cpos += cdata[ci].length;
+                        if (cpos <= text.length()) {
+                            cumW[cpos] = w;
+                            isBoundary[cpos] = true;
                         }
                     }
                 }
@@ -2788,20 +2795,13 @@ static bool codeRowHangs(wchar_t c) {
 // place a line may break where the row has one, inside a word where it has
 // none. DirectWrite decides, with the block's own font, features and
 // fallback, so a row of mixed scripts is measured as it is drawn.
-static void codeRows(App& app, const std::wstring& line, float width, float lineHeight, std::vector<CodeRow>& rows) {
+static void codeRows(App& app, std::wstring_view line, float width, float lineHeight, std::vector<CodeRow>& rows) {
     rows.clear();
     IDWriteTextLayout* layout = nullptr;
     app.dwriteFactory->CreateTextLayout(line.data(), (UINT32)line.length(), app.codeFormat, width, lineHeight,
                                         &layout);
     if (!layout) return;
     if (app.codeTypography) layout->SetTypography(app.codeTypography, {0, (UINT32)line.length()});
-    if (app.fontFallback) {
-        IDWriteTextLayout2* layout2 = nullptr;
-        if (SUCCEEDED(layout->QueryInterface(__uuidof(IDWriteTextLayout2), reinterpret_cast<void**>(&layout2)))) {
-            layout2->SetFontFallback(app.fontFallback);
-            layout2->Release();
-        }
-    }
     layout->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);  // which cuts a word longer than the row
     UINT32 count = 0;
     layout->GetLineMetrics(nullptr, 0, &count);
@@ -3104,19 +3104,20 @@ static void layoutCodeBlock(App& app, const ElementPtr& elem, float& y, float in
         return info;
     };
 
+    std::vector<SyntaxToken> tokens;
     while (lineStart < wcode.length()) {
         size_t lineEnd = wcode.find(L'\n', lineStart);
         if (lineEnd == std::wstring::npos) lineEnd = wcode.length();
 
-        std::wstring wline = wcode.substr(lineStart, lineEnd - lineStart);
-        if (!wline.empty() && wline.back() == L'\r') wline.pop_back();
-        const std::wstring_view lineView(wline);
+        size_t lineLen = lineEnd - lineStart;
+        if (lineLen > 0 && wcode[lineStart + lineLen - 1] == L'\r') --lineLen;
+        const std::wstring_view lineView(wcode.data() + lineStart, lineLen);
 
         size_t lineDocStart = codeDocStart + lineStart;
 
         pieces.clear();
         if (language > 0) {
-            std::vector<SyntaxToken> tokens = tokenizeLine(wline, language, syntaxState);
+            tokenizeLineInto(lineView, language, syntaxState, tokens);
 
             // Merge consecutive same-color tokens into one layout — a line
             // typically collapses to a handful of color runs instead of one
@@ -3134,7 +3135,7 @@ static void layoutCodeBlock(App& app, const ElementPtr& elem, float& y, float in
                     D2D1_COLOR_F c = getTokenColor(app.theme, next.tokenType);
                     bool sameColor = c.r == runColor.r && c.g == runColor.g &&
                                      c.b == runColor.b && c.a == runColor.a;
-                    // Tokens are views into wline; only merge physically
+                    // Tokens are views into lineView; only merge physically
                     // adjacent ones so the combined view stays valid
                     bool adjacent = next.text.data() == runText.data() + runText.size();
                     if (!sameColor || !adjacent) break;
@@ -3143,15 +3144,15 @@ static void layoutCodeBlock(App& app, const ElementPtr& elem, float& y, float in
                 }
 
                 Piece piece;
-                piece.start = (size_t)(runText.data() - wline.data());
+                piece.start = (size_t)(runText.data() - lineView.data());
                 piece.length = runText.size();
                 piece.color = runColor;
                 pieces.push_back(std::move(piece));
                 ti = tj;
             }
-        } else if (!wline.empty()) {
+        } else if (!lineView.empty()) {
             Piece piece;
-            piece.length = wline.length();
+            piece.length = lineView.length();
             piece.color = codeText;
             pieces.push_back(std::move(piece));
         }
@@ -3206,7 +3207,7 @@ static void layoutCodeBlock(App& app, const ElementPtr& elem, float& y, float in
         };
 
         rows.clear();
-        if (wraps && lineWidth > innerWidth) codeRows(app, wline, innerWidth, lineHeight, rows);
+        if (wraps && lineWidth > innerWidth) codeRows(app, lineView, innerWidth, lineHeight, rows);
         if (!rows.empty()) {
             for (const CodeRow& row : rows) layRow(row.start, row.length, row.drawn);
             wrappedRows += (int)rows.size() - 1;
@@ -3216,7 +3217,7 @@ static void layoutCodeBlock(App& app, const ElementPtr& elem, float& y, float in
                 piece.info = {};
             }
         } else {
-            layRow(0, wline.length(), wline.length());
+            layRow(0, lineView.length(), lineView.length());
         }
 
         if (lineEnd == wcode.length()) break;
@@ -3725,7 +3726,7 @@ static void asyncImageWorker(HWND hwnd, UINT maxDimension,
 // render; <text> elements are not supported by D2D's SVG subset.
 static bool loadSvgBitmap(App& app, const std::wstring& path,
                           App::ImageEntry& entry) {
-    if (!app.d2dFactory || !app.wicFactory || !app.renderTarget) return false;
+    if (!app.d2dFactory || !ensureWic(app) || !app.renderTarget) return false;
     std::ifstream file(path, std::ios::binary);
     if (!file) return false;
     std::string bytes((std::istreambuf_iterator<char>(file)),
@@ -3909,7 +3910,7 @@ static App::ImageEntry& getOrLoadImage(App& app, const std::string& src, bool fr
     App::ImageEntry entry;
     entry.failed = true;  // assume failure
 
-    if (!app.wicFactory || !app.renderTarget) {
+    if (!app.renderTarget || (!isUrl && !ensureWic(app))) {
         app.storeImageCacheEntry(key, std::move(entry));
         return app.imageCache[key];
     }
@@ -4064,40 +4065,64 @@ static void layoutTable(App& app, const ElementPtr& elem, float& y, float indent
         page::Style headCss, bodyCss;
         if (headRows > 0) headCss = page::child(app, tableCss, head);
         if (bodyRows > 0) bodyCss = page::child(app, tableCss, body, headRows > 0 ? &head : nullptr, headRows > 0 ? 1 : 0);
-        std::vector<css::Element> headTrs, bodyTrs;
-        for (size_t r = 0; r < headRows; r++) headTrs.push_back(named("tr", (int)r + 1, (int)headRows));
-        for (size_t r = 0; r < bodyRows; r++) bodyTrs.push_back(named("tr", (int)r + 1, (int)bodyRows));
-        // A row's cells: all th or all td in most rows, named once for
-        // every row of as many cells
-        std::vector<css::Element> uniform[2], mixed;
-        for (size_t r = 0; r < rows.size(); r++) {
-            rowCss[r] = r < headRows ? page::child(app, headCss, headTrs[r], headTrs.data(), r)
-                                     : page::child(app, bodyCss, bodyTrs[r - headRows], bodyTrs.data(), r - headRows);
-            const size_t first = rowFirst[r], count = rowFirst[r + 1] - first;
-            if (count == 0) continue;
-            int ths = 0;
-            for (size_t k = 0; k < count; k++) ths += cells[first + k].header ? 1 : 0;
-            const std::vector<css::Element>* kind = &mixed;
-            if (ths == 0 || ths == (int)count) {
-                std::vector<css::Element>& same = uniform[ths > 0 ? 1 : 0];
-                if (same.size() != count) {
-                    same.clear();
-                    for (size_t k = 0; k < count; k++) same.push_back(named(ths > 0 ? "th" : "td", (int)k + 1, (int)count));
-                }
-                kind = &same;
-            } else {
-                mixed.clear();
-                int th = 0, td = 0;
-                for (size_t k = 0; k < count; k++) {
-                    const bool header = cells[first + k].header;
-                    css::Element e = named(header ? "th" : "td", (int)k + 1, (int)count);
-                    e.typeIndex = header ? ++th : ++td;
-                    e.typeCount = header ? ths : (int)count - ths;
-                    mixed.push_back(e);
+        if (!page::needsSiblingContext(app)) {
+            // Fast path: when no active CSS rule inspects sibling order, every
+            // thead/tbody tr and every th/td under it resolves to the same style.
+            const css::Element trEl = named("tr", 1, 1);
+            const css::Element thEl = named("th", 1, 1);
+            const css::Element tdEl = named("td", 1, 1);
+            const page::Style headTrCss = headRows > 0 ? page::child(app, headCss, trEl) : page::Style{};
+            const page::Style bodyTrCss = bodyRows > 0 ? page::child(app, bodyCss, trEl) : page::Style{};
+            const page::Style headThCss = headRows > 0 ? page::child(app, headTrCss, thEl) : page::Style{};
+            const page::Style headTdCss = headRows > 0 ? page::child(app, headTrCss, tdEl) : page::Style{};
+            const page::Style bodyThCss = bodyRows > 0 ? page::child(app, bodyTrCss, thEl) : page::Style{};
+            const page::Style bodyTdCss = bodyRows > 0 ? page::child(app, bodyTrCss, tdEl) : page::Style{};
+            for (size_t r = 0; r < rows.size(); r++) {
+                const bool inHead = r < headRows;
+                rowCss[r] = inHead ? headTrCss : bodyTrCss;
+                const size_t first = rowFirst[r], end = rowFirst[r + 1];
+                for (size_t idx = first; idx < end; ++idx) {
+                    const bool isTh = cells[idx].header;
+                    cellCss[idx] = inHead ? (isTh ? headThCss : headTdCss)
+                                          : (isTh ? bodyThCss : bodyTdCss);
                 }
             }
-            for (size_t k = 0; k < count; k++)
-                cellCss[first + k] = page::child(app, rowCss[r], (*kind)[k], kind->data(), k);
+        } else {
+            std::vector<css::Element> headTrs, bodyTrs;
+            for (size_t r = 0; r < headRows; r++) headTrs.push_back(named("tr", (int)r + 1, (int)headRows));
+            for (size_t r = 0; r < bodyRows; r++) bodyTrs.push_back(named("tr", (int)r + 1, (int)bodyRows));
+            // A row's cells: all th or all td in most rows, named once for
+            // every row of as many cells
+            std::vector<css::Element> uniform[2], mixed;
+            for (size_t r = 0; r < rows.size(); r++) {
+                rowCss[r] = r < headRows ? page::child(app, headCss, headTrs[r], headTrs.data(), r)
+                                         : page::child(app, bodyCss, bodyTrs[r - headRows], bodyTrs.data(), r - headRows);
+                const size_t first = rowFirst[r], count = rowFirst[r + 1] - first;
+                if (count == 0) continue;
+                int ths = 0;
+                for (size_t k = 0; k < count; k++) ths += cells[first + k].header ? 1 : 0;
+                const std::vector<css::Element>* kind = &mixed;
+                if (ths == 0 || ths == (int)count) {
+                    std::vector<css::Element>& same = uniform[ths > 0 ? 1 : 0];
+                    if (same.size() != count) {
+                        same.clear();
+                        for (size_t k = 0; k < count; k++) same.push_back(named(ths > 0 ? "th" : "td", (int)k + 1, (int)count));
+                    }
+                    kind = &same;
+                } else {
+                    mixed.clear();
+                    int th = 0, td = 0;
+                    for (size_t k = 0; k < count; k++) {
+                        const bool header = cells[first + k].header;
+                        css::Element e = named(header ? "th" : "td", (int)k + 1, (int)count);
+                        e.typeIndex = header ? ++th : ++td;
+                        e.typeCount = header ? ths : (int)count - ths;
+                        mixed.push_back(e);
+                    }
+                }
+                for (size_t k = 0; k < count; k++)
+                    cellCss[first + k] = page::child(app, rowCss[r], (*kind)[k], kind->data(), k);
+            }
         }
     }
     // One padding for the grid, the body cells' (or the header's)
@@ -4618,6 +4643,26 @@ static void layoutProperties(App& app, const ElementPtr& elem, float& y, float i
                               app.contentScale * app.zoomFactor);
 }
 
+// A block's side margins and its max-width, when a CSS theme sets them:
+// where the block starts and how wide it may be. For every block, the ones
+// laid out in steps too (a long code block, a long table)
+static void applyBlockBox(App& app, const page::Style& css, float& indent, float& maxWidth) {
+    if (!css) return;
+    using css::Prop;
+    if (css.has(Prop::MarginLeft)) {
+        const float m = page::px(app, css->margin[3]);
+        indent += m;
+        maxWidth -= m;
+    }
+    if (css.has(Prop::MarginRight)) maxWidth -= page::px(app, css->margin[1]);
+    if (css.has(Prop::MaxWidth) && (css->maxWidth.kind == css::Length::Px || css->maxWidth.kind == css::Length::Percent)) {
+        const float cap = css->maxWidth.kind == css::Length::Px ? page::px(app, css->maxWidth.value)
+                                                                : css->maxWidth.resolve(maxWidth);
+        maxWidth = std::min(maxWidth, cap);
+    }
+    maxWidth = std::max(maxWidth, 1.0f);
+}
+
 static void layoutElement(App& app, const ElementPtr& elem, float& y, float indent, float maxWidth) {
     if (!elem) return;
 
@@ -4632,21 +4677,7 @@ static void layoutElement(App& app, const ElementPtr& elem, float& y, float inde
             if (page::recording(app)) page::recordBlock(app, D2D1::RectF(left, top, right, y));
         }
     } recorded{app, y, y, indent, indent + maxWidth};
-    if (const page::Style& css = block.style()) {
-        using css::Prop;
-        if (css.has(Prop::MarginLeft)) {
-            const float m = page::px(app, css->margin[3]);
-            indent += m;
-            maxWidth -= m;
-        }
-        if (css.has(Prop::MarginRight)) maxWidth -= page::px(app, css->margin[1]);
-        if (css.has(Prop::MaxWidth) && (css->maxWidth.kind == css::Length::Px || css->maxWidth.kind == css::Length::Percent)) {
-            const float cap = css->maxWidth.kind == css::Length::Px ? page::px(app, css->maxWidth.value)
-                                                                    : css->maxWidth.resolve(maxWidth);
-            maxWidth = std::min(maxWidth, cap);
-        }
-        maxWidth = std::max(maxWidth, 1.0f);
-    }
+    applyBlockBox(app, block.style(), indent, maxWidth);
 
     switch (elem->type) {
         case ElementType::Properties:
@@ -4833,14 +4864,766 @@ static size_t findFirstSourceOffset(const ElementPtr& elem) {
     return SIZE_MAX;
 }
 
-// Count total elements in AST for vector pre-allocation
-static size_t countElements(const ElementPtr& elem) {
-    if (!elem) return 0;
-    size_t count = 1;
-    for (const auto& child : elem->children) {
-        count += countElements(child);
+// Resumable intra-block layout state so a single huge code fence or table
+// yields right after filling the viewport instead of blocking Frame 1.
+struct PendingLayoutBlock {
+    virtual ~PendingLayoutBlock() = default;
+    virtual bool step(App& app, float& y, float targetY, Clock::time_point t0, int64_t budgetUs) = 0;
+};
+
+struct PendingCodeBlock final : PendingLayoutBlock {
+    struct CachedPiece {
+        Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+        float width = 0.0f, height = 0.0f;
+    };
+    struct Piece {
+        size_t start = 0, length = 0;
+        D2D1_COLOR_F color{};
+        LayoutInfo info;
+    };
+
+    std::wstring wcode;
+    int language = 0;
+    float lineHeight = 20.0f;
+    float pad[4] = {12.0f, 12.0f, 12.0f, 12.0f};
+    D2D1_COLOR_F codeText{};
+    float indent = 0.0f;
+    float maxWidth = 0.0f;
+    float innerWidth = 0.0f;
+    bool wraps = false;
+    bool frameless = false;
+    float blockTop = 0.0f;
+    float textY = 0.0f;
+    SyntaxState syntaxState;
+    size_t codeDocStart = 0;
+    size_t lineStart = 0;
+    int lineCount = 0;
+    int wrappedRows = 0;
+    float maxLineWidth = 0.0f;
+    size_t bgRectIndex = 0;
+    page::Style cssStyle;
+    size_t offset = SIZE_MAX;
+    float top = 0.0f;
+    float afterSpace = 0.0f;
+    std::map<std::wstring, CachedPiece, std::less<>> pieceCache;
+    std::vector<SyntaxToken> tokens;
+    std::vector<Piece> pieces;
+    std::vector<CodeRow> rows;
+
+    LayoutInfo layoutPiece(App& app, std::wstring_view text) {
+        const bool cacheable = text.size() <= 128;
+        if (cacheable) {
+            auto found = pieceCache.find(text);
+            if (found != pieceCache.end()) {
+                found->second.layout->AddRef();
+                return LayoutInfo{found->second.layout.Get(), found->second.width, found->second.height};
+            }
+        }
+        LayoutInfo info = createLayout(app, text, app.codeFormat, lineHeight, app.codeTypography);
+        if (cacheable && info.layout && pieceCache.size() < 256) {
+            CachedPiece cached;
+            cached.layout = info.layout;
+            cached.width = info.width;
+            cached.height = info.height;
+            pieceCache.emplace(std::wstring(text), std::move(cached));
+        }
+        return info;
     }
-    return count;
+
+    bool step(App& app, float& y, float targetY, Clock::time_point t0, int64_t budgetUs) override {
+        size_t linesDone = 0;
+        while (lineStart < wcode.length()) {
+            if (linesDone > 0) {
+                if (targetY >= 0.0f && textY > targetY) break;
+                if (budgetUs > 0 && (linesDone & 63) == 0 && usElapsed(t0) > budgetUs) break;
+            }
+            size_t lineEnd = wcode.find(L'\n', lineStart);
+            if (lineEnd == std::wstring::npos) lineEnd = wcode.length();
+
+            size_t lineLen = lineEnd - lineStart;
+            if (lineLen > 0 && wcode[lineStart + lineLen - 1] == L'\r') --lineLen;
+            const std::wstring_view lineView(wcode.data() + lineStart, lineLen);
+            const size_t lineDocStart = codeDocStart + lineStart;
+
+            pieces.clear();
+            if (language > 0) {
+                tokenizeLineInto(lineView, language, syntaxState, tokens);
+                size_t ti = 0;
+                while (ti < tokens.size()) {
+                    if (tokens[ti].text.empty()) { ti++; continue; }
+                    D2D1_COLOR_F runColor = getTokenColor(app.theme, tokens[ti].tokenType);
+                    std::wstring_view runText = tokens[ti].text;
+                    size_t tj = ti + 1;
+                    while (tj < tokens.size()) {
+                        const auto& next = tokens[tj];
+                        if (next.text.empty()) { tj++; continue; }
+                        D2D1_COLOR_F c = getTokenColor(app.theme, next.tokenType);
+                        bool sameColor = c.r == runColor.r && c.g == runColor.g &&
+                                         c.b == runColor.b && c.a == runColor.a;
+                        bool adjacent = next.text.data() == runText.data() + runText.size();
+                        if (!sameColor || !adjacent) break;
+                        runText = std::wstring_view(runText.data(), runText.size() + next.text.size());
+                        tj++;
+                    }
+                    Piece piece;
+                    piece.start = (size_t)(runText.data() - lineView.data());
+                    piece.length = runText.size();
+                    piece.color = runColor;
+                    pieces.push_back(std::move(piece));
+                    ti = tj;
+                }
+            } else if (!lineView.empty()) {
+                Piece piece;
+                piece.length = lineView.length();
+                piece.color = codeText;
+                pieces.push_back(std::move(piece));
+            }
+
+            float lineWidth = 0.0f;
+            for (Piece& piece : pieces) {
+                piece.info = layoutPiece(app, lineView.substr(piece.start, piece.length));
+                lineWidth += piece.info.width;
+            }
+
+            auto layRow = [&](size_t from, size_t length, size_t drawn) {
+                float x = indent + pad[3];
+                float rowWidth = 0.0f;
+                size_t rowRun = (size_t)-1;
+                for (Piece& piece : pieces) {
+                    const size_t a = std::max(piece.start, from);
+                    const size_t b = std::min(piece.start + piece.length, from + drawn);
+                    if (a >= b) continue;
+                    LayoutInfo info;
+                    if (a == piece.start && b == piece.start + piece.length) {
+                        info = piece.info;
+                        piece.info = {};
+                    } else {
+                        info = layoutPiece(app, lineView.substr(a, b - a));
+                    }
+                    const float runWidth = info.width;
+                    D2D1_POINT_2F pos = D2D1::Point2F(x, textY);
+                    D2D1_RECT_F bounds = D2D1::RectF(x, textY, x + runWidth, textY + lineHeight);
+                    if (language > 0) {
+                        addTextRun(app, std::move(info), pos, bounds, piece.color, lineDocStart, 0, false);
+                    } else {
+                        size_t runsBefore = app.layoutTextRuns.size();
+                        addTextRun(app, std::move(info), pos, bounds, piece.color, lineDocStart + a, b - a, false);
+                        if (app.layoutTextRuns.size() > runsBefore) rowRun = app.layoutTextRuns.size() - 1;
+                    }
+                    x += runWidth;
+                    rowWidth += runWidth;
+                }
+                if (length > 0) {
+                    D2D1_RECT_F rowBounds = D2D1::RectF(indent + pad[3], textY,
+                        indent + pad[3] + rowWidth, textY + lineHeight);
+                    addTextRect(app, rowBounds, lineDocStart + from, length, rowRun);
+                }
+                textY += lineHeight;
+                maxLineWidth = std::max(maxLineWidth, rowWidth);
+            };
+
+            rows.clear();
+            if (wraps && lineWidth > innerWidth) codeRows(app, lineView, innerWidth, lineHeight, rows);
+            if (!rows.empty()) {
+                for (const CodeRow& row : rows) layRow(row.start, row.length, row.drawn);
+                wrappedRows += (int)rows.size() - 1;
+                for (Piece& piece : pieces) {
+                    if (piece.info.layout) piece.info.layout->Release();
+                    piece.info = {};
+                }
+            } else {
+                layRow(0, lineView.length(), lineView.length());
+            }
+
+            ++linesDone;
+            if (lineEnd == wcode.length()) {
+                lineStart = wcode.length();
+                break;
+            }
+            lineStart = lineEnd + 1;
+        }
+
+        const float widestExtent = maxLineWidth + pad[1] + pad[3];
+        if (lineStart < wcode.length()) {
+            const float currentBottom = std::max(blockTop + (lineCount + wrappedRows) * lineHeight + pad[0] + pad[2],
+                                                 textY + pad[2]);
+            if (!frameless && bgRectIndex < app.layoutRects.size()) {
+                app.layoutRects[bgRectIndex].rect.bottom = currentBottom;
+                if (widestExtent > maxWidth + (wraps ? 1.0f : 0.0f)) {
+                    app.layoutRects[bgRectIndex].rect.right = indent + widestExtent;
+                    app.contentWidth = std::max(app.contentWidth, indent + widestExtent);
+                }
+            }
+            y = textY;
+            return false;
+        }
+
+        const float blockHeight = (lineCount + wrappedRows) * lineHeight + pad[0] + pad[2];
+        if (!frameless && bgRectIndex < app.layoutRects.size()) {
+            app.layoutRects[bgRectIndex].rect.bottom = blockTop + blockHeight;
+            if (widestExtent > maxWidth + (wraps ? 1.0f : 0.0f)) {
+                app.layoutRects[bgRectIndex].rect.right = indent + widestExtent;
+            }
+            const D2D1_RECT_F cardRect = app.layoutRects[bgRectIndex].rect;
+            const float cardRadius = app.layoutRects[bgRectIndex].radius;
+            const size_t before = app.layoutRects.size();
+            addShadow(app, bgRectIndex, cardRect, cardRadius, cssStyle);
+            bgRectIndex += app.layoutRects.size() - before;
+        }
+        if (widestExtent > maxWidth + (wraps ? 1.0f : 0.0f)) {
+            app.contentWidth = std::max(app.contentWidth, indent + widestExtent);
+        }
+        app.codeBlocks.push_back({
+            D2D1::RectF(indent, blockTop, indent + maxWidth, blockTop + blockHeight),
+            std::move(wcode)
+        });
+        app.docText += L"\n\n";
+        y = blockTop + blockHeight + afterSpace;
+        app.blockSpans.push_back({offset, top, y});
+        return true;
+    }
+};
+
+static std::shared_ptr<PendingCodeBlock> tryStartResumableCodeBlock(
+        App& app, const ElementPtr& elem, float& y, float indent, float maxWidth, size_t offset, float top) {
+    std::string languageName = elem->language;
+    std::transform(languageName.begin(), languageName.end(), languageName.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (languageName == "mermaid" || plantuml::isFenceLanguage(languageName)) return nullptr;
+
+    std::string code;
+    size_t totalBytes = 0;
+    for (const auto& child : elem->children) {
+        if (child->type == ElementType::Text) totalBytes += child->text.size();
+    }
+    code.reserve(totalBytes);
+    for (const auto& child : elem->children) {
+        if (child->type == ElementType::Text) code += child->text;
+    }
+    int lineCount = (code.empty() || code.back() != '\n') ? 1 : 0;
+    for (char c : code) if (c == '\n') lineCount++;
+    if (lineCount <= 120) return nullptr;
+
+    page::Block cssBlock(app, elem.get());
+    using css::Prop;
+    const page::Style& css = page::current(app);
+    applyBlockBox(app, cssBlock.style(), indent, maxWidth);
+    float scale = app.contentScale * app.zoomFactor;
+    auto pb = std::make_shared<PendingCodeBlock>();
+    pb->wcode = toWide(code);
+    pb->language = detectLanguage(toWide(elem->language));
+    pb->lineHeight = page::lineHeight(app, css, app.codeFormat, 20.0f * scale);
+    for (int side = 0; side < 4; ++side) {
+        pb->pad[side] = css.has((Prop)((int)Prop::PaddingTop + side))
+            ? page::px(app, css->padding[side]) : 12.0f * scale;
+    }
+    pb->codeText = page::textColor(css, app.theme.code);
+    y += page::before(app, 0);
+    pb->indent = indent;
+    pb->maxWidth = maxWidth;
+    pb->innerWidth = maxWidth - pb->pad[1] - pb->pad[3];
+    pb->wraps = app.wrapCode && pb->innerWidth >= pb->lineHeight * 2.0f;
+    pb->frameless = app.peekFrameless;
+    pb->blockTop = y;
+    pb->textY = y + pb->pad[0];
+    pb->lineCount = lineCount;
+    pb->cssStyle = css;
+    pb->offset = offset;
+    pb->top = top;
+    pb->afterSpace = page::after(app, 14);
+
+    app.docText += L"\n";
+    pb->codeDocStart = app.docText.size();
+    app.docText += pb->wcode;
+
+    pb->bgRectIndex = app.layoutRects.size();
+    if (!pb->frameless) {
+        const float estHeight = pb->lineCount * pb->lineHeight + pb->pad[0] + pb->pad[2];
+        App::LayoutRect card;
+        card.rect = D2D1::RectF(indent, pb->blockTop, indent + maxWidth, pb->blockTop + estHeight);
+        card.color = css.has(Prop::BackgroundColor) ? page::color(css->backgroundColor) : app.theme.codeBackground;
+        if (css.has(Prop::BorderTopLeftRadius)) card.radius = page::px(app, css->radius[0]);
+        if (css.has(Prop::BorderTopWidth) || css.has(Prop::BorderTopStyle)) {
+            const css::Border& edge = css->border[0];
+            card.strokeWidth = edge.style == css::LineStyle::None ? 0.0f : page::px(app, edge.width);
+            card.stroke = css.has(Prop::BorderTopColor) ? page::color(edge.color) : app.theme.blockquoteBorder;
+        }
+        app.layoutRects.push_back(card);
+    }
+    return pb;
+}
+
+struct PendingTable final : PendingLayoutBlock {
+    TableGrid grid;
+    std::vector<size_t> rowFirst;
+    std::vector<page::Style> rowCss;
+    std::vector<page::Style> cellCss;
+    std::vector<float> colWidths;
+    std::vector<float> colX;
+    float totalWidth = 0.0f;
+    float padX = 8.0f, padY = 8.0f;
+    float lineHeight = 20.0f;
+    float indent = 0.0f;
+    float tableStartY = 0.0f;
+    size_t headRows = 0;
+    D2D1_COLOR_F acrossColor{}, downColor{};
+    float across = 1.0f, down = 1.0f, headerRule = 2.0f;
+    std::optional<D2D1_COLOR_F> headerColor;
+    bool themedRows = false;
+    unsigned fitKey = 0;
+    bool fitCandidate = false;
+    bool fitActive = false;
+    size_t tableSrc = SIZE_MAX;
+    size_t offset = SIZE_MAX;
+    float top = 0.0f;
+    float afterSpace = 0.0f;
+    size_t nextRow = 0;
+    size_t vertLineStartIdx = SIZE_MAX;
+    std::wstring tsv;
+
+    bool step(App& app, float& y, float targetY, Clock::time_point t0, int64_t budgetUs) override {
+        using css::Prop;
+        const auto& rows = grid.rows;
+        const auto& cells = grid.cells;
+        const int colCount = grid.colCount;
+        size_t rowsDone = 0;
+        while (nextRow < rows.size()) {
+            if (rowsDone > 0) {
+                if (targetY >= 0.0f && y > targetY) break;
+                if (budgetUs > 0 && (rowsDone & 15) == 0 && usElapsed(t0) > budgetUs) break;
+            }
+            const size_t r = nextRow;
+            const bool isHeader = r < headRows;
+            const size_t first = rowFirst[r], end = rowFirst[r + 1];
+            const float rowTop = y;
+
+            if (r > 0) tsv += L"\n";
+            int tsvCol = 0;
+
+            // Row background band placeholder (final height filled after laying cells)
+            const page::Style& rowBack = first < end && cellCss[first].has(Prop::BackgroundColor)
+                ? cellCss[first] : rowCss[r];
+            std::optional<D2D1_COLOR_F> band;
+            if (rowBack.has(Prop::BackgroundColor)) {
+                const D2D1_COLOR_F back = page::color(rowBack->backgroundColor);
+                if (back.a > 0.0f) band = back;
+            } else if (isHeader) {
+                D2D1_COLOR_F headerBg = app.theme.codeBackground;
+                headerBg.a = 0.5f;
+                band = headerBg;
+            } else if ((r - headRows) % 2 == 1 && !themedRows) {
+                D2D1_COLOR_F altBg = app.theme.codeBackground;
+                altBg.a = 0.15f;
+                band = altBg;
+            }
+            size_t bgIdx = SIZE_MAX;
+            if (band) {
+                bgIdx = app.layoutRects.size();
+                app.layoutRects.push_back({D2D1::RectF(indent, rowTop, indent + totalWidth,
+                                                       rowTop + lineHeight + padY * 2), *band});
+            }
+
+            float maxCellBottom = rowTop + lineHeight + padY * 2;
+            for (size_t i = first; i < end; i++) {
+                const TableGrid::Cell& at = cells[i];
+                const Element* cell = at.cell;
+                IDWriteTextFormat* fmt = page::format(app, cellCss[i],
+                    at.header ? app.boldFormat : app.textFormat);
+                D2D1_COLOR_F textColor = page::textColor(cellCss[i],
+                    at.header ? app.theme.heading : app.theme.text);
+                const float cellX = colX[(size_t)at.col];
+                const float cellWidth = colWidths[(size_t)at.col];
+
+                // Append cell plain text to TSV copy payload
+                for (; tsvCol < at.col; tsvCol++) tsv += L"\t";
+                {
+                    std::wstring text;
+                    std::function<void(const ElementPtr&)> extract = [&](const ElementPtr& e) {
+                        if (!e) return;
+                        if (e->type == ElementType::Text) text += toWide(e->text);
+                        else if (e->type == ElementType::HardBreak) text += L' ';
+                        else for (const auto& ch : e->children) extract(ch);
+                    };
+                    for (const auto& ch : cell->children) extract(ch);
+                    for (wchar_t& ch : text) {
+                        if (ch == L'\t' || ch == L'\n' || ch == L'\r') ch = L' ';
+                    }
+                    tsv += text;
+                }
+
+                if (!cell->children.empty()) {
+                    const float cellW = cellWidth - padX * 2;
+                    const float textX = cellX + padX;
+                    float textY = rowTop + padY;
+
+                    int align = cell->align;
+                    if (!align && cellCss[i].has(Prop::TextAlign)) {
+                        const css::TextAlign a = cellCss[i]->textAlign;
+                        align = a == css::TextAlign::Center ? 2 : a == css::TextAlign::Right ? 3 : 0;
+                    }
+                    LayoutSnapshot cellSnap = takeSnapshot(app);
+                    layoutInlineContent(app, cell->children, textX, textY, cellW,
+                                        fmt, textColor, {}, lineHeight, -1.0f, &cellCss[i]);
+                    if (align == 2 || align == 3) {
+                        float maxRight = 0.0f;
+                        for (size_t k = cellSnap.textRuns; k < app.layoutTextRuns.size(); k++) {
+                            maxRight = std::max(maxRight, app.layoutTextRuns[k].bounds.right);
+                        }
+                        for (size_t k = cellSnap.bitmaps; k < app.layoutBitmaps.size(); k++) {
+                            maxRight = std::max(maxRight, app.layoutBitmaps[k].destRect.right);
+                        }
+                        const float contentW = maxRight - textX;
+                        const float dx = align == 2 ? (cellW - contentW) / 2.0f : (cellW - contentW);
+                        if (dx > 0.0f) shiftLayoutItems(app, cellSnap, dx);
+                    }
+                    maxCellBottom = std::max(maxCellBottom, textY + padY);
+                }
+                if (i + 1 < end) app.docText += L"\t";
+            }
+            app.docText += L"\n";
+
+            if (bgIdx != SIZE_MAX) app.layoutRects[bgIdx].rect.bottom = maxCellBottom;
+            if (app.editMode && tableSrc != SIZE_MAX) {
+                for (size_t i = first; i < end; i++) {
+                    const TableGrid::Cell& at = cells[i];
+                    const float cellX = colX[(size_t)at.col];
+                    app.tableCellRects.push_back(
+                        {tableSrc, (int)r, at.col,
+                         D2D1::RectF(cellX, rowTop, cellX + colWidths[(size_t)at.col], maxCellBottom)});
+                }
+            }
+
+            // Bottom horizontal grid line for row r
+            const float stroke = (r + 1 == headRows) ? headerRule : across;
+            if (stroke > 0.0f) {
+                const D2D1_COLOR_F color = (r + 1 == headRows && headerColor) ? *headerColor : acrossColor;
+                app.layoutLines.push_back({D2D1::Point2F(indent, maxCellBottom),
+                                           D2D1::Point2F(indent + totalWidth, maxCellBottom),
+                                           color, stroke});
+            }
+
+            y = maxCellBottom;
+            ++nextRow;
+            ++rowsDone;
+        }
+
+        // Extend vertical grid lines to the latest laid-out bottom
+        if (vertLineStartIdx != SIZE_MAX) {
+            for (int c = 0; c <= colCount; c++) {
+                app.layoutLines[vertLineStartIdx + (size_t)c].p2.y = y;
+            }
+        }
+
+        if (nextRow < rows.size()) return false;
+
+        App::TableInfo info;
+        info.bounds = D2D1::RectF(indent, tableStartY, indent + totalWidth, y);
+        info.tsv = std::move(tsv);
+        info.fitKey = fitKey;
+        info.fitCandidate = fitCandidate || fitActive;
+        info.fitActive = fitActive;
+        info.sourceOffset = tableSrc;
+        app.tableRects.push_back(std::move(info));
+
+        app.docText += L"\n";
+        y += afterSpace;
+        app.blockSpans.push_back({offset, top, y});
+        return true;
+    }
+};
+
+static std::shared_ptr<PendingTable> tryStartResumableTable(
+        App& app, const ElementPtr& elem, float& y, float indent, float maxWidth, size_t offset, float top) {
+    for (const auto& child : elem->children) {
+        if (child->type == ElementType::Caption) return nullptr;
+    }
+    TableGrid grid = tableGrid(*elem);
+    if (grid.rows.size() <= 120 || grid.colCount <= 0 || grid.cells.empty()) return nullptr;
+    for (const TableGrid::Cell& at : grid.cells) {
+        if (at.colSpan > 1 || at.rowSpan > 1) return nullptr;
+    }
+
+    page::Block cssBlock(app, elem.get());
+    using css::Prop;
+    applyBlockBox(app, cssBlock.style(), indent, maxWidth);
+    auto pt = std::make_shared<PendingTable>();
+    pt->grid = std::move(grid);
+    const auto& rows = pt->grid.rows;
+    const auto& cells = pt->grid.cells;
+    const int colCount = pt->grid.colCount;
+    const size_t headRows = (size_t)pt->grid.headerRows;
+    pt->headRows = headRows;
+    pt->indent = indent;
+    pt->offset = offset;
+    pt->top = top;
+
+    pt->rowFirst.assign(rows.size() + 1, cells.size());
+    for (size_t i = cells.size(); i-- > 0;) pt->rowFirst[(size_t)cells[i].row] = i;
+    for (size_t r = rows.size(); r-- > 0;) pt->rowFirst[r] = std::min(pt->rowFirst[r], pt->rowFirst[r + 1]);
+    size_t bodyCell = headRows < rows.size() ? pt->rowFirst[headRows] : 0;
+    if (bodyCell >= cells.size()) bodyCell = 0;
+
+    const float scale = app.contentScale * app.zoomFactor;
+    const float cellPadding = 8.0f * scale;
+    const float fontSize = app.textFormat->GetFontSize();
+    pt->lineHeight = fontSize * themeLineHeight(app.theme);
+    const float minColWidth = 40.0f * scale;
+
+    const page::Style& tableCss = page::current(app);
+    pt->rowCss.resize(rows.size());
+    pt->cellCss.resize(cells.size());
+    if (tableCss) {
+        auto named = [](const char* tag, int index, int count) {
+            css::Element e;
+            e.tag = tag;
+            e.index = e.typeIndex = index;
+            e.count = e.typeCount = count;
+            return e;
+        };
+        const size_t bodyRows = rows.size() - headRows;
+        const int parts = (headRows > 0 ? 1 : 0) + (bodyRows > 0 ? 1 : 0);
+        const css::Element head = named("thead", 1, parts), body = named("tbody", headRows > 0 ? 2 : 1, parts);
+        page::Style headCss, bodyCss;
+        if (headRows > 0) headCss = page::child(app, tableCss, head);
+        if (bodyRows > 0) bodyCss = page::child(app, tableCss, body, headRows > 0 ? &head : nullptr, headRows > 0 ? 1 : 0);
+        if (!page::needsSiblingContext(app)) {
+            const css::Element trEl = named("tr", 1, 1);
+            const css::Element thEl = named("th", 1, 1);
+            const css::Element tdEl = named("td", 1, 1);
+            const page::Style headTrCss = headRows > 0 ? page::child(app, headCss, trEl) : page::Style{};
+            const page::Style bodyTrCss = bodyRows > 0 ? page::child(app, bodyCss, trEl) : page::Style{};
+            const page::Style headThCss = headRows > 0 ? page::child(app, headTrCss, thEl) : page::Style{};
+            const page::Style headTdCss = headRows > 0 ? page::child(app, headTrCss, tdEl) : page::Style{};
+            const page::Style bodyThCss = bodyRows > 0 ? page::child(app, bodyTrCss, thEl) : page::Style{};
+            const page::Style bodyTdCss = bodyRows > 0 ? page::child(app, bodyTrCss, tdEl) : page::Style{};
+            for (size_t r = 0; r < rows.size(); r++) {
+                const bool inHead = r < headRows;
+                pt->rowCss[r] = inHead ? headTrCss : bodyTrCss;
+                for (size_t idx = pt->rowFirst[r]; idx < pt->rowFirst[r + 1]; ++idx) {
+                    const bool isTh = cells[idx].header;
+                    pt->cellCss[idx] = inHead ? (isTh ? headThCss : headTdCss)
+                                              : (isTh ? bodyThCss : bodyTdCss);
+                }
+            }
+        } else {
+            std::vector<css::Element> headTrs, bodyTrs;
+            for (size_t r = 0; r < headRows; r++) headTrs.push_back(named("tr", (int)r + 1, (int)headRows));
+            for (size_t r = 0; r < bodyRows; r++) bodyTrs.push_back(named("tr", (int)r + 1, (int)bodyRows));
+            std::vector<css::Element> uniform[2], mixed;
+            for (size_t r = 0; r < rows.size(); r++) {
+                pt->rowCss[r] = r < headRows ? page::child(app, headCss, headTrs[r], headTrs.data(), r)
+                                             : page::child(app, bodyCss, bodyTrs[r - headRows], bodyTrs.data(), r - headRows);
+                const size_t first = pt->rowFirst[r], count = pt->rowFirst[r + 1] - first;
+                if (count == 0) continue;
+                int ths = 0;
+                for (size_t k = 0; k < count; k++) ths += cells[first + k].header ? 1 : 0;
+                const std::vector<css::Element>* kind = &mixed;
+                if (ths == 0 || ths == (int)count) {
+                    std::vector<css::Element>& same = uniform[ths > 0 ? 1 : 0];
+                    if (same.size() != count) {
+                        same.clear();
+                        for (size_t k = 0; k < count; k++) same.push_back(named(ths > 0 ? "th" : "td", (int)k + 1, (int)count));
+                    }
+                    kind = &same;
+                } else {
+                    mixed.clear();
+                    int th = 0, td = 0;
+                    for (size_t k = 0; k < count; k++) {
+                        const bool header = cells[first + k].header;
+                        css::Element e = named(header ? "th" : "td", (int)k + 1, (int)count);
+                        e.typeIndex = header ? ++th : ++td;
+                        e.typeCount = header ? ths : (int)count - ths;
+                        mixed.push_back(e);
+                    }
+                }
+                for (size_t k = 0; k < count; k++)
+                    pt->cellCss[first + k] = page::child(app, pt->rowCss[r], (*kind)[k], kind->data(), k);
+            }
+        }
+    }
+
+    pt->padX = pt->padY = cellPadding;
+    {
+        const page::Style& cell = pt->cellCss[bodyCell];
+        if (cell.has(Prop::PaddingLeft) || cell.has(Prop::PaddingRight))
+            pt->padX = page::px(app, std::max(cell->padding[3], cell->padding[1]));
+        if (cell.has(Prop::PaddingTop) || cell.has(Prop::PaddingBottom))
+            pt->padY = page::px(app, std::max(cell->padding[0], cell->padding[2]));
+    }
+    y += page::before(app, 0);
+    pt->afterSpace = page::after(app, 14);
+    pt->tableStartY = y;
+
+    // Every cell is measured, as layoutTable measures it: a column is as
+    // wide as its widest cell wherever in the table that cell is, and the
+    // table is the same table whether it is laid out in one go or in steps.
+    // (Sizing the columns for the rows on screen and a guess at the widest
+    // of the rest is faster, and wraps the cell the guess missed.) A plain
+    // cell that says what another said in the same face is as wide as it
+    pt->colWidths.assign((size_t)colCount, minColWidth);
+    std::map<IDWriteTextFormat*, std::unordered_map<std::wstring, float>> measured;
+    for (size_t i = 0; i < cells.size(); i++) {
+        const TableGrid::Cell& at = cells[i];
+        const Element* cell = at.cell;
+        IDWriteTextFormat* fmt = page::format(app, pt->cellCss[i],
+            at.header ? app.boldFormat : app.textFormat);
+        const bool plainCell = cell->children.size() == 1 &&
+                               cell->children[0]->type == ElementType::Text;
+        float textWidth = 0.0f;
+        if (plainCell && fmt) {
+            std::wstring text = toWide(cell->children[0]->text);
+            if (!text.empty()) {
+                auto& known = measured[fmt];
+                auto found = known.find(text);
+                if (found != known.end()) {
+                    textWidth = found->second;
+                } else {
+                    LayoutInfo mi = createLayout(app, text, fmt, pt->lineHeight, app.bodyTypography);
+                    textWidth = mi.width;
+                    if (mi.layout) mi.layout->Release();
+                    known.emplace(std::move(text), textWidth);
+                }
+            }
+        } else if (!cell->children.empty() && fmt) {
+            LayoutSnapshot snap = takeSnapshot(app);
+            float cy = 0.0f;
+            {
+                MeasuringOnly measuring(app);
+                layoutInlineContent(app, cell->children, 0.0f, cy, kHugeWidth, fmt,
+                                    app.theme.text, {}, pt->lineHeight, -1.0f, &pt->cellCss[i]);
+            }
+            for (size_t k = snap.textRuns; k < app.layoutTextRuns.size(); k++)
+                textWidth = std::max(textWidth, app.layoutTextRuns[k].bounds.right);
+            for (size_t k = snap.rects; k < app.layoutRects.size(); k++)
+                textWidth = std::max(textWidth, app.layoutRects[k].rect.right);
+            for (size_t k = snap.bitmaps; k < app.layoutBitmaps.size(); k++)
+                textWidth = std::max(textWidth, app.layoutBitmaps[k].destRect.right);
+            rollbackTo(app, snap);
+        }
+        const float needed = textWidth + pt->padX * 2 + 6.0f * scale;
+        if (needed > pt->colWidths[(size_t)at.col]) pt->colWidths[(size_t)at.col] = needed;
+    }
+
+    float totalWidth = 0.0f;
+    for (int c = 0; c < colCount; c++) totalWidth += pt->colWidths[(size_t)c];
+
+    pt->fitKey = 0x40000000u | app.layoutTableSeq++;
+    pt->fitActive = fitBlockEnabled(app, pt->fitKey);
+    if (totalWidth > maxWidth && pt->fitActive) {
+        const float floorTotal = minColWidth * colCount;
+        const float available = std::max(0.0f, maxWidth - floorTotal);
+        const float naturalExtra = totalWidth - floorTotal;
+        for (int c = 0; c < colCount; c++) {
+            pt->colWidths[(size_t)c] = minColWidth + (naturalExtra > 0.0f
+                ? available * ((pt->colWidths[(size_t)c] - minColWidth) / naturalExtra) : 0.0f);
+        }
+        totalWidth = std::max(maxWidth, floorTotal);
+        app.contentWidth = std::max(app.contentWidth, indent + totalWidth);
+        pt->fitCandidate = true;
+    } else if (totalWidth > maxWidth) {
+        float minCol = std::max(minColWidth, fontSize * 2.5f + pt->padX * 2);
+        std::vector<bool> fixed((size_t)colCount, false);
+        float available = maxWidth;
+        int unfixedCount = colCount;
+        bool changed = true;
+        while (changed && unfixedCount > 0) {
+            changed = false;
+            float fair = available / unfixedCount;
+            for (int c = 0; c < colCount; c++) {
+                if (!fixed[(size_t)c] && pt->colWidths[(size_t)c] <= fair) {
+                    fixed[(size_t)c] = true;
+                    available -= pt->colWidths[(size_t)c];
+                    unfixedCount--;
+                    changed = true;
+                }
+            }
+        }
+        if (unfixedCount > 0) {
+            float naturalSum = 0.0f;
+            for (int c = 0; c < colCount; c++) if (!fixed[(size_t)c]) naturalSum += pt->colWidths[(size_t)c];
+            for (int c = 0; c < colCount; c++) {
+                if (!fixed[(size_t)c]) {
+                    float w = (naturalSum > 0.0f)
+                        ? available * (pt->colWidths[(size_t)c] / naturalSum)
+                        : available / unfixedCount;
+                    pt->colWidths[(size_t)c] = std::max(minCol, w);
+                }
+            }
+        }
+        totalWidth = 0.0f;
+        for (int c = 0; c < colCount; c++) totalWidth += pt->colWidths[(size_t)c];
+        if (totalWidth > maxWidth + 1.0f) pt->fitCandidate = true;
+        app.contentWidth = std::max(app.contentWidth, indent + totalWidth);
+    }
+    pt->totalWidth = totalWidth;
+    pt->colX.assign((size_t)colCount + 1, indent);
+    for (int c = 0; c < colCount; c++) pt->colX[(size_t)c + 1] = pt->colX[(size_t)c] + pt->colWidths[(size_t)c];
+
+    // Table source anchor
+    {
+        std::function<void(const ElementPtr&)> firstSrc = [&](const ElementPtr& e) {
+            if (!e || pt->tableSrc != SIZE_MAX) return;
+            if (e->sourceOffset != SIZE_MAX) { pt->tableSrc = e->sourceOffset; return; }
+            for (const auto& ch : e->children) firstSrc(ch);
+        };
+        for (const auto& ch : elem->children) {
+            firstSrc(ch);
+            if (pt->tableSrc != SIZE_MAX) break;
+        }
+    }
+
+    // Border & row-stripe theme styling
+    D2D1_COLOR_F borderColor = app.theme.blockquoteBorder;
+    const float borderStroke = 1.0f * scale;
+    pt->acrossColor = pt->downColor = borderColor;
+    pt->across = pt->down = borderStroke;
+    pt->headerRule = borderStroke * 2;
+    float topRule = borderStroke;
+    {
+        const page::Style& cell = pt->cellCss[bodyCell];
+        auto side = [&](int s, float& width, D2D1_COLOR_F& color) {
+            const Prop w = (Prop)((int)Prop::BorderTopWidth + s * 3);
+            if (!cell.has(w) && !cell.has((Prop)((int)w + 1))) return false;
+            const css::Border& b = cell->border[s];
+            width = b.style == css::LineStyle::None ? 0.0f : page::px(app, b.width);
+            if (cell.has((Prop)((int)w + 2))) color = page::color(b.color);
+            return true;
+        };
+        float a = pt->across, d = pt->down;
+        const bool themedAcross = side(0, a, pt->acrossColor) | side(2, a, pt->acrossColor);
+        const bool themedDown = side(3, d, pt->downColor) | side(1, d, pt->downColor);
+        if (themedAcross) pt->across = pt->headerRule = a;
+        if (themedDown) pt->down = d;
+        if (themedAcross && !themedDown) pt->down = 0.0f;
+        if (themedDown && !themedAcross) pt->across = pt->headerRule = 0.0f;
+        const page::Style& head = pt->cellCss[0];
+        if (headRows > 0 && (head.has(Prop::BorderBottomWidth) || head.has(Prop::BorderBottomStyle))) {
+            pt->headerRule = head->border[2].style == css::LineStyle::None ? 0.0f : page::px(app, head->border[2].width);
+            if (head.has(Prop::BorderBottomColor)) pt->headerColor = page::color(head->border[2].color);
+        }
+        topRule = pt->across;
+        if (head.has(Prop::BorderTopWidth) || head.has(Prop::BorderTopStyle)) {
+            topRule = head->border[0].style == css::LineStyle::None ? 0.0f : page::px(app, head->border[0].width);
+        }
+        for (size_t r = headRows; r < rows.size(); r++) {
+            pt->themedRows = pt->themedRows || pt->rowCss[r].has(Prop::BackgroundColor) ||
+                             (pt->rowFirst[r] < pt->rowFirst[r + 1] && pt->cellCss[pt->rowFirst[r]].has(Prop::BackgroundColor));
+        }
+    }
+
+    if (topRule > 0.0f) {
+        app.layoutLines.push_back({D2D1::Point2F(indent, y), D2D1::Point2F(indent + totalWidth, y),
+                                   pt->acrossColor, topRule});
+    }
+    if (pt->down > 0.0f) {
+        pt->vertLineStartIdx = app.layoutLines.size();
+        for (int c = 0; c <= colCount; c++) {
+            const float vx = pt->colX[(size_t)c];
+            app.layoutLines.push_back({D2D1::Point2F(vx, pt->tableStartY), D2D1::Point2F(vx, pt->tableStartY),
+                                       pt->downColor, pt->down});
+        }
+    }
+    return pt;
 }
 
 } // namespace
@@ -4873,17 +5656,19 @@ bool layoutBegin(App& app) {
         return false;
     }
 
-    // Pre-allocate vectors based on estimated element count
-    size_t elemCount = countElements(app.root);
-    app.layoutTextRuns.reserve(elemCount * 2);
-    app.layoutRects.reserve(elemCount);
-    app.layoutLines.reserve(elemCount);
-    app.layoutShapes.reserve(elemCount);
-    app.layoutConnectors.reserve(elemCount);
-    app.linkRects.reserve(elemCount / 4);
-    app.textRects.reserve(elemCount * 2);
-    app.lineBuckets.reserve(elemCount);
-    app.docText.reserve(elemCount * 20);  // ~20 chars per element average
+    // Cap initial vector reserve to viewport-sized capacity so viewport-first
+    // layout avoids both a 70k-node AST walk and multi-MB eager allocations.
+    const size_t topBlocks = app.root->children.size();
+    const size_t est = std::min<size_t>(std::max<size_t>(topBlocks * 2, 64), 2048);
+    app.layoutTextRuns.reserve(est * 2);
+    app.layoutRects.reserve(est);
+    app.layoutLines.reserve(est);
+    app.layoutShapes.reserve(est / 2);
+    app.layoutConnectors.reserve(est / 4);
+    app.linkRects.reserve(est / 4);
+    app.textRects.reserve(est * 2);
+    app.lineBuckets.reserve(est);
+    app.docText.reserve(est * 20);
 
     float scale = app.contentScale * app.zoomFactor;
 
@@ -4961,7 +5746,10 @@ bool layoutBegin(App& app) {
     app.layoutFoldArrow = -1;
     // The equations' numbers by label, for an \eqref anywhere to read (#314)
     app.mathLabels.clear();
-    collectMathLabels(app.root, app.mathLabels);
+    if (!(app.root->docFlags & qmd::DocFlagTracked) ||
+        (app.root->docFlags & (qmd::DocFlagMathDisplay | qmd::DocFlagMathInline | qmd::DocFlagHtmlBlock))) {
+        collectMathLabels(app.root, app.mathLabels);
+    }
     return true;
 }
 
@@ -5007,6 +5795,23 @@ bool layoutStep(App& app, float targetY, int64_t budgetUs) {
     auto t0 = Clock::now();
     const auto& children = app.root->children;
     float y = app.layoutCursorY;
+    const bool incremental = (targetY >= 0.0f || budgetUs > 0) && !app.printLayout;
+
+    // Resume an in-progress huge code block or table before advancing to the next block.
+    if (app.pendingLayoutBlock) {
+        auto* pending = static_cast<PendingLayoutBlock*>(app.pendingLayoutBlock.get());
+        if (!pending->step(app, y, targetY, t0, budgetUs)) {
+            app.layoutCursorY = y;
+            float scale = app.contentScale * app.zoomFactor;
+            float tail = 40.0f * scale;
+            if (app.editMode && app.editorReadingPreview) tail = std::max(tail, readPillClearance(app));
+            if (editorLiveOn(app)) tail = std::max(tail, (float)app.height * 0.35f);
+            app.contentHeight = y + tail;
+            return false;
+        }
+        app.pendingLayoutBlock.reset();
+        app.layoutNextBlock++;
+    }
 
     while (app.layoutNextBlock < children.size()) {
         if (targetY >= 0.0f && y > targetY) break;
@@ -5033,6 +5838,26 @@ bool layoutStep(App& app, float targetY, int64_t budgetUs) {
             app.scrollAnchors.push_back({offset, y});
         }
         float top = y;
+        if (incremental && child->type == ElementType::CodeBlock) {
+            if (auto pb = tryStartResumableCodeBlock(app, child, y, app.layoutIndent, app.layoutMaxWidth, offset, top)) {
+                if (!pb->step(app, y, targetY, t0, budgetUs)) {
+                    app.pendingLayoutBlock = std::move(pb);
+                    break;
+                }
+                app.layoutNextBlock++;
+                continue;
+            }
+        }
+        if (incremental && child->type == ElementType::Table) {
+            if (auto pt = tryStartResumableTable(app, child, y, app.layoutIndent, app.layoutMaxWidth, offset, top)) {
+                if (!pt->step(app, y, targetY, t0, budgetUs)) {
+                    app.pendingLayoutBlock = std::move(pt);
+                    break;
+                }
+                app.layoutNextBlock++;
+                continue;
+            }
+        }
         const size_t headings = app.headings.size(), runs = app.layoutTextRuns.size();
         layoutElement(app, child, y, app.layoutIndent, app.layoutMaxWidth);
         app.blockSpans.push_back({offset, top, y});
@@ -5052,7 +5877,7 @@ bool layoutStep(App& app, float targetY, int64_t budgetUs) {
     // Live types at the page's end: room to bring the last line up
     if (editorLiveOn(app)) tail = std::max(tail, (float)app.height * 0.35f);
     app.contentHeight = y + tail;
-    return app.layoutNextBlock >= children.size();
+    return !app.pendingLayoutBlock && app.layoutNextBlock >= children.size();
 }
 
 void layoutFinish(App& app) {
@@ -5082,7 +5907,15 @@ void layoutDocumentViewportFirst(App& app) {
         // Lay out through two viewports past the current scroll so the first
         // frame presents immediately; the rest continues in chunks.
         float targetY = app.scrollY + (float)app.height * 2.0f;
-        if (layoutStep(app, targetY, -1)) {
+        bool done = layoutStep(app, targetY, -1);
+        // A long code block or table stops part-way. With a reading position
+        // to come back to inside it (a log file is one block), it goes on to
+        // that place before the first frame, as the whole block used to:
+        // the frame is then drawn there and not at the top for a moment
+        if (!done && app.pendingLayoutBlock && app.pendingScrollRestore > app.scrollY) {
+            done = layoutStep(app, app.pendingScrollRestore + (float)app.height * 2.0f, -1);
+        }
+        if (done) {
             layoutFinish(app);
         }
     }

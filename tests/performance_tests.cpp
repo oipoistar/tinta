@@ -201,6 +201,34 @@ int runPerformanceTests(bool benchmarks) {
             app.width = 1000;
             applyTheme(app, 0);
         }
+        // Verify resumable mid-block incremental layout for huge code blocks and tables
+        for (const std::string kind : {"code", "table"}) {
+            const std::string source = document(kind, 400);
+            auto doc = app.parser.parse(source);
+            if (!doc.success) { ++failures; continue; }
+            app.root = std::move(doc.root);
+            app.layoutDirty = true;
+            layoutDocument(app);
+            const uint64_t fullHash = layoutHash(app);
+            const size_t fullRuns = app.layoutTextRuns.size();
+            const float fullHeight = app.contentHeight;
+            app.layoutDirty = true;
+            layoutDocumentViewportFirst(app);
+            if (app.layoutComplete || app.layoutTextRuns.size() >= fullRuns) {
+                std::cerr << "FAIL: incremental " << kind << " did not pause mid-block (complete="
+                          << app.layoutComplete << " runs=" << app.layoutTextRuns.size()
+                          << "/" << fullRuns << ")\n";
+                ++failures;
+            }
+            ensureLayoutComplete(app);
+            if (!app.layoutComplete || !validBuckets(app) ||
+                layoutHash(app) != fullHash || std::fabs(app.contentHeight - fullHeight) > 0.01f) {
+                std::cerr << "FAIL: incremental " << kind << " mismatch after completion (hash "
+                          << layoutHash(app) << " vs " << fullHash << ", h=" << app.contentHeight
+                          << " vs " << fullHeight << ")\n";
+                ++failures;
+            }
+        }
         std::cout << "case,count,bytes,parse_ms,layout_ms,hash\n" << std::fixed << std::setprecision(3);
         if (benchmarks) for (const std::string kind : {"mixed", "table", "tables", "code", "paragraph"}) {
             for (int count : {250, 1000, 3000, 10000}) {

@@ -31,6 +31,7 @@ bool renderTables(App& app, const std::filesystem::path& path) {
     for (const auto& table : app.tableRects) right = std::max(right, table.bounds.right + 12);
     const UINT width = static_cast<UINT>(std::ceil(right));
     const UINT height = static_cast<UINT>(std::ceil(app.tableRects.back().bounds.bottom - top + 12));
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     ComPtr<IWICImagingFactory> wic;
     ComPtr<ID2D1Factory> d2d;
     if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,

@@ -178,7 +178,7 @@ bool savePreview(App& app, const fs::path& path) {
         return false;
     }
     ComPtr<IWICBitmap> image;
-    const bool copied = SUCCEEDED(app.wicFactory->CreateBitmapFromMemory(
+    const bool copied = ensureWic(app) && SUCCEEDED(app.wicFactory->CreateBitmapFromMemory(
         width, height, GUID_WICPixelFormat32bppPBGRA, mapped.pitch, mapped.pitch * height, mapped.bits, &image));
     readable->Unmap();
     ComPtr<IWICStream> stream;

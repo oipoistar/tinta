@@ -1739,6 +1739,7 @@ static std::wstring editorTextOfFile(const std::string& content, bool& bom) {
 // session goes on, it does not start over
 static void enterEditModeWithContent(App& app, const std::string& content,
                                      bool intro = true) {
+    ensureSecondaryFormats(app);
     app.editorReadingPreview = false;
     app.editorRawDocument = isPlainTextDocumentPath(app.currentFile) || isMermaidDocumentPath(app.currentFile) ||
                             isPlantUmlDocumentPath(app.currentFile);

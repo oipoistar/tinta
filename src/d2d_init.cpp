@@ -67,9 +67,6 @@ void applyWindowChrome(App& app) {
 bool initD2D(App& app) {
     auto t0 = Clock::now();
 
-    // Initialize COM (required for WIC image loading)
-    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-
     HRESULT hr = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &app.d2dFactory);
     if (FAILED(hr)) return false;
 
@@ -85,12 +82,92 @@ bool initD2D(App& app) {
 
     app.metrics.dwriteInitUs = usElapsed(t0);
 
-    // Initialize WIC for image loading
-    hr = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
-        IID_PPV_ARGS(&app.wicFactory));
-    // WIC failure is non-fatal (images just won't render)
-
+    // COM and WIC initialize lazily in ensureWic() on the first real image,
+    // export, or print operation so text-only cold starts skip ole32/WIC.
     return true;
+}
+
+bool ensureCom(App& app) {
+    if (app.comInitialized) return true;
+    HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    if (SUCCEEDED(hr) || hr == RPC_E_CHANGED_MODE) {
+        app.comInitialized = true;
+        return true;
+    }
+    return false;
+}
+
+bool ensureWic(App& app) {
+    if (app.wicFactory) return true;
+    if (!ensureCom(app)) return false;
+    HRESULT hr = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+        IID_PPV_ARGS(&app.wicFactory));
+    return SUCCEEDED(hr) && app.wicFactory != nullptr;
+}
+
+ID2D1Bitmap* createAppIconBitmap(ID2D1RenderTarget* rt, int size) {
+    if (!rt || size <= 0) return nullptr;
+    HICON icon = (HICON)LoadImageW(GetModuleHandleW(nullptr), L"IDI_ICON1",
+                                   IMAGE_ICON, size, size, 0);
+    if (!icon) return nullptr;
+
+    ID2D1Bitmap* bitmap = nullptr;
+    ICONINFO ii{};
+    if (GetIconInfo(icon, &ii)) {
+        BITMAP bm{};
+        if (ii.hbmColor && GetObjectW(ii.hbmColor, sizeof(bm), &bm) &&
+            bm.bmWidth > 0 && bm.bmHeight > 0) {
+            const int w = bm.bmWidth;
+            const int h = bm.bmHeight;
+            std::vector<BYTE> pixels((size_t)w * (size_t)h * 4);
+            BITMAPINFO bmi{};
+            bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+            bmi.bmiHeader.biWidth = w;
+            bmi.bmiHeader.biHeight = -h;  // top-down
+            bmi.bmiHeader.biPlanes = 1;
+            bmi.bmiHeader.biBitCount = 32;
+            bmi.bmiHeader.biCompression = BI_RGB;
+            HDC hdc = GetDC(nullptr);
+            if (hdc && GetDIBits(hdc, ii.hbmColor, 0, (UINT)h, pixels.data(),
+                                 &bmi, DIB_RGB_COLORS)) {
+                bool hasAlpha = false;
+                for (size_t i = 3; i < pixels.size(); i += 4) {
+                    if (pixels[i] != 0) { hasAlpha = true; break; }
+                }
+                if (hasAlpha) {
+                    // Premultiply straight BGRA into PBGRA for Direct2D
+                    for (size_t i = 0; i + 3 < pixels.size(); i += 4) {
+                        const UINT a = pixels[i + 3];
+                        pixels[i + 0] = (BYTE)((pixels[i + 0] * a + 127) / 255);
+                        pixels[i + 1] = (BYTE)((pixels[i + 1] * a + 127) / 255);
+                        pixels[i + 2] = (BYTE)((pixels[i + 2] * a + 127) / 255);
+                    }
+                } else if (ii.hbmMask) {
+                    std::vector<BYTE> mask((size_t)w * (size_t)h * 4);
+                    if (GetDIBits(hdc, ii.hbmMask, 0, (UINT)h, mask.data(),
+                                  &bmi, DIB_RGB_COLORS)) {
+                        for (size_t i = 0; i + 3 < pixels.size(); i += 4) {
+                            if (mask[i] != 0) {
+                                pixels[i + 0] = pixels[i + 1] = pixels[i + 2] = pixels[i + 3] = 0;
+                            } else {
+                                pixels[i + 3] = 255;
+                            }
+                        }
+                    }
+                }
+                const D2D1_BITMAP_PROPERTIES props = D2D1::BitmapProperties(
+                    D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,
+                                      D2D1_ALPHA_MODE_PREMULTIPLIED));
+                rt->CreateBitmap(D2D1::SizeU((UINT32)w, (UINT32)h),
+                                 pixels.data(), (UINT32)(w * 4), props, &bitmap);
+            }
+            if (hdc) ReleaseDC(nullptr, hdc);
+        }
+        if (ii.hbmColor) DeleteObject(ii.hbmColor);
+        if (ii.hbmMask) DeleteObject(ii.hbmMask);
+    }
+    DestroyIcon(icon);
+    return bitmap;
 }
 
 void applyTheme(App& app, int themeIndex) {
@@ -318,12 +395,38 @@ void useUiFontFallback(const App& app, IDWriteTextLayout* layout) {
     }
 }
 
-std::wstring documentCjkFamily(App& app, const wchar_t* family) {
-    IDWriteFontCollection* fonts = nullptr;
-    if (!app.dwriteFactory || FAILED(app.dwriteFactory->GetSystemFontCollection(&fonts)) ||
-        !fonts) {
-        return L"";
+void useDocumentFontFallback(const App& app, IDWriteTextFormat* format) {
+    if (!format || !app.fontFallback) return;
+    IDWriteTextFormat1* format1 = nullptr;
+    if (SUCCEEDED(format->QueryInterface(__uuidof(IDWriteTextFormat1),
+            reinterpret_cast<void**>(&format1)))) {
+        format1->SetFontFallback(app.fontFallback);
+        format1->Release();
     }
+}
+
+IDWriteFontCollection* ensureSystemFontCollection(App& app) {
+    if (app.systemFontCollection) return app.systemFontCollection;
+    if (!app.dwriteFactory) return nullptr;
+    app.dwriteFactory->GetSystemFontCollection(&app.systemFontCollection);
+    return app.systemFontCollection;
+}
+
+static bool isInboxWindowsFont(const wchar_t* name) {
+    if (!name || !name[0]) return false;
+    static const wchar_t* const kInbox[] = {
+        L"Segoe UI", L"Consolas", L"Georgia", L"Cambria", L"Calibri",
+        L"Arial", L"Courier New", L"Times New Roman", L"Verdana", L"Tahoma",
+    };
+    for (const wchar_t* f : kInbox) {
+        if (_wcsicmp(name, f) == 0) return true;
+    }
+    return false;
+}
+
+std::wstring documentCjkFamily(App& app, const wchar_t* family) {
+    IDWriteFontCollection* fonts = ensureSystemFontCollection(app);
+    if (!fonts) return L"";
     // A face draws ideographs itself when it has a common one such as 中
     auto drawsHan = [&](const wchar_t* name) {
         UINT32 index = 0;
@@ -356,17 +459,20 @@ std::wstring documentCjkFamily(App& app, const wchar_t* family) {
             }
         }
     }
-    fonts->Release();
     return face;
 }
 
 const wchar_t* installedFace(App& app, const wchar_t* face, bool mono) {
-    IDWriteFontCollection* fonts = nullptr;
-    if (!app.dwriteFactory || FAILED(app.dwriteFactory->GetSystemFontCollection(&fonts)) ||
-        !fonts) {
-        return face;
+    // Fast path: guaranteed Windows inbox families need no DirectWrite font
+    // collection lookup unless a CSS theme overrode them via @font-face.
+    // A theme with no face named (an empty font= in themes.ini) has none
+    // installed and gets the stand-in below, as any missing face does
+    if (face && face[0]) {
+        if (!fontfaces::hasAny() && isInboxWindowsFont(face)) return face;
+        if (fontfaces::has(face)) return face;
     }
-    // A face a CSS theme brought with @font-face counts as installed
+    IDWriteFontCollection* fonts = ensureSystemFontCollection(app);
+    if (!fonts) return face;
     auto installed = [fonts](const wchar_t* name) {
         UINT32 index = 0;
         BOOL exists = FALSE;
@@ -387,7 +493,6 @@ const wchar_t* installedFace(App& app, const wchar_t* face, bool mono) {
             : firstInstalled({L"Segoe UI", L"Arial"});
         if (standIn) found = standIn;
     }
-    fonts->Release();
     return found;
 }
 
@@ -510,37 +615,37 @@ void updateTextFormats(App& app) {
             headingSizes[i] * scale * 0.68f, L"en-us", &app.headingScriptFormats[i]);
     }
 
-    // Set consistent baseline alignment for all formats
-    if (app.textFormat) app.textFormat->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-    if (app.headingFormat) app.headingFormat->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-    if (app.codeFormat) app.codeFormat->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-    if (app.boldFormat) app.boldFormat->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-    if (app.italicFormat) app.italicFormat->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-    if (app.boldItalicFormat) app.boldItalicFormat->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-    if (app.codeBoldFormat) app.codeBoldFormat->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-    if (app.codeItalicFormat) app.codeItalicFormat->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-    if (app.codeBoldItalicFormat) app.codeBoldItalicFormat->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-    if (app.supSubFormat) app.supSubFormat->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-    for (auto* fmt : app.headingFormats) {
-        if (fmt) fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+    // Build font fallback chain for emoji and CJK support, and attach it once
+    // onto each document format so individual IDWriteTextLayouts inherit it
+    // without a per-layout QueryInterface(IDWriteTextLayout2) + SetFontFallback.
+    if (!app.fontFallback) {
+        app.fontFallback = createFontFallback(app.dwriteFactory, windowsCjkOrder(), true, app.cjkFont);
     }
-    for (auto* fmt : app.headingItalicFormats) {
-        if (fmt) fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-    }
-    for (auto* fmt : app.headingScriptFormats) {
-        if (fmt) fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-    }
+
+    auto finishDocFormat = [&](IDWriteTextFormat* fmt) {
+        if (!fmt) return;
+        fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+        useDocumentFontFallback(app, fmt);
+    };
+    finishDocFormat(app.textFormat);
+    finishDocFormat(app.headingFormat);
+    finishDocFormat(app.codeFormat);
+    finishDocFormat(app.boldFormat);
+    finishDocFormat(app.italicFormat);
+    finishDocFormat(app.boldItalicFormat);
+    finishDocFormat(app.codeBoldFormat);
+    finishDocFormat(app.codeItalicFormat);
+    finishDocFormat(app.codeBoldItalicFormat);
+    finishDocFormat(app.supSubFormat);
+    for (auto* fmt : app.headingFormats) finishDocFormat(fmt);
+    for (auto* fmt : app.headingItalicFormats) finishDocFormat(fmt);
+    for (auto* fmt : app.headingScriptFormats) finishDocFormat(fmt);
 
     // Cache space widths
     if (app.textFormat) app.spaceWidthText = measureText(app, L" ", app.textFormat);
     if (app.boldFormat) app.spaceWidthBold = measureText(app, L" ", app.boldFormat);
     if (app.italicFormat) app.spaceWidthItalic = measureText(app, L" ", app.italicFormat);
     if (app.codeFormat) app.spaceWidthCode = measureText(app, L" ", app.codeFormat);
-
-    // Build font fallback chain for emoji and CJK support
-    if (!app.fontFallback) {
-        app.fontFallback = createFontFallback(app.dwriteFactory, windowsCjkOrder(), true, app.cjkFont);
-    }
 
     // What applyTheme compares a new theme with
     app.formatsFontFamily = fontFamily ? fontFamily : L"";
@@ -553,76 +658,62 @@ void updateTextFormats(App& app) {
     app.layoutDirty = true;
 }
 
-void updateOverlayFormats(App& app) {
-    app.releaseOverlayFormats();
-    updateUiFontFallback(app);
-
+static void createSecondaryOverlayFormats(App& app) {
+    if (!app.dwriteFactory) return;
     float scale = app.contentScale;
 
     // Search overlay format
-    app.dwriteFactory->CreateTextFormat(fontfaces::name(app.theme.fontFamily), fontfaces::collection(app.theme.fontFamily),
-        DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
-        16.0f * scale, L"en-us", &app.searchTextFormat);
+    if (!app.searchTextFormat) {
+        app.dwriteFactory->CreateTextFormat(fontfaces::name(app.theme.fontFamily), fontfaces::collection(app.theme.fontFamily),
+            DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+            16.0f * scale, L"en-us", &app.searchTextFormat);
+        useUiFontFallback(app, app.searchTextFormat);
+    }
 
     // Signal chips: subtitles, badges and the small state labels, in the
     // scale's smallest role (Micro, ui_scale.h); it was 10
-    app.dwriteFactory->CreateTextFormat(L"Segoe UI", nullptr,
-        DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
-        11.0f * scale, L"en-us", &app.signalSmallFormat);
-    if (app.signalSmallFormat) {
-        app.signalSmallFormat->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+    if (!app.signalSmallFormat) {
+        app.dwriteFactory->CreateTextFormat(L"Segoe UI", nullptr,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+            11.0f * scale, L"en-us", &app.signalSmallFormat);
+        if (app.signalSmallFormat) {
+            app.signalSmallFormat->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+            useUiFontFallback(app, app.signalSmallFormat);
+        }
     }
 
     // A dialog's title, in the scale's Title role (ui_scale.h): 20 semibold,
     // where it was 28 light
-    app.dwriteFactory->CreateTextFormat(L"Segoe UI", nullptr,
-        DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
-        20.0f * scale, L"en-us", &app.themeTitleFormat);
+    if (!app.themeTitleFormat) {
+        app.dwriteFactory->CreateTextFormat(L"Segoe UI", nullptr,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+            20.0f * scale, L"en-us", &app.themeTitleFormat);
+        useUiFontFallback(app, app.themeTitleFormat);
+    }
 
-    app.dwriteFactory->CreateTextFormat(L"Segoe UI", nullptr,
-        DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
-        11.0f * scale, L"en-us", &app.themeHeaderFormat);
+    if (!app.themeHeaderFormat) {
+        app.dwriteFactory->CreateTextFormat(L"Segoe UI", nullptr,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+            11.0f * scale, L"en-us", &app.themeHeaderFormat);
+        useUiFontFallback(app, app.themeHeaderFormat);
+    }
 
     // Theme preview formats (3 per theme, several distinct font families) are
     // created lazily by ensureThemePreviewFormats when the chooser first opens
     // — they were ~30 CreateTextFormat calls on the startup critical path.
-    // releaseOverlayFormats() above already cleared them; they rebuild at the
-    // current scale on next use.
 
     // Stats overlay format: fixed UI size so zooming the document cannot
     // overflow the fixed stats box
-    app.dwriteFactory->CreateTextFormat(fontfaces::name(app.theme.codeFontFamily), fontfaces::collection(app.theme.codeFontFamily),
-        DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
-        13.0f * scale, L"en-us", &app.statsFormat);
-
-    // Folder browser format
-    app.dwriteFactory->CreateTextFormat(L"Segoe UI", nullptr,
-        DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
-        13.0f * scale, L"en-us", &app.folderBrowserFormat);
-    if (app.folderBrowserFormat) {
-        // Entries render on fixed-height rows: wrapping would overlap the next
-        // row, so keep everything single-line and trim with an ellipsis
-        app.folderBrowserFormat->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-        DWRITE_TRIMMING trimming = { DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0 };
-        IDWriteInlineObject* ellipsis = nullptr;
-        app.dwriteFactory->CreateEllipsisTrimmingSign(app.folderBrowserFormat, &ellipsis);
-        if (ellipsis) {
-            app.folderBrowserFormat->SetTrimming(&trimming, ellipsis);
-            ellipsis->Release();
-        }
+    if (!app.statsFormat) {
+        app.dwriteFactory->CreateTextFormat(fontfaces::name(app.theme.codeFontFamily), fontfaces::collection(app.theme.codeFontFamily),
+            DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+            13.0f * scale, L"en-us", &app.statsFormat);
+        useUiFontFallback(app, app.statsFormat);
     }
 
     // TOC formats
-    app.dwriteFactory->CreateTextFormat(L"Segoe UI", nullptr,
-        DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
-        13.0f * scale, L"en-us", &app.tocFormatBold);
-    app.dwriteFactory->CreateTextFormat(L"Segoe UI", nullptr,
-        DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
-        12.0f * scale, L"en-us", &app.tocFormat);
     auto configureTocFormat = [&](IDWriteTextFormat* format) {
         if (!format) return;
-        // TOC entries occupy fixed-height rows. Wrapping would paint into the
-        // following entry, so trim long headings to one line.
         format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
         DWRITE_TRIMMING trimming = { DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0 };
         IDWriteInlineObject* ellipsis = nullptr;
@@ -631,77 +722,109 @@ void updateOverlayFormats(App& app) {
             format->SetTrimming(&trimming, ellipsis);
             ellipsis->Release();
         }
-    };
-    configureTocFormat(app.tocFormatBold);
-    configureTocFormat(app.tocFormat);
-
-    // Interface text; the editor formats below hold the document's text
-    for (IDWriteTextFormat* format : {app.searchTextFormat, app.signalSmallFormat,
-            app.themeTitleFormat, app.themeHeaderFormat, app.statsFormat,
-            app.folderBrowserFormat, app.tocFormatBold, app.tocFormat}) {
         useUiFontFallback(app, format);
+    };
+    if (!app.tocFormatBold) {
+        app.dwriteFactory->CreateTextFormat(L"Segoe UI", nullptr,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+            13.0f * scale, L"en-us", &app.tocFormatBold);
+        configureTocFormat(app.tocFormatBold);
+    }
+    if (!app.tocFormat) {
+        app.dwriteFactory->CreateTextFormat(L"Segoe UI", nullptr,
+            DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+            12.0f * scale, L"en-us", &app.tocFormat);
+        configureTocFormat(app.tocFormat);
     }
 
     // Editor text format (monospace, same size as body)
     float editorScale = app.contentScale * app.zoomFactor;
     float editorFontSize = 14.0f * editorScale;
-    app.dwriteFactory->CreateTextFormat(fontfaces::name(app.theme.codeFontFamily), fontfaces::collection(app.theme.codeFontFamily),
-        DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
-        editorFontSize, L"en-us", &app.editorTextFormat);
-    if (app.editorTextFormat) {
-        app.editorTextFormat->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-        // Measure actual monospace character width and the font's natural
-        // line metrics (before uniform spacing overrides them below)
-        float naturalHeight = 0.0f, naturalBaseline = 0.0f;
-        IDWriteTextLayout* measureLayout = nullptr;
-        app.dwriteFactory->CreateTextLayout(L"M", 1, app.editorTextFormat,
-            10000.0f, 100.0f, &measureLayout);
-        if (measureLayout) {
-            DWRITE_TEXT_METRICS metrics{};
-            measureLayout->GetMetrics(&metrics);
-            app.editorCharWidth = metrics.widthIncludingTrailingWhitespace;
-            DWRITE_LINE_METRICS lm{};
-            UINT32 lineCount = 0;
-            if (SUCCEEDED(measureLayout->GetLineMetrics(&lm, 1, &lineCount)) &&
-                lineCount >= 1) {
-                naturalHeight = lm.height;
-                naturalBaseline = lm.baseline;
+    if (!app.editorTextFormat) {
+        app.dwriteFactory->CreateTextFormat(fontfaces::name(app.theme.codeFontFamily), fontfaces::collection(app.theme.codeFontFamily),
+            DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+            editorFontSize, L"en-us", &app.editorTextFormat);
+        if (app.editorTextFormat) {
+            app.editorTextFormat->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+            float naturalHeight = 0.0f, naturalBaseline = 0.0f;
+            IDWriteTextLayout* measureLayout = nullptr;
+            app.dwriteFactory->CreateTextLayout(L"M", 1, app.editorTextFormat,
+                10000.0f, 100.0f, &measureLayout);
+            if (measureLayout) {
+                DWRITE_TEXT_METRICS metrics{};
+                measureLayout->GetMetrics(&metrics);
+                app.editorCharWidth = metrics.widthIncludingTrailingWhitespace;
+                DWRITE_LINE_METRICS lm{};
+                UINT32 lineCount = 0;
+                if (SUCCEEDED(measureLayout->GetLineMetrics(&lm, 1, &lineCount)) &&
+                    lineCount >= 1) {
+                    naturalHeight = lm.height;
+                    naturalBaseline = lm.baseline;
+                }
+                measureLayout->Release();
             }
-            measureLayout->Release();
+            float editorLineHeight = editorFontSize * 1.5f;
+            float editorBaseline = (naturalHeight > 0.0f && naturalBaseline > 0.0f)
+                ? naturalBaseline + (editorLineHeight - naturalHeight) * 0.5f
+                : editorFontSize * 1.2f;
+            app.editorTextFormat->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM,
+                editorLineHeight, editorBaseline);
         }
-        // The editor positions every visual row on a fontSize*1.5 grid, but
-        // by default each layout spaces its wrapped rows at the fonts' own
-        // (tighter) line height - so a long wrapped paragraph drew shorter
-        // than the rows it occupies, leaving a blank band before the next
-        // line that grows with paragraph length, and skewing click/caret/
-        // arrow math inside it (#181). Uniform spacing pins layout rows to
-        // the grid; the baseline centers the natural line box in the cell.
-        float editorLineHeight = editorFontSize * 1.5f;
-        float editorBaseline = (naturalHeight > 0.0f && naturalBaseline > 0.0f)
-            ? naturalBaseline + (editorLineHeight - naturalHeight) * 0.5f
-            : editorFontSize * 1.2f;
-        app.editorTextFormat->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM,
-            editorLineHeight, editorBaseline);
+        app.editorRowMetricsWidth = -1.0f;
+        app.clearEditorLineLayoutCache();
     }
-    // With word wrap, the rows each line takes were counted at the old size
-    // or face: a zoom left a line that now wraps onto more rows drawn over
-    // the next one (#266). Count them again, and lay lines out afresh, at
-    // the next paint.
-    app.editorRowMetricsWidth = -1.0f;
-    app.clearEditorLineLayoutCache();
 
     // Slim line-number gutter (design t11): small mono digits,
     // right-aligned against the gutter's inner edge
-    app.dwriteFactory->CreateTextFormat(L"Consolas", nullptr,
-        DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-        DWRITE_FONT_STRETCH_NORMAL, 9.5f * editorScale, L"en-us",
-        &app.editorGutterFormat);
-    if (app.editorGutterFormat) {
-        app.editorGutterFormat->SetTextAlignment(
-            DWRITE_TEXT_ALIGNMENT_TRAILING);
-        app.editorGutterFormat->SetParagraphAlignment(
-            DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-        app.editorGutterFormat->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    if (!app.editorGutterFormat) {
+        app.dwriteFactory->CreateTextFormat(L"Consolas", nullptr,
+            DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL, 9.5f * editorScale, L"en-us",
+            &app.editorGutterFormat);
+        if (app.editorGutterFormat) {
+            app.editorGutterFormat->SetTextAlignment(
+                DWRITE_TEXT_ALIGNMENT_TRAILING);
+            app.editorGutterFormat->SetParagraphAlignment(
+                DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            app.editorGutterFormat->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        }
+    }
+}
+
+void ensureSecondaryFormats(App& app) {
+    app.deferSecondaryFormats = false;
+    if (app.editorTextFormat && app.searchTextFormat) return;
+    createSecondaryOverlayFormats(app);
+}
+
+void updateOverlayFormats(App& app) {
+    app.releaseOverlayFormats();
+    updateUiFontFallback(app);
+
+    float scale = app.contentScale;
+
+    // Folder browser / title-bar tab strip format: always created eagerly
+    // because renderTabStrip draws on Frame 1.
+    app.dwriteFactory->CreateTextFormat(L"Segoe UI", nullptr,
+        DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+        13.0f * scale, L"en-us", &app.folderBrowserFormat);
+    if (app.folderBrowserFormat) {
+        app.folderBrowserFormat->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        DWRITE_TRIMMING trimming = { DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0 };
+        IDWriteInlineObject* ellipsis = nullptr;
+        app.dwriteFactory->CreateEllipsisTrimmingSign(app.folderBrowserFormat, &ellipsis);
+        if (ellipsis) {
+            app.folderBrowserFormat->SetTrimming(&trimming, ellipsis);
+            ellipsis->Release();
+        }
+        useUiFontFallback(app, app.folderBrowserFormat);
+    }
+
+    app.editorRowMetricsWidth = -1.0f;
+    app.clearEditorLineLayoutCache();
+
+    if (!app.deferSecondaryFormats) {
+        createSecondaryOverlayFormats(app);
     }
 }
 
@@ -799,8 +922,13 @@ bool setMonitorText(App& app, HMONITOR monitor) {
 bool createRenderTarget(App& app) {
     // Layout and the lightbox now retain their own image references. Drop
     // every old-target drawing before recreating device resources (#220).
-    app.clearLayoutCache();
-    app.layoutDirty = true;
+    // On initial target creation, preserve a pre-built target-independent
+    // DirectWrite layout (which holds no render-target-bound bitmaps).
+    const bool hadPreviousTarget = (app.renderTarget != nullptr);
+    if (hadPreviousTarget || !app.layoutBitmaps.empty()) {
+        app.clearLayoutCache();
+        app.layoutDirty = true;
+    }
     ++app.renderTargetGeneration;
     if (app.lightboxBitmap) {
         app.lightboxBitmap->Release();
