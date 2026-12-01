@@ -55,10 +55,13 @@
 #include "search_panel.h"
 #include "sheet_ui.h"
 #include "zotero.h"
+#include "command_line.h"
 #include <dbghelp.h>
 #pragma comment(lib, "dbghelp.lib")
 
 static App* g_app = nullptr;
+// WinMain has made the window's first render target (see WM_SIZE)
+static bool g_firstTargetMade = false;
 
 // Software target creation initializes a process-wide rasterizer. Do that
 // alongside settings/window/font setup, on a private factory: neither the
@@ -1469,9 +1472,11 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 // diagram bitmaps) stay valid, unlike a full recreation.
                 // During startup ShowWindow may send WM_SIZE before the first
                 // render target is created; leave initial creation to WinMain.
-                if (app->renderTarget &&
-                    FAILED(app->renderTarget->Resize(
-                        D2D1::SizeU(app->width, app->height)))) {
+                // After that a window without a target lost it (a driver
+                // reset, a remote session coming back) and gets one here
+                if (app->renderTarget
+                        ? FAILED(app->renderTarget->Resize(D2D1::SizeU(app->width, app->height)))
+                        : g_firstTargetMade) {
                     createRenderTarget(*app);
                 }
                 if (sizeChanged) app->layoutDirty = true;
@@ -2019,71 +2024,6 @@ static LONG WINAPI writeCrashDump(EXCEPTION_POINTERS* exceptionInfo) {
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
-// Matches Windows CommandLineToArgvW parsing without pulling SHELL32.dll into
-// the cold-start critical path.
-static std::vector<std::wstring> parseCommandLineW(const wchar_t* cmd) {
-    std::vector<std::wstring> args;
-    if (!cmd || !*cmd) return args;
-    const wchar_t* p = cmd;
-    while (*p == L' ' || *p == L'\t') ++p;
-    if (!*p) return args;
-
-    // argv[0]: quotes toggle, backslashes are literal
-    std::wstring arg0;
-    bool inQuote = false;
-    while (*p) {
-        if (*p == L'"') {
-            inQuote = !inQuote;
-            ++p;
-        } else if (!inQuote && (*p == L' ' || *p == L'\t')) {
-            break;
-        } else {
-            arg0.push_back(*p++);
-        }
-    }
-    args.push_back(std::move(arg0));
-
-    // argv[1..]: standard Win32/MSVC backslash-before-quote rules
-    while (*p) {
-        while (*p == L' ' || *p == L'\t') ++p;
-        if (!*p) break;
-        std::wstring arg;
-        inQuote = false;
-        while (*p) {
-            if (*p == L'\\') {
-                size_t slashes = 0;
-                while (*p == L'\\') { ++slashes; ++p; }
-                if (*p == L'"') {
-                    arg.append(slashes / 2, L'\\');
-                    if (slashes & 1) {
-                        arg.push_back(L'"');
-                        ++p;
-                    } else {
-                        inQuote = !inQuote;
-                        ++p;
-                    }
-                } else {
-                    arg.append(slashes, L'\\');
-                }
-            } else if (*p == L'"') {
-                if (inQuote && p[1] == L'"') {
-                    arg.push_back(L'"');
-                    p += 2;
-                } else {
-                    inQuote = !inQuote;
-                    ++p;
-                }
-            } else if (!inQuote && (*p == L' ' || *p == L'\t')) {
-                break;
-            } else {
-                arg.push_back(*p++);
-            }
-        }
-        args.push_back(std::move(arg));
-    }
-    return args;
-}
-
 int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
     SetUnhandledExceptionFilter(writeCrashDump);
     // Enable per-monitor DPI V2 awareness
@@ -2109,7 +2049,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
     int posX = 0, posY = 0;       // --pos: spawn position (tab drag-out)
     bool hasPos = false;
 
-    const std::vector<std::wstring> argv = parseCommandLineW(GetCommandLineW());
+    const std::vector<std::wstring> argv = splitCommandLine(GetCommandLineW());
     const int argc = (int)argv.size();
     for (int i = 1; i < argc; i++) {
         const std::wstring& arg = argv[i];
@@ -2141,8 +2081,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
             posX = _wtoi(argv[++i].c_str());
             posY = _wtoi(argv[++i].c_str());
             hasPos = true;
-        } else if (!arg.empty() && arg[0] != L'-' && arg[0] != L'/') {
+        } else if (arg.empty() || (arg[0] != L'-' && arg[0] != L'/')) {
             int len = WideCharToMultiByte(CP_UTF8, 0, arg.c_str(), -1, nullptr, 0, nullptr, nullptr);
+            inputFile.clear();
             if (len > 1) {
                 inputFile.resize(len - 1);
                 WideCharToMultiByte(CP_UTF8, 0, arg.c_str(), -1, &inputFile[0], len, nullptr, nullptr);
@@ -2186,9 +2127,10 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
     // when the active theme is one of the built-ins.
     Settings savedSettings = loadSettings();
 
+    // A choice that is not certainly a built-in theme (themeChoiceIsBuiltin)
+    // has the user's themes loaded before one is chosen
     auto isBuiltinThemeChoice = [](const std::string& name, int idx) {
-        if (!name.empty()) return themeIndexNamed(name, idx) >= 0;
-        return idx >= 0 && idx < THEME_COUNT;
+        return themeChoiceIsBuiltin(name, idx);
     };
     const bool needsCustomThemesEarly = forceRegister ||
         !isBuiltinThemeChoice(savedSettings.themeName, savedSettings.themeIndex) ||
@@ -2403,8 +2345,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
 
     // Create text formats and typography (defer secondary overlay/editor
     // formats until after Frame 1 unless launching straight into the editor).
+    // A pinned contents panel is drawn with them in the first frame
     app.deferSecondaryFormats = !startInEditMode && !quickNote &&
-        app.openMode == OPEN_READING && !app.showStats;
+        app.openMode == OPEN_READING && !app.showStats && !app.tocPinned;
     updateTextFormats(app);
     createTypography(app);
 
@@ -2456,6 +2399,11 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
             got += chunk;
         }
         CloseHandle(h);
+        // As a text-mode stream reads it, which is how every other way of
+        // opening a file reads it: Ctrl+Z ends the text, CR LF is a newline
+        if (const void* end = got > 0 ? memchr(content.data(), 0x1A, got) : nullptr) {
+            got = static_cast<size_t>(static_cast<const char*>(end) - content.data());
+        }
         content.resize(got);
         if (got > 0 && memchr(content.data(), '\r', got) != nullptr) {
             // Convert \r\n to \n in place (matching text-mode std::ifstream)
@@ -2511,6 +2459,13 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
                                            isPlantUmlDocumentPath(inputFile);
             shouldPersistRecent = true;
         } else {
+            // The file is gone or cannot be read: the zoom it was last
+            // read at, taken before the formats were made, is not the
+            // window's, and would be saved as everyone's on the way out
+            if (app.zoomFactor != savedSettings.zoomFactor) {
+                app.zoomFactor = savedSettings.zoomFactor;
+                updateTextFormats(app);
+            }
             showStartPage();
         }
     } else if (restoreSession) {
@@ -2526,7 +2481,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
     } else {
         // Try syntax.md in the launch folder
         const std::string tutorialFile = launchDir.empty()
-            ? std::string() : toUtf8(launchDir + L"\\syntax.md");
+            ? std::string()
+            : toUtf8(launchDir + (launchDir.back() == L'\\' ? L"syntax.md" : L"\\syntax.md"));
         if (!tutorialFile.empty() && loadFile(tutorialFile)) {
             app.currentFile = tutorialFile;
         } else {
@@ -2622,6 +2578,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         return 1;
     }
     app.metrics.renderTargetUs = usElapsed(rtStart);
+    g_firstTargetMade = true;
 
     // The file the launch was given, or the tab the session came back on,
     // goes to the view Markdown files open in (#322). Here, with the
@@ -2644,6 +2601,12 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         SetFocus(app.hwnd);
     }
     ensureSecondaryFormats(app);
+    // COM for whatever comes next, as it was before the first frame until
+    // now: a link, a folder or a file handed to the shell wants it. And the
+    // crash handler's library is loaded while loading is still safe: after
+    // a corrupted heap it may not be, and a crash would leave no dump
+    ensureCom(app);
+    LoadLibraryW(L"dbghelp.dll");
     if (!needsCustomThemesEarly) {
         loadCustomThemes();
         int ignored = 0;

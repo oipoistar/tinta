@@ -793,7 +793,8 @@ std::vector<std::string> finish(const ElementPtr& root, const Session& session) 
     const bool knownFlags = (flags & qmd::DocFlagTracked) != 0;
     const Words words = wordsFor(frontOf(root));
     Numbering numbering{words};
-    if (!knownFlags || (flags & (qmd::DocFlagFigure | qmd::DocFlagTable | qmd::DocFlagMathDisplay | qmd::DocFlagHtmlBlock))) {
+    if (!knownFlags || (flags & (qmd::DocFlagFigure | qmd::DocFlagTable | qmd::DocFlagMathDisplay | qmd::DocFlagMathInline |
+                                qmd::DocFlagHtmlBlock))) {
         number(root, numbering);
     }
     const auto& front = frontOf(root);

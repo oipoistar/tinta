@@ -823,6 +823,16 @@ int themeIndexNamed(const std::string& name, int index) {
     return -1;
 }
 
+bool themeChoiceIsBuiltin(const std::string& name, int index) {
+    if (index < 0 || index >= THEME_COUNT) return false;
+    if (name.empty()) return true;
+    const std::wstring wanted = utf8ToWideTheme(name);
+    for (int i = 0; i < THEME_COUNT; ++i) {
+        if (_wcsicmp(themeNameWideAt(i), wanted.c_str()) == 0) return true;
+    }
+    return false;
+}
+
 std::string themeNameAt(int index) {
     return index >= 0 && index < themeCount() ? wideToUtf8Theme(themeNameWideAt(index)) : std::string();
 }

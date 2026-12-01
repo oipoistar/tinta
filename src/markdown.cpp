@@ -434,6 +434,7 @@ static int enterSpanCallback(MD_SPANTYPE type, void* detail, void* userdata) {
 
         case MD_SPAN_LATEXMATH:
             elem = std::make_shared<Element>(ElementType::MathInline);
+            ctx->root->docFlags |= DocFlagMathInline;
             break;
 
         case MD_SPAN_LATEXMATH_DISPLAY:
@@ -1004,23 +1005,28 @@ static ElementPtr makeTextElement(std::string text, Element* parent) {
 // GitHub alerts: a blockquote whose first line is exactly [!NOTE], [!TIP],
 // [!IMPORTANT], [!WARNING] or [!CAUTION] renders as a styled callout.
 // The marker must be alone on its line, matching github.com behavior.
-static void detectGitHubAlerts(const ElementPtr& parent) {
-    switch (parent->type) {
-        case ElementType::Document:
-        case ElementType::BlockQuote:
-        case ElementType::List:
-        case ElementType::ListItem:
-        case ElementType::Footnotes:
-        case ElementType::FootnoteDefinition:
-        case ElementType::HtmlBlock:
-            break;
-        default:
-            return;
+static void detectGitHubAlerts(const ElementPtr& parent, bool inHtml = false) {
+    // Markdown keeps a quote in these; an HTML block may nest one in
+    // anything it has (a <p>, an <a>), so all of it is looked through
+    if (!inHtml) {
+        switch (parent->type) {
+            case ElementType::Document:
+            case ElementType::BlockQuote:
+            case ElementType::List:
+            case ElementType::ListItem:
+            case ElementType::Footnotes:
+            case ElementType::FootnoteDefinition:
+            case ElementType::HtmlBlock:
+                break;
+            default:
+                return;
+        }
     }
     static const char* MARKERS[] = {"[!note]", "[!tip]", "[!important]", "[!warning]", "[!caution]"};
 
+    const bool html = inHtml || parent->type == ElementType::HtmlBlock;
     for (auto& child : parent->children) {
-        detectGitHubAlerts(child);
+        detectGitHubAlerts(child, html);
     }
 
     if (parent->type != ElementType::BlockQuote || parent->children.empty()) return;
@@ -2041,13 +2047,22 @@ static RawSyntaxHints scanRawSyntaxHints(const std::string& markdown) {
                 h.hasInlineExt = true;
                 break;
             case '[':
-                if (i + 1 < n && p[i + 1] == '[') h.hasWiki = true;
+                // "[[", and the two that read as it once md4c is through:
+                // an escaped second bracket and a tag that leaves no element
+                if (i + 1 < n && (p[i + 1] == '[' || p[i + 1] == '\\' || p[i + 1] == '<')) h.hasWiki = true;
                 break;
             case '@':
                 h.hasAt = true;
                 break;
             case '.':
-                if (i + 2 < n && std::isalpha(static_cast<unsigned char>(p[i + 1]))) h.hasDotAlpha = true;
+                if (i + 2 < n && (std::isalpha(static_cast<unsigned char>(p[i + 1])) || p[i + 1] == '<')) h.hasDotAlpha = true;
+                break;
+            case '&':
+                // A numbered character reference can be any of the signs
+                // above once an HTML block's text is decoded
+                if (i + 1 < n && p[i + 1] == '#') {
+                    h.hasInlineExt = h.hasWiki = h.hasAt = h.hasDotAlpha = h.hasColon = true;
+                }
                 break;
             case ':':
                 h.hasColon = true;

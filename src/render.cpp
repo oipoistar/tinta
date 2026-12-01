@@ -4643,6 +4643,26 @@ static void layoutProperties(App& app, const ElementPtr& elem, float& y, float i
                               app.contentScale * app.zoomFactor);
 }
 
+// A block's side margins and its max-width, when a CSS theme sets them:
+// where the block starts and how wide it may be. For every block, the ones
+// laid out in steps too (a long code block, a long table)
+static void applyBlockBox(App& app, const page::Style& css, float& indent, float& maxWidth) {
+    if (!css) return;
+    using css::Prop;
+    if (css.has(Prop::MarginLeft)) {
+        const float m = page::px(app, css->margin[3]);
+        indent += m;
+        maxWidth -= m;
+    }
+    if (css.has(Prop::MarginRight)) maxWidth -= page::px(app, css->margin[1]);
+    if (css.has(Prop::MaxWidth) && (css->maxWidth.kind == css::Length::Px || css->maxWidth.kind == css::Length::Percent)) {
+        const float cap = css->maxWidth.kind == css::Length::Px ? page::px(app, css->maxWidth.value)
+                                                                : css->maxWidth.resolve(maxWidth);
+        maxWidth = std::min(maxWidth, cap);
+    }
+    maxWidth = std::max(maxWidth, 1.0f);
+}
+
 static void layoutElement(App& app, const ElementPtr& elem, float& y, float indent, float maxWidth) {
     if (!elem) return;
 
@@ -4657,21 +4677,7 @@ static void layoutElement(App& app, const ElementPtr& elem, float& y, float inde
             if (page::recording(app)) page::recordBlock(app, D2D1::RectF(left, top, right, y));
         }
     } recorded{app, y, y, indent, indent + maxWidth};
-    if (const page::Style& css = block.style()) {
-        using css::Prop;
-        if (css.has(Prop::MarginLeft)) {
-            const float m = page::px(app, css->margin[3]);
-            indent += m;
-            maxWidth -= m;
-        }
-        if (css.has(Prop::MarginRight)) maxWidth -= page::px(app, css->margin[1]);
-        if (css.has(Prop::MaxWidth) && (css->maxWidth.kind == css::Length::Px || css->maxWidth.kind == css::Length::Percent)) {
-            const float cap = css->maxWidth.kind == css::Length::Px ? page::px(app, css->maxWidth.value)
-                                                                    : css->maxWidth.resolve(maxWidth);
-            maxWidth = std::min(maxWidth, cap);
-        }
-        maxWidth = std::max(maxWidth, 1.0f);
-    }
+    applyBlockBox(app, block.style(), indent, maxWidth);
 
     switch (elem->type) {
         case ElementType::Properties:
@@ -5101,6 +5107,7 @@ static std::shared_ptr<PendingCodeBlock> tryStartResumableCodeBlock(
     page::Block cssBlock(app, elem.get());
     using css::Prop;
     const page::Style& css = page::current(app);
+    applyBlockBox(app, cssBlock.style(), indent, maxWidth);
     float scale = app.contentScale * app.zoomFactor;
     auto pb = std::make_shared<PendingCodeBlock>();
     pb->wcode = toWide(code);
@@ -5338,6 +5345,7 @@ static std::shared_ptr<PendingTable> tryStartResumableTable(
 
     page::Block cssBlock(app, elem.get());
     using css::Prop;
+    applyBlockBox(app, cssBlock.style(), indent, maxWidth);
     auto pt = std::make_shared<PendingTable>();
     pt->grid = std::move(grid);
     const auto& rows = pt->grid.rows;
@@ -5446,64 +5454,37 @@ static std::shared_ptr<PendingTable> tryStartResumableTable(
     pt->afterSpace = page::after(app, 14);
     pt->tableStartY = y;
 
-    // Fast O(N) weighted byte scan across all rows to find the widest
-    // candidate cells per column; measure only the initial visible sample +
-    // top-4 candidates per column instead of shaping all 12,000+ cells upfront.
-    const size_t sampleRows = std::min<size_t>(rows.size(), std::max<size_t>(headRows + 64, 96));
-    struct Cand { size_t score = 0; size_t cellIdx = SIZE_MAX; };
-    constexpr size_t kTopK = 4;
-    std::vector<std::array<Cand, kTopK>> topCands((size_t)colCount);
-
-    auto cellScore = [](const Element* cell) -> size_t {
-        size_t score = 0;
-        std::function<void(const ElementPtr&)> walk = [&](const ElementPtr& e) {
-            if (!e) return;
-            if (e->type == ElementType::Text) {
-                for (unsigned char ch : e->text) score += (ch < 0x80) ? 1 : 2;
-            } else if (e->type == ElementType::Code) {
-                score += 6;
-                for (const auto& ch : e->children) walk(ch);
-            } else {
-                for (const auto& ch : e->children) walk(ch);
-            }
-        };
-        for (const auto& ch : cell->children) walk(ch);
-        return score;
-    };
-
-    for (size_t r = sampleRows; r < rows.size(); r++) {
-        for (size_t i = pt->rowFirst[r]; i < pt->rowFirst[r + 1]; i++) {
-            const int col = cells[i].col;
-            if (col < 0 || col >= colCount) continue;
-            const size_t sc = cellScore(cells[i].cell);
-            auto& arr = topCands[(size_t)col];
-            if (sc > arr[kTopK - 1].score) {
-                arr[kTopK - 1] = {sc, i};
-                for (size_t k = kTopK - 1; k > 0 && arr[k].score > arr[k - 1].score; --k) {
-                    std::swap(arr[k], arr[k - 1]);
-                }
-            }
-        }
-    }
-
+    // Every cell is measured, as layoutTable measures it: a column is as
+    // wide as its widest cell wherever in the table that cell is, and the
+    // table is the same table whether it is laid out in one go or in steps.
+    // (Sizing the columns for the rows on screen and a guess at the widest
+    // of the rest is faster, and wraps the cell the guess missed.) A plain
+    // cell that says what another said in the same face is as wide as it
     pt->colWidths.assign((size_t)colCount, minColWidth);
-    auto measureCell = [&](size_t i) {
+    std::map<IDWriteTextFormat*, std::unordered_map<std::wstring, float>> measured;
+    for (size_t i = 0; i < cells.size(); i++) {
         const TableGrid::Cell& at = cells[i];
         const Element* cell = at.cell;
         IDWriteTextFormat* fmt = page::format(app, pt->cellCss[i],
             at.header ? app.boldFormat : app.textFormat);
-        if (!fmt || cell->children.empty()) return;
         const bool plainCell = cell->children.size() == 1 &&
                                cell->children[0]->type == ElementType::Text;
         float textWidth = 0.0f;
-        if (plainCell) {
+        if (plainCell && fmt) {
             std::wstring text = toWide(cell->children[0]->text);
             if (!text.empty()) {
-                LayoutInfo mi = createLayout(app, text, fmt, pt->lineHeight, app.bodyTypography);
-                textWidth = mi.width;
-                if (mi.layout) mi.layout->Release();
+                auto& known = measured[fmt];
+                auto found = known.find(text);
+                if (found != known.end()) {
+                    textWidth = found->second;
+                } else {
+                    LayoutInfo mi = createLayout(app, text, fmt, pt->lineHeight, app.bodyTypography);
+                    textWidth = mi.width;
+                    if (mi.layout) mi.layout->Release();
+                    known.emplace(std::move(text), textWidth);
+                }
             }
-        } else {
+        } else if (!cell->children.empty() && fmt) {
             LayoutSnapshot snap = takeSnapshot(app);
             float cy = 0.0f;
             {
@@ -5521,15 +5502,6 @@ static std::shared_ptr<PendingTable> tryStartResumableTable(
         }
         const float needed = textWidth + pt->padX * 2 + 6.0f * scale;
         if (needed > pt->colWidths[(size_t)at.col]) pt->colWidths[(size_t)at.col] = needed;
-    };
-
-    for (size_t r = 0; r < sampleRows; r++) {
-        for (size_t i = pt->rowFirst[r]; i < pt->rowFirst[r + 1]; i++) measureCell(i);
-    }
-    for (int c = 0; c < colCount; c++) {
-        for (const Cand& cand : topCands[(size_t)c]) {
-            if (cand.cellIdx != SIZE_MAX) measureCell(cand.cellIdx);
-        }
     }
 
     float totalWidth = 0.0f;
@@ -5775,7 +5747,7 @@ bool layoutBegin(App& app) {
     // The equations' numbers by label, for an \eqref anywhere to read (#314)
     app.mathLabels.clear();
     if (!(app.root->docFlags & qmd::DocFlagTracked) ||
-        (app.root->docFlags & (qmd::DocFlagMathDisplay | qmd::DocFlagHtmlBlock))) {
+        (app.root->docFlags & (qmd::DocFlagMathDisplay | qmd::DocFlagMathInline | qmd::DocFlagHtmlBlock))) {
         collectMathLabels(app.root, app.mathLabels);
     }
     return true;
@@ -5935,7 +5907,15 @@ void layoutDocumentViewportFirst(App& app) {
         // Lay out through two viewports past the current scroll so the first
         // frame presents immediately; the rest continues in chunks.
         float targetY = app.scrollY + (float)app.height * 2.0f;
-        if (layoutStep(app, targetY, -1)) {
+        bool done = layoutStep(app, targetY, -1);
+        // A long code block or table stops part-way. With a reading position
+        // to come back to inside it (a log file is one block), it goes on to
+        // that place before the first frame, as the whole block used to:
+        // the frame is then drawn there and not at the top for a moment
+        if (!done && app.pendingLayoutBlock && app.pendingScrollRestore > app.scrollY) {
+            done = layoutStep(app, app.pendingScrollRestore + (float)app.height * 2.0f, -1);
+        }
+        if (done) {
             layoutFinish(app);
         }
     }

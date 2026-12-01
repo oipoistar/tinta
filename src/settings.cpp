@@ -386,6 +386,8 @@ bool fastReadOpenInTabs() {
     std::string heapBuf;
     std::string_view data = readSettingsFileFast(path, stackBuf, sizeof(stackBuf), heapBuf);
     if (data.empty()) return true;
+    // The last line that sets it stands, as it does for loadSettings()
+    bool openInTabs = true;
     size_t pos = 0;
     while (pos < data.size()) {
         size_t nl = data.find('\n', pos);
@@ -394,10 +396,10 @@ bool fastReadOpenInTabs() {
         pos = (nl == std::string_view::npos) ? data.size() : nl + 1;
         if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
         if (line.size() >= 11 && line.compare(0, 11, "openInTabs=") == 0) {
-            return line.substr(11) == "1";
+            openInTabs = line.substr(11) == "1";
         }
     }
-    return true;
+    return openInTabs;
 }
 
 Settings loadSettings() {

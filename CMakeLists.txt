@@ -15,7 +15,10 @@ endif()
 # Compiler flags
 option(TINTA_LTO "Enable whole-program optimization (/GL + /LTCG) for tinta Release builds" ON)
 set(TINTA_PGO "" CACHE STRING "Profile-Guided Optimization mode for tinta Release builds (OFF, GEN, USE)")
-set(TINTA_ARCH "SSE4.2" CACHE STRING "Minimum x64 instruction set for MSVC Release builds (SSE2, SSE4.2, AVX, AVX2)")
+# The released exe runs wherever 64-bit Windows 10 does, and that includes
+# processors without SSE4 (a Phenom II, an Athlon II): the default asks for
+# no more than x64 itself has. A build for one's own machine may ask for more.
+set(TINTA_ARCH "SSE2" CACHE STRING "Minimum x64 instruction set for MSVC Release builds (SSE2, SSE4.2, AVX, AVX2)")
 
 if(MSVC)
     # No dynamic_cast/typeid anywhere in the tree; disabling RTTI strips
@@ -39,7 +42,7 @@ if(MSVC)
     string(TOUPPER "${TINTA_ARCH}" _tinta_arch)
     if(NOT CMAKE_GENERATOR_PLATFORM STREQUAL "ARM64" AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|aarch64)$")
         if(_tinta_arch STREQUAL "SSE4.2" AND MSVC_VERSION GREATER_EQUAL 1939)
-            # Windows 11 baseline (x86-64-v2): hardware ROUNDSS/ROUNDSD, POPCNT, and SSE4.2 vector ops
+            # x86-64-v2, by request only: hardware ROUNDSS/ROUNDSD, POPCNT, and SSE4.2 vector ops
             add_compile_options($<$<CONFIG:Release>:/arch:SSE4.2>)
         elseif(_tinta_arch MATCHES "^(AVX|AVX2|AVX512)$")
             add_compile_options($<$<CONFIG:Release>:/arch:${_tinta_arch}>)
@@ -208,6 +211,7 @@ set(SOURCES
     src/source_style.cpp
     src/ui_paint.cpp
     src/zotero.cpp
+    src/command_line.cpp
 )
 
 if(MSVC)
@@ -285,6 +289,7 @@ set(HEADERS
     include/sheet.h
     include/sheet_ui.h
     include/zotero.h
+    include/command_line.h
 )
 
 # Citation styles and locales Tinta ships (resources/csl, docs/specs/scholar.md):
@@ -420,7 +425,7 @@ if(BUILD_TESTING)
     # window, including layout-dependent character sequences (#195).
     set(INPUT_TEST_SOURCES ${SOURCES})
     list(REMOVE_ITEM INPUT_TEST_SOURCES src/main_d2d.cpp)
-    add_executable(input_tests tests/input_tests.cpp tests/deleted_tab_tests.cpp tests/file_change_tests.cpp tests/pinned_tab_tests.cpp tests/reopen_closed_tab_tests.cpp tests/scholar_app_tests.cpp tests/paper_export_tests.cpp tests/citation_completion_tests.cpp tests/table_input_tests.cpp tests/docked_preview_tests.cpp tests/table_layout_tests.cpp tests/highlight_layout_tests.cpp tests/window_drag_tests.cpp tests/tab_drop_tests.cpp tests/tab_hover_card_tests.cpp tests/search_panel_tests.cpp tests/superscript_tests.cpp tests/sidepanel_tests.cpp tests/image_tests.cpp tests/search_input_tests.cpp tests/wrapped_cursor_tests.cpp tests/file_fragment_tests.cpp tests/editor_context_tests.cpp tests/editor_features_tests.cpp tests/ui_font_tests.cpp tests/monitor_text_tests.cpp tests/settings_layout_tests.cpp tests/ui_surfaces_tests.cpp tests/find_bar_tests.cpp tests/clipboard_keys_tests.cpp tests/open_mode_tests.cpp tests/reopen_tabs_tests.cpp tests/code_wrap_tests.cpp tests/html_table_tests.cpp tests/print_export_tests.cpp tests/scroll_sync_tests.cpp tests/notification_setting_tests.cpp tests/goto_line_tests.cpp tests/word_delete_tests.cpp tests/autoscroll_tests.cpp tests/tab_find_keys_tests.cpp tests/reading_position_tests.cpp tests/split_scrollbar_tests.cpp tests/touch_tests.cpp tests/editor_drag_tests.cpp tests/byte_order_mark_tests.cpp tests/sheet_tests.cpp tests/live_tests.cpp tests/source_highlight_tests.cpp tests/math_markdown_tests.cpp tests/folding_tests.cpp tests/case_fold_tests.cpp tests/live_parts_tests.cpp tests/preview_unsaved_tests.cpp tests/review_note_tests.cpp tests/link_open_tests.cpp ${INPUT_TEST_SOURCES} ${CSL_RC})
+    add_executable(input_tests tests/input_tests.cpp tests/deleted_tab_tests.cpp tests/file_change_tests.cpp tests/pinned_tab_tests.cpp tests/reopen_closed_tab_tests.cpp tests/scholar_app_tests.cpp tests/paper_export_tests.cpp tests/citation_completion_tests.cpp tests/table_input_tests.cpp tests/docked_preview_tests.cpp tests/table_layout_tests.cpp tests/highlight_layout_tests.cpp tests/window_drag_tests.cpp tests/tab_drop_tests.cpp tests/tab_hover_card_tests.cpp tests/search_panel_tests.cpp tests/superscript_tests.cpp tests/sidepanel_tests.cpp tests/image_tests.cpp tests/search_input_tests.cpp tests/wrapped_cursor_tests.cpp tests/file_fragment_tests.cpp tests/editor_context_tests.cpp tests/editor_features_tests.cpp tests/ui_font_tests.cpp tests/monitor_text_tests.cpp tests/settings_layout_tests.cpp tests/ui_surfaces_tests.cpp tests/find_bar_tests.cpp tests/clipboard_keys_tests.cpp tests/open_mode_tests.cpp tests/reopen_tabs_tests.cpp tests/code_wrap_tests.cpp tests/html_table_tests.cpp tests/print_export_tests.cpp tests/scroll_sync_tests.cpp tests/notification_setting_tests.cpp tests/goto_line_tests.cpp tests/word_delete_tests.cpp tests/autoscroll_tests.cpp tests/tab_find_keys_tests.cpp tests/reading_position_tests.cpp tests/split_scrollbar_tests.cpp tests/touch_tests.cpp tests/editor_drag_tests.cpp tests/byte_order_mark_tests.cpp tests/sheet_tests.cpp tests/live_tests.cpp tests/source_highlight_tests.cpp tests/math_markdown_tests.cpp tests/folding_tests.cpp tests/case_fold_tests.cpp tests/live_parts_tests.cpp tests/preview_unsaved_tests.cpp tests/review_note_tests.cpp tests/link_open_tests.cpp tests/cold_start_tests.cpp ${INPUT_TEST_SOURCES} ${CSL_RC})
     add_dependencies(input_tests csl_bundle)
     target_sources(input_tests PRIVATE tests/performance_tests.cpp)
     if(MSVC)
@@ -675,6 +680,11 @@ if(BUILD_TESTING)
         -DTEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/autoscroll-test-$<CONFIG>
         -DTEST_DOC=${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/middle-click-scroll-331.md
         -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_autoscroll_tests.cmake)
+    add_test(NAME cold_start COMMAND ${CMAKE_COMMAND}
+        -DTEST_BINARY=$<TARGET_FILE:input_tests>
+        -DTEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/cold-start-test-$<CONFIG>
+        -DTEST_DOC=${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/cold-start-344
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_cold_start_tests.cmake)
     add_test(NAME tab_find_keys COMMAND ${CMAKE_COMMAND}
         -DTEST_BINARY=$<TARGET_FILE:input_tests>
         -DTEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/tab-find-keys-test-$<CONFIG>

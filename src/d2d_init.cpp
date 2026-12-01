@@ -463,13 +463,14 @@ std::wstring documentCjkFamily(App& app, const wchar_t* family) {
 }
 
 const wchar_t* installedFace(App& app, const wchar_t* face, bool mono) {
-    if (!face || !face[0]) return face;
     // Fast path: guaranteed Windows inbox families need no DirectWrite font
     // collection lookup unless a CSS theme overrode them via @font-face.
-    if (!fontfaces::hasAny() && isInboxWindowsFont(face)) {
-        return face;
+    // A theme with no face named (an empty font= in themes.ini) has none
+    // installed and gets the stand-in below, as any missing face does
+    if (face && face[0]) {
+        if (!fontfaces::hasAny() && isInboxWindowsFont(face)) return face;
+        if (fontfaces::has(face)) return face;
     }
-    if (fontfaces::has(face)) return face;
     IDWriteFontCollection* fonts = ensureSystemFontCollection(app);
     if (!fonts) return face;
     auto installed = [fonts](const wchar_t* name) {

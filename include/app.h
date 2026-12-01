@@ -310,6 +310,12 @@ D2DTheme themeAsBase(int index);
 // still there, else wherever it moved; -1 when no theme has the name. With
 // no name, `index` as it is
 int themeIndexNamed(const std::string& name, int index);
+// Whether a saved choice (a name, and the index it had) is certainly one of
+// the built-in themes, which startup asks before the user's themes are
+// loaded: an index past the built-in ones is a theme of the user's, and
+// that one may carry a built-in theme's name ("Midnight.css" in the themes
+// folder), so only loading the themes can tell which was meant
+bool themeChoiceIsBuiltin(const std::string& name, int index);
 std::string themeNameAt(int index);  // UTF-8; empty out of range
 
 // The face headings render with: headingfont= when the theme sets one,

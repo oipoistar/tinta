@@ -91,6 +91,7 @@ enum DocFlags : uint32_t {
     DocFlagCrossRef    = 1u << 7,
     DocFlagCitation    = 1u << 8,
     DocFlagPlantUml    = 1u << 9,
+    DocFlagMathInline  = 1u << 10,  // $...$: it may carry a \tag or a \label
     DocFlagTracked     = 1u << 31,  // set by MarkdownParser when flags are populated
 };
 
