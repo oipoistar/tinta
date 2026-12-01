@@ -224,6 +224,8 @@ int runWordDeleteTests(const char* file);
 int runAutoScrollTests(const char* file);
 int runTabFindKeysTests(const char* fixtureDir);
 int runColdStartTests(const char* fixtureDir);
+int runExportSyntaxTests(const char* fixtureFile);
+int runTextLayoutRestTests(const char* fixtureDir);
 int runReadingPositionTests(const char* file);
 int runSplitScrollbarTests(const char* file, const char* frontMatterFile, const char* longLinesFile);
 int runEditorDragTests(const char* file);
@@ -266,6 +268,8 @@ int main(int argc, char** argv) {
     if (argc == 3 && std::string(argv[1]) == "--autoscroll-tests") return runAutoScrollTests(argv[2]);
     if (argc == 3 && std::string(argv[1]) == "--tab-find-keys-tests") return runTabFindKeysTests(argv[2]);
     if (argc == 3 && std::string(argv[1]) == "--cold-start-tests") return runColdStartTests(argv[2]);
+    if (argc == 3 && std::string(argv[1]) == "--export-syntax-tests") return runExportSyntaxTests(argv[2]);
+    if (argc == 3 && std::string(argv[1]) == "--text-layout-rest-tests") return runTextLayoutRestTests(argv[2]);
     if (argc == 3 && std::string(argv[1]) == "--reading-position-tests") return runReadingPositionTests(argv[2]);
     if (argc >= 3 && argc <= 5 && std::string(argv[1]) == "--split-scrollbar-tests")
         return runSplitScrollbarTests(argv[2], argc >= 4 ? argv[3] : nullptr, argc == 5 ? argv[4] : nullptr);

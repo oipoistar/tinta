@@ -28,6 +28,10 @@ void ensureThemePreviewFormats(App& app);
 // Attaches the document CJK/emoji font fallback once onto a document format.
 void useDocumentFontFallback(const App& app, IDWriteTextFormat* format);
 IDWriteFontCollection* ensureSystemFontCollection(App& app);
+// Gives the interface the face app.uiFont names when it is installed, and
+// Segoe UI when it is not or none is named (settings.ini's uiFont=, #343).
+// Before the interface's formats are made
+void applyUiFont(App& app);
 // Interface text takes the fonts of a Chinese, Japanese or Korean interface
 // language (#254); for other languages these leave the system fallback.
 // The shared overlay formats already carry it; formats made on the spot

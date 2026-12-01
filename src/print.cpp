@@ -529,15 +529,19 @@ void drawDocumentRange(App& app, ID2D1DeviceContext* dc,
     }
 
     // Text
-    for (const auto& run : app.layoutTextRuns) {
+    for (auto& run : app.layoutTextRuns) {
         if (!run.layout) continue;
         if (!inRange(run.bounds.top, run.bounds.bottom)) continue;
         bool banded = applyBand(run.bounds.top, run.bounds.bottom);
+        run.rested = false;  // drawing shapes it (#340)
         brush->SetColor(run.color);
         dc->DrawTextLayout(D2D1::Point2F(run.pos.x + dx, run.pos.y + dy),
                            run.layout, brush, textOptions);
         resetBand(banded);
     }
+    // Page after page of a long document: what the pages before this one
+    // shaped is let go (#340)
+    restFarTextLayouts(app);
 }
 
 struct PageGeometry {

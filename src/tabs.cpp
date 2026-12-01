@@ -729,9 +729,10 @@ void tabOpenStartPage(App& app, HWND hwnd) {
 }
 
 void tabOpenQuickNote(App& app, HWND hwnd) {
-    // The + button behaves like Ctrl+N, in-window: a fresh untitled
-    // quick-note tab straight into the editor; the first Ctrl+S runs the
-    // classic Save As flow and the tab picks up the chosen name
+    // Ctrl+N beside a document, in-window: a fresh untitled quick-note tab
+    // straight into the editor; the first Ctrl+S runs the classic Save As
+    // flow and the tab picks up the chosen name. (The + button opened one
+    // too until it took to opening the start page, #336)
     tabsInit(app);
     syncActiveTab(app);
     parkActiveEditBuffer(app);
@@ -2340,7 +2341,7 @@ void ghostCreate(App& app, const std::wstring& title, int screenX,
                                  FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                                  OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                                  CLEARTYPE_QUALITY, DEFAULT_PITCH,
-                                 L"Segoe UI");
+                                 paint::uiFace());
         HGDIOBJ oldFont = SelectObject(memory, font);
         SetBkMode(memory, TRANSPARENT);
         SetTextColor(memory, toColorref(themeUiText(app.theme)));

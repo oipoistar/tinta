@@ -196,8 +196,11 @@ margins; `printMarginMm=` takes any value from 5 to 50 for printing and PDF.
 Korean letters, ahead of the ones Tinta falls back to (Microsoft YaHei UI
 first on most systems): a face with lighter bold weights, such as Source Han
 Sans or DengXian, sets bold CJK more evenly. `mathFont=` names one for
-equations, such as Latin Modern Math. Both are read at start, and a face that
-is not installed is passed over.
+equations, such as Latin Modern Math. `uiFont=` names one for the interface
+itself (tabs, menus, panels, Settings, the start page), which is Segoe UI
+otherwise: with a document font of your own in a theme, the window can be
+set in the same face. All three are read at start, and a face that is not
+installed is passed over.
 
 The interface language is available in Settings → General. It follows the
 Windows display language by default, or can be changed explicitly. Transient

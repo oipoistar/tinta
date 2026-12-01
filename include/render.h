@@ -4,6 +4,8 @@
 #include "app.h"
 #include "mermaid_ext.h"
 
+#include <functional>
+
 // Full synchronous layout of the whole document
 void layoutDocument(App& app);
 
@@ -17,6 +19,14 @@ bool layoutDocumentContinue(App& app, int64_t budgetUs);
 
 // Synchronously finishes any incomplete/dirty layout (search, TOC, End key)
 void ensureLayoutComplete(App& app);
+
+// #340: a shaped text layout holds some 19 KB that nothing gives back while
+// it lives. Past app.textLayoutBudget shaped layouts, restFarTextLayouts
+// gives the runs far from the window a twin that is not shaped yet, which
+// draws and hit-tests the same once it is asked to. restTextLayouts does it
+// for every run `keep` does not hold on to and says how many it rested
+void restFarTextLayouts(App& app);
+size_t restTextLayouts(App& app, const std::function<bool(const App::LayoutTextRun&)>& keep);
 
 // UI-thread completion for WM_APP_IMAGE_READY: takes ownership of the
 // AsyncImageResult, updates the image cache, and triggers a reflow

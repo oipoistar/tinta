@@ -595,7 +595,7 @@ render_document:
         app.drawCalls++;
     }
 
-    for (const auto& run : app.layoutTextRuns) {
+    for (auto& run : app.layoutTextRuns) {
         if (run.bounds.bottom < viewportTop - cullMargin ||
             run.bounds.top > viewportBottom + cullMargin) {
             continue;
@@ -604,6 +604,7 @@ render_document:
             run.bounds.left > viewportRight + cullMargin) {
             continue;
         }
+        run.rested = false;  // drawing shapes it (#340)
         app.brush->SetColor(run.color);
         D2D1_POINT_2F drawPos = D2D1::Point2F(run.pos.x - app.scrollX, run.pos.y - app.scrollY);
         if (app.deviceContext) {
@@ -614,6 +615,9 @@ render_document:
         }
         app.drawCalls++;
     }
+    // A long document keeps the layouts near the window shaped and lets
+    // the rest go (#340): scrolling through it does not add up
+    restFarTextLayouts(app);
 
     // Fold arrows in the margin beside headings (#316)
     renderFoldArrows(app, viewportTop, viewportBottom);
@@ -2173,6 +2177,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
     app.plantumlUserPath = toWide(savedSettings.plantumlPath);
     app.mathFont = toWide(savedSettings.mathFont);
     app.cjkFont = toWide(savedSettings.cjkFont);
+    app.uiFont = toWide(savedSettings.uiFont);
     themesSetSystemDark(!systemPrefersLight());
     int startTheme = app.followSystemTheme ? autoThemeIndex(app) : chosenTheme;
     app.currentThemeIndex = startTheme;
@@ -2348,6 +2353,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
     // A pinned contents panel is drawn with them in the first frame
     app.deferSecondaryFormats = !startInEditMode && !quickNote &&
         app.openMode == OPEN_READING && !app.showStats && !app.tocPinned;
+    // The interface's face (settings.ini's uiFont=), before its formats
+    applyUiFont(app);
     updateTextFormats(app);
     createTypography(app);
 

@@ -5,6 +5,7 @@
 // key so the launcher doubles as a shortcut primer.
 
 #include "startpage.h"
+#include "ui_paint.h"
 #include "annotations.h"
 #include "d2d_init.h"
 #include "document.h"
@@ -251,7 +252,7 @@ static IDWriteTextFormat* spFormat(App& app, float sizeDip,
     }
     IDWriteTextFormat* fmt = nullptr;
     app.dwriteFactory->CreateTextFormat(
-        L"Segoe UI", nullptr, weight, DWRITE_FONT_STYLE_NORMAL,
+        paint::uiFace(), nullptr, weight, DWRITE_FONT_STYLE_NORMAL,
         DWRITE_FONT_STRETCH_NORMAL, dpi(app, sizeDip), L"en-us", &fmt);
     if (!fmt) return nullptr;
     useUiFontFallback(app, fmt);

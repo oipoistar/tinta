@@ -501,6 +501,9 @@ struct Settings {
     // A face a document's Chinese, Japanese and Korean letters fall back
     // to before Tinta's own (#314); "": Microsoft YaHei UI and the others
     std::string cjkFont;
+    // An installed face for the interface's own text: tabs, menus, panels,
+    // Settings and the start page (#343); "": Segoe UI
+    std::string uiFont;
 };
 
 // Application state
@@ -1627,6 +1630,10 @@ struct App {
         size_t docStart = 0;
         size_t docLength = 0;
         bool selectable = false;
+        // #340: the layout is a twin that DirectWrite has not shaped since
+        // (render.h, restTextLayouts); or one that cannot have a twin
+        bool rested = false;
+        bool pinned = false;
     };
     struct LayoutRect {
         D2D1_RECT_F rect{};
@@ -1701,6 +1708,11 @@ struct App {
     float layoutIndent = 0.0f;
     float layoutMaxWidth = 0.0f;
     size_t layoutTimeUs = 0;      // total layout time for the current cycle
+    // #340: how many shaped text layouts a document keeps before the ones
+    // far from the window are rested, and how many runs there were when
+    // layout last looked. About 19 KB a layout in the body face: 80 MB
+    size_t textLayoutBudget = 4096;
+    size_t textRunsAtLastRest = 0;
     // Active intra-block continuation state for huge code blocks / tables
     std::shared_ptr<void> pendingLayoutBlock;
 
@@ -1868,6 +1880,8 @@ struct App {
     std::map<std::wstring, std::wstring> mathLabels;
     // settings.ini's face for a document's CJK letters, read at start (#314)
     std::wstring cjkFont;
+    // settings.ini's face for the interface, read at start (#343)
+    std::wstring uiFont;
     // Async render queue (created lazily by plantumlEnsureQueue) and the
     // per-process work root under %TEMP%; unique_ptr keeps App.h the only
     // owner and joins the worker before exit via WM_DESTROY
@@ -2059,6 +2073,7 @@ struct App {
         layoutRects.clear();
         blockSpans.clear();
         pendingLayoutBlock.reset();
+        textRunsAtLastRest = 0;
         ++layoutSerial;
         frontmatterOverflow.clear();
         layoutLines.clear();

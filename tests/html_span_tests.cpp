@@ -506,7 +506,13 @@ void exportTests(App& app, const ElementPtr& root) {
     check(html.find("<ins>a plain u tag</ins>") != std::string::npos, "HTML writes <u> as <ins>");
     check(html.find("<del>an s tag</del>") != std::string::npos, "HTML writes <s> as <del>");
     check(html.find("<mark>a mark tag</mark>") != std::string::npos, "HTML writes <mark>");
-    check(html.find("&lt;ins&gt;not underlined") != std::string::npos, "HTML keeps the fence literal");
+    // The fence's code is coloured now (#341): its tokens are in spans, and
+    // under them it is the text it was
+    std::string plain = html;
+    for (size_t at; (at = plain.find("<span class=\"token ")) != std::string::npos;) plain.erase(at, plain.find('>', at) - at + 1);
+    for (size_t at; (at = plain.find("</span>")) != std::string::npos;) plain.erase(at, 7);
+    check(plain.find("&lt;ins&gt;not underlined") != std::string::npos && html.find("<ins>not underlined") == std::string::npos,
+          "HTML keeps the fence literal");
     check(html.find("H<sub>2</sub>O and <ins>inserted</ins> and <sup>up</sup>.") != std::string::npos,
           "HTML-block spans export with their spaces");
     check(html.find("alt=\"alt with H2O\"") != std::string::npos, "HTML keeps the words of an alt <sub>");

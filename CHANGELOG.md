@@ -2,8 +2,15 @@
 
 ## [Unreleased]
 
+### Added
+- `uiFont=` in `settings.ini` names an installed face for the interface's own text: tabs, menus, the contents and folder panels, Settings and the start page, which are in Segoe UI otherwise. With a document font of your own in a theme, the window can be set in the same face, and a face that has Chinese, Japanese or Korean draws the interface's too. It is read at start, and a face that is not installed is passed over. Suggested by @Maybe12333 (#343)
+
 ### Changed
+- A long document takes far less memory. The reading view kept every run of text shaped for as long as the document was open, about 19 KB a run: a file of 12,000 short sections held 2 GB. Past some 4,000 runs, the ones far from the window now let that go and take it up again when they are scrolled to or printed: the same file holds 265 MB, and one a tenth its size 90 MB where it held 230. Short documents are as they were, and so is the first frame. Reported by @ZhiShan-zh (#340)
 - The + button at the end of the tab strip opens the start page in a new tab, as Ctrl+T does, instead of an empty note in the editor. A recent file can be picked from a new tab, and New document (N) on the start page still starts an untitled note (#336)
+
+### Fixed
+- The HTML export colours code as the page does. A code block was written as plain text under every theme, built-in or your own, though a CSS theme's sheet with its `.token` rules was in the page. Each token is now in a span of its class (`token keyword`, `string`, `comment`, `number`, `function`, `class-name`, `control`) and the page carries the colours Tinta draws them in. A block's text is unchanged. Reported by @fuba82 (#341)
 
 ## [v4.1.3] - 2026-11-21
 

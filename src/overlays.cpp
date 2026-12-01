@@ -2295,10 +2295,10 @@ void renderPrintPreview(App& app) {
 
     IDWriteTextFormat* uiFmt = nullptr;
     IDWriteTextFormat* btnFmt = nullptr;
-    app.dwriteFactory->CreateTextFormat(L"Segoe UI", nullptr,
+    app.dwriteFactory->CreateTextFormat(paint::uiFace(), nullptr,
         DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
         13.0f * ui, L"en-us", &uiFmt);
-    app.dwriteFactory->CreateTextFormat(L"Segoe UI", nullptr,
+    app.dwriteFactory->CreateTextFormat(paint::uiFace(), nullptr,
         DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
         13.0f * ui, L"en-us", &btnFmt);
     useUiFontFallback(app, uiFmt);

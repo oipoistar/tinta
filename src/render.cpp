@@ -26,6 +26,7 @@
 #include <cmath>
 #include <cstdio>
 #include <functional>
+#include <dwrite_3.h>
 #include <limits>
 #include <map>
 #include <memory>
@@ -5816,6 +5817,12 @@ bool layoutStep(App& app, float targetY, int64_t budgetUs) {
     while (app.layoutNextBlock < children.size()) {
         if (targetY >= 0.0f && y > targetY) break;
         if (budgetUs > 0 && usElapsed(t0) > budgetUs) break;
+        // Between two blocks nothing of the layout holds on to a run's
+        // layout: the ones far from the window may rest (#340)
+        if (app.layoutTextRuns.size() > app.textRunsAtLastRest + app.textLayoutBudget) {
+            restFarTextLayouts(app);
+            app.textRunsAtLastRest = app.layoutTextRuns.size();
+        }
 
         const auto& child = children[app.layoutNextBlock];
         // A folded section's blocks are not laid out; their headings and
@@ -5890,6 +5897,238 @@ void layoutFinish(App& app) {
 }
 
 } // namespace
+
+// --- Resting text layouts (#340) -------------------------------------------
+//
+// An IDWriteTextLayout is small until DirectWrite shapes it and large after:
+// measured, about 0.6 KB before and 19 KB after for a line in the body face
+// (1.8 KB in the code face), and no call gives the 19 back while the layout
+// lives. Layout shapes every run it measures, so a document of 100,000 runs
+// held 2 GB for as long as it was open, whatever part of it was read.
+//
+// A run far from the window gets a twin of its layout instead: the same
+// text, format and per-range settings, not yet shaped. It draws and
+// hit-tests as the first did, since DirectWrite shapes it when it is first
+// asked to, so nothing that reads a run needs to know. Only documents past
+// the budget are touched, and a layout whose settings cannot be read back
+// whole (two weights in one layout, an inline object) is left as it is, as
+// is one that several runs share.
+
+namespace {
+
+// A layout's text, as its glyph runs describe it
+class TextOfLayout final : public IDWriteTextRenderer {
+public:
+    explicit TextOfLayout(UINT32 length) : text(length, L'\0'), covered(length, 0) {}
+    std::wstring text;
+    bool whole() const {
+        return !bad && std::all_of(covered.begin(), covered.end(), [](char c) { return c == 1; });
+    }
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** out) override {
+        if (iid == __uuidof(IUnknown) || iid == __uuidof(IDWritePixelSnapping) || iid == __uuidof(IDWriteTextRenderer)) {
+            *out = static_cast<IDWriteTextRenderer*>(this);
+            return S_OK;
+        }
+        *out = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return 1; }
+    ULONG STDMETHODCALLTYPE Release() override { return 1; }
+    HRESULT STDMETHODCALLTYPE IsPixelSnappingDisabled(void*, BOOL* disabled) override {
+        *disabled = FALSE;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetCurrentTransform(void*, DWRITE_MATRIX* transform) override {
+        *transform = DWRITE_MATRIX{1, 0, 0, 1, 0, 0};
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetPixelsPerDip(void*, FLOAT* pixels) override {
+        *pixels = 1.0f;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE DrawGlyphRun(void*, FLOAT, FLOAT, DWRITE_MEASURING_MODE, const DWRITE_GLYPH_RUN*,
+                                           const DWRITE_GLYPH_RUN_DESCRIPTION* description, IUnknown*) override {
+        if (!description || !description->string) return S_OK;
+        const size_t from = description->textPosition, count = description->stringLength;
+        if (from + count > text.size()) {
+            bad = true;
+            return S_OK;
+        }
+        for (size_t i = 0; i < count; ++i) {
+            text[from + i] = description->string[i];
+            if (covered[from + i]++) bad = true;
+        }
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE DrawUnderline(void*, FLOAT, FLOAT, const DWRITE_UNDERLINE*, IUnknown*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE DrawStrikethrough(void*, FLOAT, FLOAT, const DWRITE_STRIKETHROUGH*, IUnknown*) override {
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE DrawInlineObject(void*, FLOAT, FLOAT, IDWriteInlineObject*, BOOL, BOOL, IUnknown*) override {
+        bad = true;  // an inline object is no text: the layout stays as it is
+        return S_OK;
+    }
+
+private:
+    std::vector<char> covered;
+    bool bad = false;
+};
+
+// A new layout that is `shaped` before shaping: null when the text or a
+// setting of the old one cannot be read back for all of it
+IDWriteTextLayout* unshapedTwin(App& app, IDWriteTextLayout* shaped) {
+    using Microsoft::WRL::ComPtr;
+    // How long the text is: the lines' lengths
+    DWRITE_LINE_METRICS few[4];
+    std::vector<DWRITE_LINE_METRICS> many;
+    const DWRITE_LINE_METRICS* lines = few;
+    UINT32 lineCount = 0;
+    HRESULT hr = shaped->GetLineMetrics(few, 4, &lineCount);
+    if (hr == E_NOT_SUFFICIENT_BUFFER) {
+        many.resize(lineCount);
+        if (FAILED(shaped->GetLineMetrics(many.data(), lineCount, &lineCount))) return nullptr;
+        lines = many.data();
+    } else if (FAILED(hr)) {
+        return nullptr;
+    }
+    UINT32 length = 0;
+    for (UINT32 i = 0; i < lineCount; ++i) length += lines[i].length;
+    if (length == 0) return nullptr;
+
+    TextOfLayout reader(length);
+    if (FAILED(shaped->Draw(nullptr, &reader, 0.0f, 0.0f)) || !reader.whole()) return nullptr;
+
+    // Every per-range setting must hold for the whole text
+    auto all = [length](const DWRITE_TEXT_RANGE& r) {
+        return r.startPosition == 0 && (uint64_t)r.startPosition + r.length >= length;
+    };
+    const DWRITE_TEXT_RANGE whole{0, length};
+    DWRITE_TEXT_RANGE r{};
+
+    ComPtr<IDWriteFontCollection> collection;
+    if (FAILED(shaped->GetFontCollection(0, &collection, &r)) || !all(r)) return nullptr;
+    UINT32 nameLength = 0;
+    if (FAILED(shaped->GetFontFamilyNameLength(0, &nameLength, &r)) || !all(r)) return nullptr;
+    std::wstring family(nameLength + 1, L'\0');
+    if (FAILED(shaped->GetFontFamilyName(0, family.data(), nameLength + 1, &r)) || !all(r)) return nullptr;
+    DWRITE_FONT_WEIGHT weight{};
+    if (FAILED(shaped->GetFontWeight(0, &weight, &r)) || !all(r)) return nullptr;
+    DWRITE_FONT_STYLE style{};
+    if (FAILED(shaped->GetFontStyle(0, &style, &r)) || !all(r)) return nullptr;
+    DWRITE_FONT_STRETCH stretch{};
+    if (FAILED(shaped->GetFontStretch(0, &stretch, &r)) || !all(r)) return nullptr;
+    FLOAT size = 0.0f;
+    if (FAILED(shaped->GetFontSize(0, &size, &r)) || !all(r)) return nullptr;
+    BOOL underline = FALSE, strike = FALSE;
+    if (FAILED(shaped->GetUnderline(0, &underline, &r)) || !all(r)) return nullptr;
+    if (FAILED(shaped->GetStrikethrough(0, &strike, &r)) || !all(r)) return nullptr;
+    ComPtr<IUnknown> effect;
+    if (FAILED(shaped->GetDrawingEffect(0, &effect, &r)) || !all(r)) return nullptr;
+    ComPtr<IDWriteInlineObject> object;
+    if (FAILED(shaped->GetInlineObject(0, &object, &r)) || !all(r) || object) return nullptr;
+    ComPtr<IDWriteTypography> typography;
+    if (FAILED(shaped->GetTypography(0, &typography, &r)) || !all(r)) return nullptr;
+    UINT32 localeLength = 0;
+    if (FAILED(shaped->GetLocaleNameLength(0, &localeLength, &r)) || !all(r)) return nullptr;
+    std::wstring locale(localeLength + 1, L'\0');
+    if (FAILED(shaped->GetLocaleName(0, locale.data(), localeLength + 1, &r)) || !all(r)) return nullptr;
+
+    ComPtr<IDWriteTextLayout1> shaped1;
+    FLOAT leading = 0.0f, trailing = 0.0f, minimumAdvance = 0.0f;
+    BOOL pairKerning = FALSE;
+    if (SUCCEEDED(shaped->QueryInterface(IID_PPV_ARGS(&shaped1)))) {
+        if (FAILED(shaped1->GetCharacterSpacing(0, &leading, &trailing, &minimumAdvance, &r)) || !all(r)) return nullptr;
+        if (FAILED(shaped1->GetPairKerning(0, &pairKerning, &r)) || !all(r)) return nullptr;
+    }
+
+    // The layout is a format too: what is set on all of it at once (the
+    // alignments, the wrapping, the trimming, the line spacing, the tab
+    // stop, the directions) comes over with it
+    IDWriteTextLayout* twin = nullptr;
+    if (FAILED(app.dwriteFactory->CreateTextLayout(reader.text.data(), length, shaped, shaped->GetMaxWidth(),
+                                                   shaped->GetMaxHeight(), &twin)) || !twin) {
+        return nullptr;
+    }
+    bool ok = SUCCEEDED(twin->SetFontCollection(collection.Get(), whole)) &&
+              SUCCEEDED(twin->SetFontFamilyName(family.c_str(), whole)) && SUCCEEDED(twin->SetFontWeight(weight, whole)) &&
+              SUCCEEDED(twin->SetFontStyle(style, whole)) && SUCCEEDED(twin->SetFontStretch(stretch, whole)) &&
+              SUCCEEDED(twin->SetFontSize(size, whole)) && SUCCEEDED(twin->SetUnderline(underline, whole)) &&
+              SUCCEEDED(twin->SetStrikethrough(strike, whole)) && SUCCEEDED(twin->SetLocaleName(locale.c_str(), whole));
+    if (ok && effect) ok = SUCCEEDED(twin->SetDrawingEffect(effect.Get(), whole));
+    if (ok && typography) ok = SUCCEEDED(twin->SetTypography(typography.Get(), whole));
+    ComPtr<IDWriteTextLayout1> twin1;
+    if (ok && shaped1 && SUCCEEDED(twin->QueryInterface(IID_PPV_ARGS(&twin1)))) {
+        ok = SUCCEEDED(twin1->SetCharacterSpacing(leading, trailing, minimumAdvance, whole)) &&
+             SUCCEEDED(twin1->SetPairKerning(pairKerning, whole));
+    }
+    // What a layout has beside a format's own: the fallback, and the rest
+    // of IDWriteTextLayout2's
+    ComPtr<IDWriteTextLayout2> shaped2, twin2;
+    if (ok && SUCCEEDED(shaped->QueryInterface(IID_PPV_ARGS(&shaped2))) &&
+        SUCCEEDED(twin->QueryInterface(IID_PPV_ARGS(&twin2)))) {
+        ComPtr<IDWriteFontFallback> fallback;
+        if (SUCCEEDED(shaped2->GetFontFallback(&fallback))) twin2->SetFontFallback(fallback.Get());
+        twin2->SetVerticalGlyphOrientation(shaped2->GetVerticalGlyphOrientation());
+        twin2->SetLastLineWrapping(shaped2->GetLastLineWrapping());
+        twin2->SetOpticalAlignment(shaped2->GetOpticalAlignment());
+    }
+    ComPtr<IDWriteTextLayout3> shaped3, twin3;
+    if (ok && SUCCEEDED(shaped->QueryInterface(IID_PPV_ARGS(&shaped3))) &&
+        SUCCEEDED(twin->QueryInterface(IID_PPV_ARGS(&twin3)))) {
+        DWRITE_LINE_SPACING spacing{};
+        if (SUCCEEDED(shaped3->GetLineSpacing(&spacing))) twin3->SetLineSpacing(&spacing);
+    }
+    if (!ok) {
+        twin->Release();
+        return nullptr;
+    }
+    return twin;
+}
+
+} // namespace
+
+size_t restTextLayouts(App& app, const std::function<bool(const App::LayoutTextRun&)>& keep) {
+    size_t rested = 0;
+    for (auto& run : app.layoutTextRuns) {
+        if (!run.layout || run.rested || run.pinned || (keep && keep(run))) continue;
+        // A layout that several runs draw with (a code block's repeated
+        // pieces, an equation's from the equations' cache) is shaped once
+        // for all of them: a twin for each would cost more than it saves
+        run.layout->AddRef();
+        if (run.layout->Release() > 1) {
+            run.pinned = true;
+            continue;
+        }
+        if (IDWriteTextLayout* twin = unshapedTwin(app, run.layout)) {
+            run.layout->Release();
+            run.layout = twin;
+            run.rested = true;
+            ++rested;
+        } else {
+            run.pinned = true;  // not asked again
+        }
+    }
+    return rested;
+}
+
+void restFarTextLayouts(App& app) {
+    // The editor's views read runs all over the document as they go
+    if (app.editMode || app.layoutTextRuns.size() <= app.textLayoutBudget) return;
+    size_t shaped = 0;
+    for (const auto& run : app.layoutTextRuns) shaped += run.layout && !run.rested && !run.pinned ? 1 : 0;
+    if (shaped <= app.textLayoutBudget) return;
+    // What stays: a few windows round the one on screen, and round where a
+    // scroll under way or a reading position to come back to will end
+    const float screen = std::max((float)app.height, 600.0f);
+    float tops[3] = {app.scrollY, app.targetScrollY, app.pendingScrollRestore};
+    restTextLayouts(app, [&](const App::LayoutTextRun& run) {
+        for (float top : tops) {
+            if (top >= 0.0f && run.bounds.bottom >= top - 2.0f * screen && run.bounds.top <= top + 3.0f * screen) return true;
+        }
+        return false;
+    });
+}
 
 void layoutDocument(App& app) {
     auto t0 = Clock::now();

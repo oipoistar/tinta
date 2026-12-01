@@ -20,7 +20,11 @@ D2D1_COLOR_F alpha(D2D1_COLOR_F c, float a);
 // format's address names it for layouts cached on it); `wrap` false keeps
 // to one line and trims with an ellipsis
 IDWriteTextFormat* textFormat(App& app, const wchar_t* family, float px, DWRITE_FONT_WEIGHT weight, bool wrap = true);
+// The face of the interface's text: Segoe UI, or the installed face
+// settings.ini's uiFont= names (#343). Set once at start, before any
+// interface format is made (applyUiFont, d2d_init.h); "" is Segoe UI
 const wchar_t* uiFace();
+void setUiFace(const wchar_t* family);
 IDWriteTextLayout* makeLayout(App& app, const std::wstring& text, IDWriteTextFormat* fmt, float maxW, float maxH);
 DWRITE_TEXT_METRICS metrics(IDWriteTextLayout* layout);
 void drawText(App& app, IDWriteTextLayout* layout, float x, float y, D2D1_COLOR_F color);

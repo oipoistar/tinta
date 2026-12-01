@@ -19,6 +19,7 @@
 #include "mermaid.h"
 #include "mermaid_ext.h"
 #include "render.h"
+#include "syntax.h"
 #include "utils.h"
 #include "plantuml.h"
 #include "plantuml_app.h"
@@ -1072,6 +1073,72 @@ void emitMath(ExportCtx& ctx, const ElementPtr& elem, bool display) {
     }
 }
 
+// The class a CSS theme colours a token by (docs/css-themes.md): what the
+// built-in themes' sheets and themes_css.cpp name it. Plain text and
+// operators are the block's own colour and get no span
+const char* tokenClass(SyntaxTokenType type) {
+    switch (type) {
+        case SyntaxTokenType::Keyword:     return "keyword";
+        case SyntaxTokenType::String:      return "string";
+        case SyntaxTokenType::Comment:     return "comment";
+        case SyntaxTokenType::Number:      return "number";
+        case SyntaxTokenType::Function:    return "function";
+        case SyntaxTokenType::TypeName:    return "class-name";
+        case SyntaxTokenType::ControlFlow: return "control";
+        default:                           return nullptr;
+    }
+}
+
+// A fenced block's text as the page colours it (#341): each line through
+// the lexer the page uses, its tokens in <span class="token keyword"> and
+// the like, which the theme's sheet and themeCss() colour. Every character
+// of the code is written, in order: the text of the block is what it was.
+// A language the page has no lexer for is written plain
+void appendCode(std::string& out, const std::string& code, int language) {
+    if (language <= 0) {
+        out += htmlEscape(code);
+        return;
+    }
+    const std::wstring wide = toWide(code);
+    SyntaxState state;
+    std::vector<SyntaxToken> tokens;
+    const char* open = nullptr;  // the class of the span being written
+    auto write = [&](std::wstring_view piece, const char* cls) {
+        if (piece.empty()) return;
+        if (cls != open) {
+            if (open) out += "</span>";
+            if (cls) out += std::string("<span class=\"token ") + cls + "\">";
+            open = cls;
+        }
+        out += htmlEscape(toUtf8(std::wstring(piece)));
+    };
+    size_t lineStart = 0;
+    while (lineStart < wide.size()) {
+        size_t lineEnd = wide.find(L'\n', lineStart);
+        if (lineEnd == std::wstring::npos) lineEnd = wide.size();
+        size_t length = lineEnd - lineStart;
+        if (length > 0 && wide[lineStart + length - 1] == L'\r') --length;
+        const std::wstring_view line(wide.data() + lineStart, length);
+        tokenizeLineInto(line, language, state, tokens);
+        size_t at = 0;  // how much of the line is written
+        for (const SyntaxToken& token : tokens) {
+            if (token.text.empty()) continue;
+            const size_t from = static_cast<size_t>(token.text.data() - line.data());
+            if (from < at || from + token.text.size() > line.size()) continue;  // not a stretch of this line
+            write(line.substr(at, from - at), nullptr);
+            write(token.text, tokenClass(token.tokenType));
+            at = from + token.text.size();
+        }
+        write(line.substr(at), nullptr);
+        // The line's end, as written: no span runs over it
+        if (open) out += "</span>";
+        open = nullptr;
+        const size_t next = std::min(wide.size(), lineEnd + 1);
+        out += htmlEscape(toUtf8(wide.substr(lineStart + length, next - lineStart - length)));
+        lineStart = next;
+    }
+}
+
 void walk(ExportCtx& ctx, const ElementPtr& elem) {
     if (!elem) return;
     switch (elem->type) {
@@ -1213,11 +1280,11 @@ void walk(ExportCtx& ctx, const ElementPtr& elem) {
                     " class=\"language-" + htmlEscape(elem->language) + "\"";
             }
             ctx.out += ">";
+            std::string code;
             for (const auto& child : elem->children) {
-                if (child->type == ElementType::Text) {
-                    ctx.out += htmlEscape(child->text);
-                }
+                if (child->type == ElementType::Text) code += child->text;
             }
+            appendCode(ctx.out, code, detectLanguage(toWide(elem->language)));
             ctx.out += "</code></pre>\n";
             break;
         }
@@ -1473,6 +1540,13 @@ std::string themeCss(const App& app, const std::string& bodyFont,
     // scrolls sideways
     if (app.wrapCode) css += "pre{white-space:pre-wrap;overflow-wrap:anywhere;}";
     css += "pre code{background:none;padding:0;}";
+    // The colours of a code block's tokens, as the page draws them (#341).
+    // A CSS theme's own .token rules follow in its sheet and say the same
+    for (SyntaxTokenType type : {SyntaxTokenType::Keyword, SyntaxTokenType::String, SyntaxTokenType::Comment,
+                                 SyntaxTokenType::Number, SyntaxTokenType::Function, SyntaxTokenType::TypeName,
+                                 SyntaxTokenType::ControlFlow}) {
+        css += std::string(".token.") + tokenClass(type) + "{color:" + colorCss(getTokenColor(t, type)) + ";}";
+    }
     if (t.inlineCode) {
         css += "pre code{color:" + colorCss(t.code) + ";}";
         css += "a code{color:inherit;}";

@@ -6,6 +6,9 @@
 #include "overlays.h"
 #include "startpage.h"
 #include "tabs.h"
+#include "settings.h"
+#include "settings_preview.h"
+#include "ui_paint.h"
 
 #include "glyph_fonts.h"
 
@@ -13,7 +16,11 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <vector>
@@ -284,6 +291,126 @@ void surfaces(App& app, FallbackRecorder& recorder) {
 }
 } // namespace
 
+std::wstring familyOf(IDWriteTextFormat* format) {
+    if (!format) return L"(no format)";
+    wchar_t name[128] = L"";
+    format->GetFontFamilyName(name, 128);
+    return name;
+}
+
+// The interface formats that are in the interface's own face (the find
+// field is in the document's, the statistics in the code face)
+std::vector<IDWriteTextFormat*> ownFaceFormats(App& app) {
+    return {app.folderBrowserFormat, app.signalSmallFormat, app.themeTitleFormat,
+            app.themeHeaderFormat, app.tocFormat, app.tocFormatBold,
+            paint::textFormat(app, paint::uiFace(), 13.0f * app.contentScale, DWRITE_FONT_WEIGHT_NORMAL, false),
+            paint::textFormat(app, paint::uiFace(), 11.0f * app.contentScale, DWRITE_FONT_WEIGHT_SEMI_BOLD)};
+}
+
+float widthIn(App& app, IDWriteTextFormat* format, const std::wstring& text) {
+    ComPtr<IDWriteTextLayout> layout;
+    if (!format || FAILED(app.dwriteFactory->CreateTextLayout(text.c_str(), (UINT32)text.size(), format, 2000.0f,
+                                                              200.0f, &layout)))
+        return 0.0f;
+    DWRITE_TEXT_METRICS m{};
+    layout->GetMetrics(&m);
+    return m.width;
+}
+
+void face(App& app, const wchar_t* name) {
+    app.uiFont = name;
+    applyUiFont(app);
+    updateOverlayFormats(app);
+}
+
+std::string fileText(const std::wstring& path) {
+    std::ifstream in(std::filesystem::path(path), std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
+// settings.ini's uiFont= (#343): the interface in an installed face of the
+// user's. Segoe UI without it, and when the face it names is not installed
+void ownFace(App& app, IDWriteFontCollection* fonts, const std::wstring& hanzi) {
+    const std::wstring label = L"Settings and Recent files";
+    pickLanguage(app, languageIndexById("en"));
+    face(app, L"");
+    check(std::wstring(paint::uiFace()) == L"Segoe UI", "with no uiFont the interface's face is Segoe UI");
+    for (IDWriteTextFormat* format : ownFaceFormats(app)) {
+        check(familyOf(format) == L"Segoe UI" && fontsOf(app, fonts, format, label) == L"Segoe UI",
+              "with no uiFont an interface format is in Segoe UI, not " + utf8(familyOf(format)));
+    }
+    const float plainWidth = widthIn(app, app.folderBrowserFormat, label);
+    std::error_code ec;
+    std::filesystem::create_directories("frames", ec);
+    saveSettingsPreview(app, std::filesystem::current_path() / "frames" / "ui-font-default.png");
+
+    if (!installed(fonts, L"Georgia")) {
+        std::cout << "skipped uiFont: Georgia is not installed\n";
+        return;
+    }
+    face(app, L"Georgia");
+    check(std::wstring(paint::uiFace()) == L"Georgia", "uiFont=Georgia makes Georgia the interface's face");
+    for (IDWriteTextFormat* format : ownFaceFormats(app)) {
+        check(familyOf(format) == L"Georgia" && fontsOf(app, fonts, format, label) == L"Georgia",
+              "with uiFont=Georgia an interface format draws in Georgia, not " + utf8(fontsOf(app, fonts, format, label)));
+    }
+    const float ownWidth = widthIn(app, app.folderBrowserFormat, label);
+    check(plainWidth > 0.0f && std::fabs(ownWidth - plainWidth) > 0.25f,
+          "a label is another width in the other face (" + std::to_string(plainWidth) + " and " + std::to_string(ownWidth) + ")");
+    saveSettingsPreview(app, std::filesystem::current_path() / "frames" / "ui-font-georgia.png");
+    // The document's formats are the theme's, whatever the interface is in
+    check(familyOf(app.textFormat) != L"Georgia" || std::wstring(app.theme.fontFamily ? app.theme.fontFamily : L"") == L"Georgia",
+          "the document keeps its theme's face");
+    // A name is matched as Windows matches family names
+    face(app, L"georgia");
+    check(fontsOf(app, fonts, app.folderBrowserFormat, label) == L"Georgia", "the name is not case-sensitive");
+
+    // A Chinese interface: letters the face has are drawn in it, and the
+    // ones it does not have still go to the language's own face
+    face(app, L"Georgia");
+    pickLanguage(app, languageIndexById("zh"));
+    check(std::wstring(paint::uiFace()) == L"Georgia", "changing the language keeps the face");
+    if (installed(fonts, L"Microsoft YaHei UI")) {
+        check(fontsOf(app, fonts, app.folderBrowserFormat, hanzi) == L"Microsoft YaHei UI",
+              "Chinese that Georgia has no letters for is drawn in the language's face, not " +
+                  utf8(fontsOf(app, fonts, app.folderBrowserFormat, hanzi)));
+        check(fontsOf(app, fonts, app.folderBrowserFormat, label) == L"Georgia", "and Latin beside it in Georgia");
+    }
+    for (const wchar_t* han : {L"SimSun", L"Microsoft JhengHei", L"DengXian"}) {
+        if (!installed(fonts, han)) continue;
+        face(app, han);
+        const std::wstring drawn = fontsOf(app, fonts, app.folderBrowserFormat, hanzi);
+        check(drawn == han, std::string("a face that has Chinese (") + utf8(han) + ") draws the interface's Chinese itself, not " +
+                                utf8(drawn));
+        break;
+    }
+    pickLanguage(app, languageIndexById("en"));
+
+    // A face that is not installed, and no face
+    face(app, L"No Such Face 343");
+    check(std::wstring(paint::uiFace()) == L"Segoe UI", "a face that is not installed leaves Segoe UI");
+    check(familyOf(app.folderBrowserFormat) == L"Segoe UI", "and the formats in it");
+    face(app, L"");
+    check(std::wstring(paint::uiFace()) == L"Segoe UI" && familyOf(app.tocFormat) == L"Segoe UI",
+          "taking the name away brings Segoe UI back");
+    check(std::fabs(widthIn(app, app.folderBrowserFormat, label) - plainWidth) < 0.01f, "and a label its width");
+
+    // settings.ini keeps the name, and leaves the line out when there is none
+    const std::wstring path = getSettingsPath();
+    const std::string kept = fileText(path);
+    { std::ofstream(std::filesystem::path(path), std::ios::binary | std::ios::trunc)
+          << "[Settings]\nlanguage=en\nuiFont=Source Han Sans SC\ncjkFont=DengXian\n"; }
+    Settings read = loadSettings();
+    check(read.uiFont == "Source Han Sans SC" && read.cjkFont == "DengXian", "uiFont= is read, beside cjkFont=");
+    saveSettings(read);
+    check(fileText(path).find("\nuiFont=Source Han Sans SC") != std::string::npos, "and written back as it was");
+    read.uiFont.clear();
+    saveSettings(read);
+    check(fileText(path).find("uiFont=") == std::string::npos, "with no face there is no uiFont= line");
+    check(loadSettings().uiFont.empty(), "and none is read");
+    { std::ofstream(std::filesystem::path(path), std::ios::binary | std::ios::trunc) << kept; }
+}
+
 int runUiFontTests() {
     auto state = std::make_unique<App>();
     App& app = *state;
@@ -346,6 +473,8 @@ int runUiFontTests() {
         check(app.uiFontFallback == recorder, "picking the same language keeps the fallback");
         recorder->Release();
     }
+
+    ownFace(app, fonts.Get(), hanzi);
 
     DestroyWindow(app.hwnd);
     app.hwnd = nullptr;

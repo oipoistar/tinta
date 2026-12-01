@@ -5,6 +5,7 @@
 #include "math_render.h"
 #include "utils.h"
 #include "i18n.h"
+#include "ui_paint.h"
 
 #include <objbase.h>
 #include <dwmapi.h>
@@ -412,6 +413,24 @@ IDWriteFontCollection* ensureSystemFontCollection(App& app) {
     return app.systemFontCollection;
 }
 
+// settings.ini's uiFont= (#343): the interface's text in an installed face
+// of the user's, where it is Segoe UI. Called once at start, after the
+// factory is there and before the first interface format: every format
+// made after it takes the face. A name that is no installed family leaves
+// Segoe UI. With no name nothing is looked up, and start costs what it did
+void applyUiFont(App& app) {
+    const wchar_t* face = L"";
+    if (!app.uiFont.empty()) {
+        UINT32 index = 0;
+        BOOL exists = FALSE;
+        IDWriteFontCollection* fonts = ensureSystemFontCollection(app);
+        if (fonts && SUCCEEDED(fonts->FindFamilyName(app.uiFont.c_str(), &index, &exists)) && exists) {
+            face = app.uiFont.c_str();
+        }
+    }
+    paint::setUiFace(face);
+}
+
 static bool isInboxWindowsFont(const wchar_t* name) {
     if (!name || !name[0]) return false;
     static const wchar_t* const kInbox[] = {
@@ -673,7 +692,7 @@ static void createSecondaryOverlayFormats(App& app) {
     // Signal chips: subtitles, badges and the small state labels, in the
     // scale's smallest role (Micro, ui_scale.h); it was 10
     if (!app.signalSmallFormat) {
-        app.dwriteFactory->CreateTextFormat(L"Segoe UI", nullptr,
+        app.dwriteFactory->CreateTextFormat(paint::uiFace(), nullptr,
             DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
             11.0f * scale, L"en-us", &app.signalSmallFormat);
         if (app.signalSmallFormat) {
@@ -685,14 +704,14 @@ static void createSecondaryOverlayFormats(App& app) {
     // A dialog's title, in the scale's Title role (ui_scale.h): 20 semibold,
     // where it was 28 light
     if (!app.themeTitleFormat) {
-        app.dwriteFactory->CreateTextFormat(L"Segoe UI", nullptr,
+        app.dwriteFactory->CreateTextFormat(paint::uiFace(), nullptr,
             DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
             20.0f * scale, L"en-us", &app.themeTitleFormat);
         useUiFontFallback(app, app.themeTitleFormat);
     }
 
     if (!app.themeHeaderFormat) {
-        app.dwriteFactory->CreateTextFormat(L"Segoe UI", nullptr,
+        app.dwriteFactory->CreateTextFormat(paint::uiFace(), nullptr,
             DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
             11.0f * scale, L"en-us", &app.themeHeaderFormat);
         useUiFontFallback(app, app.themeHeaderFormat);
@@ -725,13 +744,13 @@ static void createSecondaryOverlayFormats(App& app) {
         useUiFontFallback(app, format);
     };
     if (!app.tocFormatBold) {
-        app.dwriteFactory->CreateTextFormat(L"Segoe UI", nullptr,
+        app.dwriteFactory->CreateTextFormat(paint::uiFace(), nullptr,
             DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
             13.0f * scale, L"en-us", &app.tocFormatBold);
         configureTocFormat(app.tocFormatBold);
     }
     if (!app.tocFormat) {
-        app.dwriteFactory->CreateTextFormat(L"Segoe UI", nullptr,
+        app.dwriteFactory->CreateTextFormat(paint::uiFace(), nullptr,
             DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
             12.0f * scale, L"en-us", &app.tocFormat);
         configureTocFormat(app.tocFormat);
@@ -805,7 +824,7 @@ void updateOverlayFormats(App& app) {
 
     // Folder browser / title-bar tab strip format: always created eagerly
     // because renderTabStrip draws on Frame 1.
-    app.dwriteFactory->CreateTextFormat(L"Segoe UI", nullptr,
+    app.dwriteFactory->CreateTextFormat(paint::uiFace(), nullptr,
         DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
         13.0f * scale, L"en-us", &app.folderBrowserFormat);
     if (app.folderBrowserFormat) {

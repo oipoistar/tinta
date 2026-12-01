@@ -83,6 +83,9 @@ void saveSettings(const Settings& settings) {
     if (!settings.cjkFont.empty()) {
         file << "cjkFont=" << settings.cjkFont << "\n";
     }
+    if (!settings.uiFont.empty()) {
+        file << "uiFont=" << settings.uiFont << "\n";
+    }
     file << "followSystemTheme=" << (settings.followSystemTheme ? 1 : 0) << "\n";
     file << "lightThemeIndex=" << settings.lightThemeIndex << "\n";
     file << "darkThemeIndex=" << settings.darkThemeIndex << "\n";
@@ -571,6 +574,8 @@ Settings loadSettings() {
             settings.mathFont.assign(value.data(), value.size());
         } else if (key == "cjkFont") {
             settings.cjkFont.assign(value.data(), value.size());
+        } else if (key == "uiFont") {
+            settings.uiFont.assign(value.data(), value.size());
         } else if (key == "sessionActive") {
             int idx = 0;
             if (parseIntPrefix(value, idx) && idx >= 0) settings.sessionActive = idx;

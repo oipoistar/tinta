@@ -69,7 +69,15 @@ IDWriteTextFormat* textFormat(App& app, const wchar_t* family, float px, DWRITE_
     return fmt;
 }
 
-const wchar_t* uiFace() { return L"Segoe UI"; }
+// A fixed buffer: nothing to construct before WinMain, and a name that is
+// good for as long as a caller holds it
+static wchar_t g_uiFace[128] = L"Segoe UI";
+const wchar_t* uiFace() { return g_uiFace; }
+void setUiFace(const wchar_t* family) {
+    const wchar_t* face = family && family[0] ? family : L"Segoe UI";
+    wcsncpy(g_uiFace, face, 127);
+    g_uiFace[127] = 0;
+}
 
 IDWriteTextLayout* makeLayout(App& app, const std::wstring& text, IDWriteTextFormat* fmt, float maxW, float maxH) {
     if (!fmt) return nullptr;
