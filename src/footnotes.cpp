@@ -23,6 +23,7 @@ bool labelAt(const std::string& text,size_t start,size_t& end) {
 
 FootnoteData extractFootnotes(const std::string& source) {
     FootnoteData notes; notes.source=source;
+    if (source.find("[^") == std::string::npos) return notes;
     struct Line { size_t begin,end,next,indent; };
     std::vector<Line> lines;
     for(size_t pos=0;pos<source.size();) {

@@ -926,9 +926,16 @@ struct RuntimeLanguage {
     int compiledColumn;       // 0..3 into Entry, or -1 for ini-only languages
 };
 
-std::vector<RuntimeLanguage> g_langs;
-std::unordered_map<std::string,
-                   std::unordered_map<std::string, std::wstring>> g_overrides;
+std::vector<RuntimeLanguage>& langsStorage() {
+    static std::vector<RuntimeLanguage> langs;
+    return langs;
+}
+using OverrideMap = std::unordered_map<std::string, std::unordered_map<std::string, std::wstring>>;
+OverrideMap& overridesStorage() {
+    static OverrideMap overrides;
+    return overrides;
+}
+bool g_seededBuiltin[4] = {};  // 0=de, 1=fr, 2=it, 3=ru
 
 // Common languages pre-registered for system-language detection and the
 // languages.ini translator template. Only languages that actually carry
@@ -3384,28 +3391,51 @@ const BuiltinTranslation kBuiltinTranslations[] = {
       L"Espandi tutte le sezioni" },
 };
 
-void seedBuiltinOverrides() {
-    for (const BuiltinTranslation& t : kBuiltinTranslations) {
-        if (t.de) g_overrides["de"][t.key] = t.de;
-        if (t.fr) g_overrides["fr"][t.key] = t.fr;
-        if (t.it) g_overrides["it"][t.key] = t.it;
-    }
-    static const struct { const char* key; const wchar_t* text; } russian[] = {
+int builtinOverrideSlot(std::string_view id) {
+    if (id == "de") return 0;
+    if (id == "fr") return 1;
+    if (id == "it") return 2;
+    if (id == "ru") return 3;
+    return -1;
+}
+
+void ensureBuiltinOverridesFor(std::string_view id) {
+    const int slot = builtinOverrideSlot(id);
+    if (slot < 0 || g_seededBuiltin[slot]) return;
+    g_seededBuiltin[slot] = true;
+    auto& table = overridesStorage()[std::string(id)];
+    if (slot == 0) {
+        for (const BuiltinTranslation& t : kBuiltinTranslations) {
+            if (t.de) table.emplace(t.key, t.de);
+        }
+    } else if (slot == 1) {
+        for (const BuiltinTranslation& t : kBuiltinTranslations) {
+            if (t.fr) table.emplace(t.key, t.fr);
+        }
+    } else if (slot == 2) {
+        for (const BuiltinTranslation& t : kBuiltinTranslations) {
+            if (t.it) table.emplace(t.key, t.it);
+        }
+    } else if (slot == 3) {
+        static const struct { const char* key; const wchar_t* text; } russian[] = {
 #include "i18n_ru.inc"
-    };
-    for (const auto& t : russian) g_overrides["ru"][t.key] = t.text;
+        };
+        for (const auto& t : russian) table.emplace(t.key, t.text);
+    }
 }
 
 std::wstring langUtf8ToWide(const std::string& s);
 
 void ensureBaseLanguages() {
-    if (!g_langs.empty()) return;
+    auto& langs = langsStorage();
+    if (!langs.empty()) return;
+    langs.reserve(LANG_COUNT + sizeof(kSeedLanguages) / sizeof(kSeedLanguages[0]));
     for (int i = 0; i < LANG_COUNT; i++) {
         const char* ids[] = {"en", "zh", "ja", "ko"};
-        g_langs.push_back({ids[i], LANGUAGES[i].nativeName, i});
+        langs.push_back({ids[i], LANGUAGES[i].nativeName, i});
     }
     for (const SeedLanguage& seed : kSeedLanguages) {
-        g_langs.push_back({seed.id, langUtf8ToWide(seed.nativeUtf8), -1});
+        langs.push_back({seed.id, langUtf8ToWide(seed.nativeUtf8), -1});
     }
 }
 
@@ -3437,8 +3467,10 @@ std::string normalizeLanguageId(std::string id) {
 }
 
 const wchar_t* overrideFor(const std::string& id, const char* key) {
-    auto oit = g_overrides.find(id);
-    if (oit == g_overrides.end()) return nullptr;
+    ensureBuiltinOverridesFor(id);
+    auto& overrides = overridesStorage();
+    auto oit = overrides.find(id);
+    if (oit == overrides.end()) return nullptr;
     auto kit = oit->second.find(key);
     return kit != oit->second.end() ? kit->second.c_str() : nullptr;
 }
@@ -3448,54 +3480,64 @@ const wchar_t* overrideFor(const std::string& id, const char* key) {
 
 int languageCount() {
     ensureBaseLanguages();
-    return (int)g_langs.size();
+    return (int)langsStorage().size();
 }
 
 const wchar_t* languageNameAt(int index) {
     ensureBaseLanguages();
-    if (index < 0 || index >= (int)g_langs.size()) index = 0;
-    return g_langs[index].nativeName.c_str();
+    const auto& langs = langsStorage();
+    if (index < 0 || index >= (int)langs.size()) index = 0;
+    return langs[index].nativeName.c_str();
 }
 
 std::string languageIdAt(int index) {
     ensureBaseLanguages();
-    if (index < 0 || index >= (int)g_langs.size()) index = 0;
-    return g_langs[index].id;
+    const auto& langs = langsStorage();
+    if (index < 0 || index >= (int)langs.size()) index = 0;
+    return langs[index].id;
 }
 
 bool languageHasTranslations(int index) {
     ensureBaseLanguages();
-    if (index < 0 || index >= (int)g_langs.size()) return true;
-    const RuntimeLanguage& lang = g_langs[index];
+    const auto& langs = langsStorage();
+    if (index < 0 || index >= (int)langs.size()) return true;
+    const RuntimeLanguage& lang = langs[index];
     if (lang.compiledColumn >= 0 &&
         compiledColumnHasTranslations(lang.compiledColumn)) return true;
-    auto it = g_overrides.find(lang.id);
-    return it != g_overrides.end() && !it->second.empty();
+    if (builtinOverrideSlot(lang.id) >= 0) return true;
+    const auto& overrides = overridesStorage();
+    auto it = overrides.find(lang.id);
+    return it != overrides.end() && !it->second.empty();
 }
 
 int languageCompiledColumn(int index) {
     ensureBaseLanguages();
-    if (index < 0 || index >= (int)g_langs.size()) return 0;
-    return g_langs[index].compiledColumn;
+    const auto& langs = langsStorage();
+    if (index < 0 || index >= (int)langs.size()) return 0;
+    return langs[index].compiledColumn;
 }
 
 int languageIndexById(const std::string& rawId) {
     ensureBaseLanguages();
+    const auto& langs = langsStorage();
     std::string id = normalizeLanguageId(rawId);
-    for (size_t i = 0; i < g_langs.size(); i++) {
-        if (g_langs[i].id == id) return (int)i;
+    for (size_t i = 0; i < langs.size(); i++) {
+        if (langs[i].id == id) return (int)i;
     }
     return -1;
 }
 
 void loadLanguageOverrides() {
-    g_langs.clear();   // rebuild: compiled + seeded roster, then ini extras
-    g_overrides.clear();
+    auto& langs = langsStorage();
+    auto& overrides = overridesStorage();
+    langs.clear();   // rebuild: compiled + seeded roster, then ini extras
+    overrides.clear();
+    for (bool& seeded : g_seededBuiltin) seeded = false;
     ensureBaseLanguages();
-    seedBuiltinOverrides();  // de/fr/it/ru ship built-in; ini values override
 
     std::wstring path = languagesIniPath();
     if (path.empty()) return;
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) return;
     std::ifstream file(path);
     if (!file) return;
 
@@ -3508,8 +3550,8 @@ void loadLanguageOverrides() {
             std::string id = normalizeLanguageId(line.substr(1, line.size() - 2));
             locale = languageIndexById(id);
             if (locale < 0 && !id.empty()) {
-                g_langs.push_back({id, langUtf8ToWide(id), -1});
-                locale = (int)g_langs.size() - 1;
+                langs.push_back({id, langUtf8ToWide(id), -1});
+                locale = (int)langs.size() - 1;
             }
             continue;
         }
@@ -3520,9 +3562,10 @@ void loadLanguageOverrides() {
         std::wstring value = langUtf8ToWide(line.substr(eq + 1));
         if (value.empty()) continue;
         if (key == "name") {
-            g_langs[locale].nativeName = std::move(value);
+            langs[locale].nativeName = std::move(value);
         } else {
-            g_overrides[g_langs[locale].id][key] = std::move(value);
+            ensureBuiltinOverridesFor(langs[locale].id);
+            overrides[langs[locale].id][key] = std::move(value);
         }
     }
 }

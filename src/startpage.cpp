@@ -240,14 +240,15 @@ static D2D1_COLOR_F withA(D2D1_COLOR_F c, float a) {
     return c;
 }
 
-// One-shot layout: exact size/weight, optional tracking (design uses
-// letter-spacing on the wordmark and section labels) and ellipsis
-// trimming for paths. Caller releases.
-static IDWriteTextLayout* spLayout(App& app, const std::wstring& text,
-                                   float sizeDip, DWRITE_FONT_WEIGHT weight,
-                                   float maxW, bool wrap = false,
-                                   bool ellipsis = false,
-                                   float trackingDip = 0.0f) {
+static IDWriteTextFormat* spFormat(App& app, float sizeDip,
+                                   DWRITE_FONT_WEIGHT weight,
+                                   bool wrap, bool ellipsis) {
+    for (const auto& entry : app.startPageFormats) {
+        if (entry.sizeDip == sizeDip && entry.weight == weight &&
+            entry.wrap == wrap && entry.ellipsis == ellipsis) {
+            return entry.format;
+        }
+    }
     IDWriteTextFormat* fmt = nullptr;
     app.dwriteFactory->CreateTextFormat(
         L"Segoe UI", nullptr, weight, DWRITE_FONT_STYLE_NORMAL,
@@ -264,11 +265,24 @@ static IDWriteTextLayout* spLayout(App& app, const std::wstring& text,
             sign->Release();
         }
     }
+    app.startPageFormats.push_back({sizeDip, weight, wrap, ellipsis, fmt});
+    return fmt;
+}
+
+// One-shot layout: exact size/weight, optional tracking (design uses
+// letter-spacing on the wordmark and section labels) and ellipsis
+// trimming for paths. Caller releases.
+static IDWriteTextLayout* spLayout(App& app, const std::wstring& text,
+                                   float sizeDip, DWRITE_FONT_WEIGHT weight,
+                                   float maxW, bool wrap = false,
+                                   bool ellipsis = false,
+                                   float trackingDip = 0.0f) {
+    IDWriteTextFormat* fmt = spFormat(app, sizeDip, weight, wrap, ellipsis);
+    if (!fmt) return nullptr;
     IDWriteTextLayout* layout = nullptr;
     app.dwriteFactory->CreateTextLayout(text.c_str(), (UINT32)text.size(),
                                         fmt, std::max(1.0f, maxW),
                                         dpi(app, 400.0f), &layout);
-    fmt->Release();
     if (layout && trackingDip != 0.0f) {
         IDWriteTextLayout1* l1 = nullptr;
         if (SUCCEEDED(layout->QueryInterface(__uuidof(IDWriteTextLayout1),
@@ -373,12 +387,16 @@ bool startPageActive(const App& app) {
            !app.startPageEmbeddedOpen;
 }
 
-void startPageRefreshRecents(App& app) {
+void startPageSeedRecents(App& app, const Settings& settings) {
     app.startPageRecents.clear();
-    Settings stored = loadSettings();
-    for (const auto& recent : stored.recentFiles) {
+    app.startPageRecents.reserve(settings.recentFiles.size());
+    for (const auto& recent : settings.recentFiles) {
         app.startPageRecents.push_back({recent.path, recent.when});
     }
+}
+
+void startPageRefreshRecents(App& app) {
+    startPageSeedRecents(app, loadSettings());
 }
 
 int startPageHitAt(const App& app, float x, float y) {
@@ -427,29 +445,9 @@ void startPageOpenEmbedded(App& app, HWND hwnd, int card) {
 // --- Rendering -----------------------------------------------------------
 
 void startPageEnsureIcon(App& app) {
-    if (app.startPageIconBitmap || !app.wicFactory || !app.renderTarget)
+    if (app.startPageIconBitmap || !app.renderTarget)
         return;
-    HICON icon = (HICON)LoadImageW(GetModuleHandleW(nullptr), L"IDI_ICON1",
-                                   IMAGE_ICON, 64, 64, 0);
-    if (!icon) return;
-    IWICBitmap* wicBitmap = nullptr;
-    if (SUCCEEDED(app.wicFactory->CreateBitmapFromHICON(icon, &wicBitmap)) &&
-        wicBitmap) {
-        IWICFormatConverter* converter = nullptr;
-        if (SUCCEEDED(app.wicFactory->CreateFormatConverter(&converter)) &&
-            converter) {
-            if (SUCCEEDED(converter->Initialize(
-                    wicBitmap, GUID_WICPixelFormat32bppPBGRA,
-                    WICBitmapDitherTypeNone, nullptr, 0.0,
-                    WICBitmapPaletteTypeCustom))) {
-                app.renderTarget->CreateBitmapFromWicBitmap(
-                    converter, nullptr, &app.startPageIconBitmap);
-            }
-            converter->Release();
-        }
-        wicBitmap->Release();
-    }
-    DestroyIcon(icon);
+    app.startPageIconBitmap = createAppIconBitmap(app.renderTarget, 64);
 }
 
 void renderStartPage(App& app) {

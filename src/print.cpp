@@ -968,7 +968,7 @@ bool printDocument(App& app) {
     DeleteDC(pd.hDC);
     if (pd.hDevMode) GlobalFree(pd.hDevMode);
     if (pd.hDevNames) GlobalFree(pd.hDevNames);
-    if (printerName.empty()) return false;
+    if (printerName.empty() || !ensureWic(app)) return false;
 
     IPrintDocumentPackageTargetFactory* factory = nullptr;
     if (FAILED(CoCreateInstance(__uuidof(PrintDocumentPackageTargetFactory), nullptr,
@@ -1155,6 +1155,7 @@ void printPreviewConfirm(App& app, HWND hwnd) {
 }
 
 int printDebugPages(App& app, const std::wstring& outDir) {
+    ensureWic(app);
     // A4, or the paper a paper names
     const PaperSetup setup = paperSetup(app);
     const PrintPaper& paper = PRINT_PAPERS[setup.paper >= 0 ? setup.paper : 0];
@@ -1245,7 +1246,7 @@ int printDebugPages(App& app, const std::wstring& outDir) {
 // last print-preview paper choice, or the locale default before any
 // preview ran.
 bool exportPdfFile(App& app, const std::wstring& path) {
-    if (!app.root || !app.deviceContext) return false;
+    if (!app.root || !app.deviceContext || !ensureWic(app)) return false;
     if (app.editMode) {
         editorReparse(app);  // include unsaved edits, like the preview
     }

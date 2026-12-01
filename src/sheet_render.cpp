@@ -751,7 +751,7 @@ void drawImageCard(App& app, SheetDoc& doc, SheetCard& c, const D2D1_RECT_F& r, 
         if (images.size() > 64) images.clear();
         ComPtr<ID2D1Bitmap> bitmap;
         DecodedImage decoded;
-        if (app.wicFactory && SUCCEEDED(decodeImageFile(app.wicFactory, c.path.c_str(), 2048, decoded)) &&
+        if (ensureWic(app) && SUCCEEDED(decodeImageFile(app.wicFactory, c.path.c_str(), 2048, decoded)) &&
             decoded.width && decoded.height) {
             D2D1_BITMAP_PROPERTIES props = D2D1::BitmapProperties(
                 D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));

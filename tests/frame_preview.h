@@ -1,5 +1,6 @@
 #pragma once
 #include "app.h"
+#include "d2d_init.h"
 #include "editor.h"
 #include "tabs.h"
 #include <d2d1_1.h>
@@ -88,6 +89,10 @@ bool saveFramePreview(App& app, const std::filesystem::path& path, Overlay overl
     D2D1_MAPPED_RECT mapped{};
     if (!drawn || FAILED(readable->CopyFromBitmap(nullptr, target.Get(), nullptr)) ||
         FAILED(readable->Map(D2D1_MAP_OPTIONS_READ, &mapped))) {
+        return false;
+    }
+    if (!ensureWic(app)) {
+        readable->Unmap();
         return false;
     }
     ComPtr<IWICBitmap> image;

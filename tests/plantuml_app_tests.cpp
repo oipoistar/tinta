@@ -103,6 +103,7 @@ void previewPicksUpRender(App& app) {
 
 // The embedded PNG's first pixel, decoded
 bool firstPixel(App& app, const std::string& png, BYTE bgra[4]) {
+    if (!ensureWic(app)) return false;
     IWICStream* stream = nullptr;
     IWICBitmapDecoder* decoder = nullptr;
     IWICBitmapFrameDecode* frame = nullptr;

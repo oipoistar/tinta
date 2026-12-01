@@ -276,6 +276,7 @@ struct Engine::Impl {
     size_t words = 1;
     std::vector<uint64_t> keyMask, descendantMask, subjectMask;
     bool hasSiblings = false;
+    bool hasNth = false;
 
     std::vector<Ctx> contexts;
     std::vector<uint64_t> pool;
@@ -349,6 +350,9 @@ struct Engine::Impl {
         for (uint32_t p = 0; p < positions.size(); ++p) {
             const Position& pos = positions[p];
             all.add(*pos.compound, p);
+            for (const PseudoClass& pc : pos.compound->pseudos) {
+                if (pc.kind == PseudoClass::Nth) { hasNth = true; break; }
+            }
             if (subjectOf[p] >= 0) {
                 set(subjectMask.data(), p);
                 set(keyMask.data(), p);
@@ -1050,6 +1054,7 @@ struct Engine::Impl {
         all = Buckets();
         siblings = Buckets();
         hasSiblings = false;
+        hasNth = false;
         contexts.clear();
         pool.clear();
         interned.clear();
@@ -1084,6 +1089,7 @@ void Engine::load(std::vector<std::shared_ptr<const Sheet>> sheets, const Media&
 
 void Engine::setMedia(const Media& media) { impl->setMedia(media); }
 const Media& Engine::media() const { return impl->media; }
+bool Engine::needsSiblingContext() const { return impl->hasSiblings || impl->hasNth; }
 Engine::Context Engine::root() { return impl->root(); }
 
 Engine::Context Engine::child(Context parent, const Element& element, const Element* previous, size_t previousCount) {

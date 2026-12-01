@@ -60,6 +60,8 @@ bool folderSheetOff(const App& app);
 void setFolderSheetOff(App& app, bool off);
 // A CSS theme styles this layout
 bool active(const App& app);
+// True when the active CSS uses sibling or child-index selectors (+, ~, :nth-*)
+bool needsSiblingContext(const App& app);
 // The style of the block being laid out (empty without a CSS theme)
 const Style& current(const App& app);
 // The page itself, body

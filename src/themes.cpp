@@ -807,18 +807,24 @@ D2DTheme themeAsBase(int index) {
     return t;
 }
 
+// Read a theme's display name without compiling built-in CSS sheets.
+static const wchar_t* themeNameWideAt(int index) {
+    if (index >= 0 && index < THEME_COUNT) return kBuiltinSheets[index].name;
+    return themeAt(index).name;
+}
+
 int themeIndexNamed(const std::string& name, int index) {
     if (name.empty()) return index;
     const std::wstring wanted = utf8ToWideTheme(name);
-    if (index >= 0 && index < themeCount() && _wcsicmp(themeAt(index).name, wanted.c_str()) == 0) return index;
+    if (index >= 0 && index < themeCount() && _wcsicmp(themeNameWideAt(index), wanted.c_str()) == 0) return index;
     for (int i = 0; i < themeCount(); ++i) {
-        if (_wcsicmp(themeAt(i).name, wanted.c_str()) == 0) return i;
+        if (_wcsicmp(themeNameWideAt(i), wanted.c_str()) == 0) return i;
     }
     return -1;
 }
 
 std::string themeNameAt(int index) {
-    return index >= 0 && index < themeCount() ? wideToUtf8Theme(themeAt(index).name) : std::string();
+    return index >= 0 && index < themeCount() ? wideToUtf8Theme(themeNameWideAt(index)) : std::string();
 }
 
 static void loadCustomThemesIni();

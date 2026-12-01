@@ -2,6 +2,7 @@
 // What the interface's surface tests share: a surface drawn through the
 // window's own context and read back as pixels, and a few measures.
 #include "app.h"
+#include "d2d_init.h"
 
 #include <wrl/client.h>
 
@@ -100,7 +101,7 @@ inline Frame draw(App& app, const std::function<void()>& paint) {
 // The frame as a PNG, for looking at
 inline bool save(App& app, const Frame& frame, const std::wstring& path) {
     using Microsoft::WRL::ComPtr;
-    if (frame.empty() || !app.wicFactory) return false;
+    if (frame.empty() || !ensureWic(app)) return false;
     ComPtr<IWICStream> stream;
     ComPtr<IWICBitmapEncoder> encoder;
     ComPtr<IWICBitmapFrameEncode> out;

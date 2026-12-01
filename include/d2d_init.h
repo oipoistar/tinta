@@ -4,6 +4,11 @@
 #include "app.h"
 
 bool initD2D(App& app);
+// Lazily initializes STA COM and WIC so text-only cold starts skip ole32/windowscodecs.
+bool ensureCom(App& app);
+bool ensureWic(App& app);
+// Decodes the embedded app icon (IDI_ICON1) directly via GDI without initializing WIC.
+ID2D1Bitmap* createAppIconBitmap(ID2D1RenderTarget* rt, int size);
 void applyTheme(App& app, int themeIndex);
 // Tints the native title bar/border to the current theme (Windows 11;
 // Windows 10 falls back to the stock dark/light caption)
@@ -17,7 +22,12 @@ void enumerateSystemFontFamilies(App& app);
 // font gives them; -1 when there are none
 int fontNameChoice(const std::vector<std::wstring>& locales, const std::wstring& uiLocale);
 void updateOverlayFormats(App& app);
+// Builds the overlay & editor formats that were deferred during startup Frame 1.
+void ensureSecondaryFormats(App& app);
 void ensureThemePreviewFormats(App& app);
+// Attaches the document CJK/emoji font fallback once onto a document format.
+void useDocumentFontFallback(const App& app, IDWriteTextFormat* format);
+IDWriteFontCollection* ensureSystemFontCollection(App& app);
 // Interface text takes the fonts of a Chinese, Japanese or Korean interface
 // language (#254); for other languages these leave the system fallback.
 // The shared overlay formats already carry it; formats made on the spot

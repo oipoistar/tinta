@@ -22,7 +22,10 @@ namespace zotero {
 namespace {
 
 std::mutex g_lock;
-std::wstring g_base = L"http://127.0.0.1:23119";
+std::wstring& baseStorage() {
+    static std::wstring base = L"http://127.0.0.1:23119";
+    return base;
+}
 
 // Something listens at the base address. Windows tries a refused
 // connection again for two seconds, past WinHTTP's own timeouts, so a
@@ -116,12 +119,12 @@ std::string trimmed(const std::string& s) {
 
 void setBaseUrl(const std::wstring& url) {
     std::lock_guard<std::mutex> lock(g_lock);
-    g_base = url;
+    baseStorage() = url;
 }
 
 std::wstring baseUrl() {
     std::lock_guard<std::mutex> lock(g_lock);
-    return g_base;
+    return baseStorage();
 }
 
 bool ready(int timeoutMs) {

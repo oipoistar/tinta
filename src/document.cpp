@@ -242,8 +242,7 @@ bool isSupportedDropPath(std::wstring_view path) {
 // behind. Its three bytes become line breaks, so the first line still
 // starts a line of its own; spaces would indent it and change what a fence
 // or a list item holds.
-static bool blankPreamble(const std::string& content, std::string& out) {
-    auto doc = fm::parse(content);
+static bool blankPreamble(const std::string& content, const fm::Document& doc, std::string& out) {
     const bool bom = startsWithUtf8Bom(content);
     if (!doc.present && !bom) return false;
     out = content;
@@ -255,9 +254,8 @@ static bool blankPreamble(const std::string& content, std::string& out) {
     return true;
 }
 
-static void insertProperties(qmd::ParseResult& result, const std::string& content) {
+static void insertProperties(qmd::ParseResult& result, const std::string& content, fm::Document& doc) {
     if (!result.success || !result.root) return;
-    auto doc = fm::parse(content);
     if (!doc.present) return;
     auto props = std::make_shared<qmd::Element>(qmd::ElementType::Properties);
     props->parent = result.root.get();
@@ -278,13 +276,14 @@ static qmd::ParseResult parseMarkdown(qmd::MarkdownParser& parser, const std::st
                                       const std::wstring& path) {
     const size_t slash = path.find_last_of(L"\\/");
     const std::wstring folder = slash == std::wstring::npos ? std::wstring() : path.substr(0, slash);
-    const scholar::Session session = scholar::begin(fm::parse(content).properties, folder, content);
+    fm::Document fmDoc = fm::parse(content);
+    const scholar::Session session = scholar::begin(fmDoc.properties, folder, content);
     parser.setCitationFinder(scholar::finder(session));
     std::string cleaned;
     qmd::ParseResult result;
-    if (blankPreamble(content, cleaned)) {
+    if (blankPreamble(content, fmDoc, cleaned)) {
         result = parser.parse(cleaned);
-        insertProperties(result, content);
+        insertProperties(result, content, fmDoc);
     } else {
         result = parser.parse(content);
     }

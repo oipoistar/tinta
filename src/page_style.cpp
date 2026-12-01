@@ -180,6 +180,8 @@ const Style& none() {
 void describeKids(Frame& f) {
     f.described = true;
     if (!f.element) return;
+    f.kids.reserve(f.element->children.size());
+    f.kidOf.reserve(f.element->children.size());
     for (const auto& c : f.element->children) {
         // The front matter strip is the screen's alone: the export, which
         // the sheet is written against, leaves it out
@@ -253,6 +255,14 @@ IDWriteTextFormat* formatFor(App& app, State& s, const FontKey& key) {
     }
     if (format) {
         format->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+        if (app.fontFallback) {
+            IDWriteTextFormat1* format1 = nullptr;
+            if (SUCCEEDED(format->QueryInterface(__uuidof(IDWriteTextFormat1),
+                    reinterpret_cast<void**>(&format1)))) {
+                format1->SetFontFallback(app.fontFallback);
+                format1->Release();
+            }
+        }
         s.made.emplace(format, key);
     }
     s.formats.emplace(key, format);
@@ -270,8 +280,11 @@ std::wstring wide(const std::string& s) {
 // The first family of a font-family list this PC has, generic names as
 // Windows sets them; empty when it has none of them
 std::wstring installedFace(App& app, const std::vector<std::string>& families) {
-    IDWriteFontCollection* fonts = nullptr;
-    if (!app.dwriteFactory || FAILED(app.dwriteFactory->GetSystemFontCollection(&fonts)) || !fonts) return {};
+    IDWriteFontCollection* fonts = app.systemFontCollection;
+    if (!fonts) {
+        if (!app.dwriteFactory || FAILED(app.dwriteFactory->GetSystemFontCollection(&app.systemFontCollection)) || !app.systemFontCollection) return {};
+        fonts = app.systemFontCollection;
+    }
     std::wstring face;
     for (const auto& name : families) {
         std::wstring family = wide(name);
@@ -286,7 +299,6 @@ std::wstring installedFace(App& app, const std::vector<std::string>& families) {
             break;
         }
     }
-    fonts->Release();
     return face;
 }
 
@@ -599,6 +611,11 @@ void begin(App& app, float width) {
 
 bool active(const App& app) { return state(app) != nullptr; }
 
+bool needsSiblingContext(const App& app) {
+    State* s = state(app);
+    return s && s->engine.needsSiblingContext();
+}
+
 const Style& current(const App& app) {
     State* s = state(app);
     return s ? s->top().style : none();
@@ -618,7 +635,7 @@ Block::Block(App& app, const Element* e) : app_(app) {
     const css::Element* previous = nullptr;
     size_t count = 0;
     bool placed = false;
-    if (e && parent.element && e->parent == parent.element) {
+    if (e && parent.element && e->parent == parent.element && s->engine.needsSiblingContext()) {
         if (!parent.described) describeKids(parent);
         size_t k = findKid(parent, e);
         if (k != SIZE_MAX) {

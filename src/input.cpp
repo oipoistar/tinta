@@ -48,11 +48,21 @@
 #include <algorithm>
 #include <chrono>
 
-// Cached cursor handles - avoid calling LoadCursor() on every WM_MOUSEMOVE
-static HCURSOR cursorArrow = LoadCursor(nullptr, IDC_ARROW);
-static HCURSOR cursorHand  = LoadCursor(nullptr, IDC_HAND);
-static HCURSOR cursorIBeam = LoadCursor(nullptr, IDC_IBEAM);
-static HCURSOR cursorSizeWE = LoadCursor(nullptr, IDC_SIZEWE);
+// Lazily cached cursor handles: constant-initialized (no .CRT$XCU static
+// constructor before WinMain/DPI awareness) and avoids calling LoadCursor()
+// on every WM_MOUSEMOVE.
+struct LazyCursor {
+    LPCWSTR id;
+    mutable HCURSOR handle = nullptr;
+    operator HCURSOR() const {
+        if (!handle) handle = LoadCursorW(nullptr, id);
+        return handle;
+    }
+};
+static const LazyCursor cursorArrow{IDC_ARROW};
+static const LazyCursor cursorHand{IDC_HAND};
+static const LazyCursor cursorIBeam{IDC_IBEAM};
+static const LazyCursor cursorSizeWE{IDC_SIZEWE};
 
 static bool tableCopyButtonAt(const App& app, int mouseX, int mouseY);
 static bool tableFitButtonAt(const App& app, int mouseX, int mouseY);
