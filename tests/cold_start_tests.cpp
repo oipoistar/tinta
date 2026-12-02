@@ -17,8 +17,10 @@
 #include "d2d_init.h"
 #include "document.h"
 #include "editor.h"
+#include "gdi_frame1.h"
 #include "render.h"
 #include "settings.h"
+#include "tabs.h"
 #include "utils.h"
 
 #include <shellapi.h>
@@ -626,6 +628,118 @@ void themeChoices(App& app) {
     check(segoe && std::wstring(segoe) == L"Segoe UI", "an installed face is itself");
 }
 
+void gdiFrame1Path(const fs::path& dir) {
+    auto state = std::make_unique<App>();
+    App& app = *state;
+    app.hwnd = CreateWindowExW(0, L"STATIC", L"GDI Frame 1 tests", WS_POPUP, 0, 0, 1000, 800,
+                               nullptr, nullptr, nullptr, nullptr);
+    check(app.hwnd != nullptr, "GDI Frame 1 test window created");
+    if (!app.hwnd) return;
+
+    app.deferD2DInit = true;
+    app.width = 1000;
+    app.height = 800;
+    app.readingWidthPct = 100;
+    check(initD2D(app), "initD2D succeeds when D2D factory creation is deferred");
+    check(app.d2dFactory == nullptr, "deferred initD2D leaves d2dFactory null");
+    check(app.dwriteFactory != nullptr, "deferred initD2D creates dwriteFactory");
+    check(app.renderTarget == nullptr, "deferred initD2D leaves renderTarget null");
+
+    updateTextFormats(app);
+    applyTheme(app, 0);
+    tabsInit(app);
+
+    // 1. Start Page renders via DirectWrite-to-GDI DIB without D2D
+    app.currentFile.clear();
+    app.root.reset();
+    app.startPageShowing = true;
+    app.gdiFrame1Active = true;
+    check(gdiFrame1CanPaint(app), "Start Page qualifies for GDI Frame 1");
+    check(gdiFrame1Render(app, nullptr), "Start Page renders via GDI Frame 1");
+    check(app.d2dFactory == nullptr && app.renderTarget == nullptr,
+          "Start Page GDI Frame 1 never initializes D2D");
+    check(!app.startPageHits.empty() && !app.tabHits.empty(),
+          "Start Page GDI Frame 1 populates interactive hit rects");
+    const fs::path startPng = dir / "gdi-frame1-start.png";
+    check(gdiFrame1SavePng(app, startPng) && fs::exists(startPng) && fs::file_size(startPng) > 100,
+          "Start Page GDI Frame 1 exports a non-empty PNG");
+
+    // 2. Plain Markdown reading document renders via GDI Frame 1 without D2D
+    const std::string docMd =
+        "# Heading One\n\n"
+        "A paragraph with **bold**, *italic*, `inline code`, ~~strike~~, and emoji 😀.\n\n"
+        "> A callout quote with a [link](https://example.com).\n\n"
+        "- First bullet\n- [x] Checked task\n\n"
+        "| Col A | Col B |\n|---|---|\n| 1 | 2 |\n\n"
+        "```cpp\nint main() { return 0; }\n```\n";
+    auto parsed = parseDocument(app.parser, docMd, (dir / "plain.md").wstring());
+    check(parsed.success && parsed.root, "plain reading fixture parses");
+    app.root = parsed.root;
+    app.currentFile = toUtf8((dir / "plain.md").wstring());
+    app.startPageShowing = false;
+    app.layoutDirty = true;
+    app.scrollY = app.targetScrollY = 0;
+    check(gdiFrame1CanPaint(app), "plain Markdown reading view qualifies for GDI Frame 1");
+    check(gdiFrame1Render(app, nullptr), "plain Markdown renders via GDI Frame 1");
+    check(app.d2dFactory == nullptr && app.renderTarget == nullptr,
+          "plain Markdown GDI Frame 1 never initializes D2D");
+    check(app.drawCalls > 1 && !app.tabHits.empty(),
+          "plain Markdown GDI Frame 1 emits draw calls and title bar hits");
+    const fs::path docPng = dir / "gdi-frame1-doc.png";
+    check(gdiFrame1SavePng(app, docPng) && fs::exists(docPng) && fs::file_size(docPng) > 100,
+          "plain Markdown GDI Frame 1 exports a non-empty PNG");
+
+    // 3. Fallback gates reject unsupported modes, overlays, tabs, images, Mermaid, PlantUML
+    app.editMode = true;
+    check(!gdiFrame1CanPaint(app), "edit mode falls back to D2D");
+    app.editMode = false;
+
+    app.showSearch = true;
+    check(!gdiFrame1CanPaint(app), "find bar overlay falls back to D2D");
+    app.showSearch = false;
+
+    app.showSettings = true;
+    check(!gdiFrame1CanPaint(app), "settings overlay falls back to D2D");
+    app.showSettings = false;
+
+    app.showToc = true;
+    check(!gdiFrame1CanPaint(app), "TOC side panel falls back to D2D");
+    app.showToc = false;
+
+    app.showContextMenu = true;
+    check(!gdiFrame1CanPaint(app), "context menu falls back to D2D");
+    app.showContextMenu = false;
+
+    const auto savedTabs = app.tabs;
+    app.tabs.resize(2);
+    check(!gdiFrame1CanPaint(app), "multi-tab strip falls back to D2D");
+    app.tabs = savedTabs;
+
+    auto checkDocFallsBack = [&](const char* label, const std::string& md, uint32_t expectedFlag) {
+        auto res = parseDocument(app.parser, md, (dir / "fallback.md").wstring());
+        check(res.success && res.root, std::string(label) + " parses");
+        if (!res.root) return;
+        check((res.root->docFlags & expectedFlag) != 0, std::string(label) + " sets expected docFlag");
+        app.root = res.root;
+        app.layoutDirty = true;
+        check(!gdiFrame1CanPaint(app), std::string(label) + " falls back to D2D");
+    };
+    checkDocFallsBack("image document", "![alt](pic.png)\n", DocFlagImage);
+    checkDocFallsBack("Mermaid document", "```mermaid\ngraph LR\nA --> B\n```\n", DocFlagMermaid);
+    checkDocFallsBack("PlantUML document", "```plantuml\n@startuml\nA -> B\n@enduml\n```\n", DocFlagPlantUml);
+
+    // 4. Promotion to Direct2D releases GDI state and lazily creates factory + target
+    gdiFrame1Release(app);
+    check(!app.gdiFrame1Active && !app.gdiFrame1State, "gdiFrame1Release clears GDI state");
+    check(createRenderTarget(app), "createRenderTarget lazily initializes D2D after deferred startup");
+    check(app.d2dFactory != nullptr && app.renderTarget != nullptr,
+          "lazy D2D promotion populates d2dFactory and renderTarget");
+
+    DestroyWindow(app.hwnd);
+    app.hwnd = nullptr;
+    state.reset();
+}
+
 } // namespace
 
 int runColdStartTests(const char* fixtureDir) {
@@ -654,6 +768,7 @@ int runColdStartTests(const char* fixtureDir) {
     inlineTags(app, dir);
     hiddenSigns(app, dir);
     steps(app, dir);
+    gdiFrame1Path(dir);
 
     DestroyWindow(app.hwnd);
     app.hwnd = nullptr;

@@ -101,8 +101,18 @@ for file in ['src/main_d2d.cpp','src/d2d_init.cpp','src/render.cpp']:
     path=src/file
     path.write_text('#include "startup_trace.h"\n'+path.read_text(encoding='utf-8'),encoding='utf-8')
 edit('src/main_d2d.cpp','    SetUnhandledExceptionFilter(writeCrashDump);','    startup_trace::begin();\n    SetUnhandledExceptionFilter(writeCrashDump);')
-edit('src/main_d2d.cpp','    if (!app.renderTarget) return;','    if (!app.renderTarget) return;\n    startup_trace::Scope traceFrame("render", &app);')
+main_text = (src / 'src/main_d2d.cpp').read_text(encoding='utf-8')
+if '    if (!app.renderTarget && !app.gdiFrame1Active) return;' in main_text:
+    edit('src/main_d2d.cpp','    if (!app.renderTarget && !app.gdiFrame1Active) return;','    if (!app.renderTarget && !app.gdiFrame1Active) return;\n    startup_trace::Scope traceFrame("render", &app);')
+else:
+    edit('src/main_d2d.cpp','    if (!app.renderTarget) return;','    if (!app.renderTarget) return;\n    startup_trace::Scope traceFrame("render", &app);')
 edit('src/main_d2d.cpp','    app.renderTarget->EndDraw();\n}', '    { startup_trace::Scope s("end_draw", &app); app.renderTarget->EndDraw(); }\n}')
+gdi_path = src / 'src/gdi_frame1.cpp'
+if gdi_path.exists():
+    gdi_path.write_text('#include "startup_trace.h"\n' + gdi_path.read_text(encoding='utf-8'), encoding='utf-8')
+    edit('src/gdi_frame1.cpp',
+         '        BitBlt(paintDc, 0, 0, surf->width, surf->height, surf->rt->GetMemoryDC(), 0, 0, SRCCOPY);',
+         '        { startup_trace::Scope s("end_draw", &app); BitBlt(paintDc, 0, 0, surf->width, surf->height, surf->rt->GetMemoryDC(), 0, 0, SRCCOPY); }')
 for name,statement in [('themes','loadCustomThemes();'),('language','loadLanguageOverrides();'),('formats','updateTextFormats(app);'),('typography','createTypography(app);'),('recent','persistRecentFile(app.currentFile);'),('association','askAndRegisterFileAssociation(savedSettings);')]:
     edit('src/main_d2d.cpp','    '+statement,'    { startup_trace::Scope s("'+name+'", &app); '+statement+' }')
 edit('src/main_d2d.cpp','    Settings savedSettings = loadSettings();','    Settings savedSettings;\n    { startup_trace::Scope s("settings"); savedSettings=loadSettings(); }')

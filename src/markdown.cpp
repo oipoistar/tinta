@@ -281,6 +281,8 @@ static int enterBlockCallback(MD_BLOCKTYPE type, void* detail, void* userdata) {
                     _stricmp(elem->language.c_str(), "puml") == 0 ||
                     _stricmp(elem->language.c_str(), "pu") == 0) {
                     ctx->root->docFlags |= DocFlagPlantUml;
+                } else if (_stricmp(elem->language.c_str(), "mermaid") == 0) {
+                    ctx->root->docFlags |= DocFlagMermaid;
                 }
             }
             break;

@@ -434,6 +434,7 @@ void drawDocumentRange(App& app, ID2D1DeviceContext* dc,
     // Mermaid node shapes
     auto fillStrokePolygon = [&](const D2D1_POINT_2F* pts, size_t count,
                                  const App::LayoutShape& shape) {
+        if (!ensureD2D(app)) return;
         ID2D1PathGeometry* geometry = nullptr;
         if (FAILED(app.d2dFactory->CreatePathGeometry(&geometry)) || !geometry) return;
         ID2D1GeometrySink* sink = nullptr;

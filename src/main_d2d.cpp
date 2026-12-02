@@ -24,6 +24,7 @@
 #include "selection.h"
 #include "document.h"
 #include "d2d_init.h"
+#include "gdi_frame1.h"
 #include "utils.h"
 #include "syntax.h"
 #include "search.h"
@@ -102,7 +103,12 @@ public:
 // driver initialized), then released — it pins tens of MB otherwise.
 static ID3D11Device* g_warmupDevice = nullptr;
 static void startGpuWarmup() {
-    std::thread([] {
+    HWND targetHwnd = g_app ? g_app->hwnd : nullptr;
+    if (!targetHwnd) return;
+    std::thread([targetHwnd] {
+        // Warm d2d1.dll (delay-loaded when Frame 1 used the GDI DIB path)
+        // alongside the D3D11 hardware driver so WM_APP_GPU_READY stays instant.
+        LoadLibraryW(L"d2d1.dll");
         ID3D11Device* device = nullptr;
         ID3D11DeviceContext* ctx = nullptr;
         D3D_FEATURE_LEVEL fl;
@@ -110,11 +116,14 @@ static void startGpuWarmup() {
                           D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
                           D3D11_SDK_VERSION, &device, &fl, &ctx);
         if (ctx) ctx->Release();
-        if (device && g_app && g_app->hwnd) {
+        if (device && g_app && g_app->hwnd == targetHwnd) {
             g_warmupDevice = device;
-            PostMessageW(g_app->hwnd, WM_APP_GPU_READY, 0, 0);
-        } else if (device) {
-            device->Release();
+            PostMessageW(targetHwnd, WM_APP_GPU_READY, 1, 0);
+        } else {
+            if (device) device->Release();
+            if (g_app && g_app->hwnd == targetHwnd) {
+                PostMessageW(targetHwnd, WM_APP_GPU_READY, 0, 0);
+            }
         }
     }).detach();
 }
@@ -137,10 +146,26 @@ static int autoThemeIndex(const App& app) {
 
 // Forward declarations
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
-void render(App& app);
+void render(App& app, HDC paintDc = nullptr);
 static void renderChromeAndEnd(App& app);
 
-void render(App& app) {
+static bool promoteToD2D(App& app) {
+    if (app.renderTarget) return true;
+    gdiFrame1Release(app);
+    if (!createRenderTarget(app)) return false;
+    g_firstTargetMade = true;
+    return true;
+}
+
+void render(App& app, HDC paintDc) {
+    if (!app.renderTarget && !app.gdiFrame1Active) return;
+
+    if (app.gdiFrame1Active && !app.renderTarget) {
+        if (gdiFrame1Render(app, paintDc)) {
+            return;
+        }
+        if (!promoteToD2D(app)) return;
+    }
     if (!app.renderTarget) return;
 
     // A sheet draws its cards' content before the frame begins: the
@@ -1454,7 +1479,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             break;
 
         case WM_SIZE:
-            if (app && app->d2dFactory) {
+            if (app && (app->dwriteFactory || app->d2dFactory || app->gdiFrame1Active)) {
                 sidePanelResizeEnd(*app, hwnd, true);
                 closeContextMenu(*app);  // its anchor belongs to the old viewport
                 liveCloseMenu(*app);
@@ -1536,15 +1561,19 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
                 // Recreate text formats and render target for new DPI
                 updateTextFormats(*app);
+                if (app->gdiFrame1Active && !app->renderTarget) {
+                    gdiFrame1Release(*app);
+                }
                 createRenderTarget(*app);
+                g_firstTargetMade = true;
                 InvalidateRect(hwnd, nullptr, FALSE);
             }
             return 0;
 
         case WM_PAINT: {
             PAINTSTRUCT ps;
-            BeginPaint(hwnd, &ps);
-            if (app) render(*app);
+            HDC hdc = BeginPaint(hwnd, &ps);
+            if (app) render(*app, hdc);
             EndPaint(hwnd, &ps);
             return 0;
         }
@@ -1880,14 +1909,23 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
 
         case WM_APP_GPU_READY:
-            // Driver is warm: swap the startup software render target for a
-            // hardware one. The recreated target's own device keeps the
-            // driver initialized, so the warm-up device can go.
-            if (app && !app->useHardwareRT) {
-                app->useHardwareRT = true;
-                createRenderTarget(*app);
-                app->layoutDirty = true;
-                InvalidateRect(hwnd, nullptr, FALSE);
+            // Driver is warm: swap the startup GDI/software path for a
+            // hardware Direct2D target. The recreated target's own device keeps
+            // the driver initialized, so the warm-up device can go.
+            if (app) {
+                const bool hwReady = (wParam != 0);
+                if (hwReady && !app->useHardwareRT) {
+                    app->useHardwareRT = true;
+                    gdiFrame1Release(*app);
+                    createRenderTarget(*app);
+                    g_firstTargetMade = true;
+                    app->layoutDirty = true;
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                } else if (!hwReady && !app->renderTarget) {
+                    // Hardware D3D11 unavailable: promote GDI Frame 1 to software D2D
+                    promoteToD2D(*app);
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                }
             }
             if (g_warmupDevice) {
                 g_warmupDevice->Release();
@@ -2116,8 +2154,6 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
     }
 
     SoftwareRenderWarmup softwareWarmup;
-    // Start WARP software warm-up immediately when this launch owns a window.
-    if (!forceRegister) softwareWarmup.start();
 
     // Skip compiling Midnight CSS in App's constructor; the real startup theme
     // is selected from savedSettings immediately below.
@@ -2128,8 +2164,25 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
     g_app = &app;
 
     // Load saved settings first so we can defer scanning custom user themes
-    // when the active theme is one of the built-ins.
+    // when the active theme is one of the built-ins, and decide whether Frame 1
+    // can paint via DirectWrite-to-GDI DIB (skipping d2d1.dll and WARP).
     Settings savedSettings = loadSettings();
+
+    const bool needsD2DFrame1 = forceRegister || quickNote || startInEditMode ||
+        showStatsArg || forceTabStripArg ||
+        savedSettings.openMode != OPEN_READING ||
+        savedSettings.tocPinned || savedSettings.browserPinned ||
+        !printPagesDir.empty() || !exportHtmlPath.empty() ||
+        !exportDocxPath.empty() || !exportPdfPath.empty() ||
+        (!inputFile.empty() && (isMermaidDocumentPath(inputFile) ||
+                                isPlantUmlDocumentPath(inputFile) ||
+                                isSheetPath(inputFile))) ||
+        (inputFile.empty() && !cascadeWindow && savedSettings.openInTabs &&
+         savedSettings.sessionTabs.size() > 1);
+    app.deferD2DInit = !needsD2DFrame1;
+    if (needsD2DFrame1 && !forceRegister) {
+        softwareWarmup.start();
+    }
 
     // A choice that is not certainly a built-in theme (themeChoiceIsBuiltin)
     // has the user's themes loaded before one is chosen
@@ -2531,13 +2584,20 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
     updateFileWriteTime(app);
     SetTimer(app.hwnd, TIMER_FILE_WATCH, 500, nullptr);
 
+    // If the parsed document requires Direct2D for Frame 1 (images, Mermaid,
+    // PlantUML), start WARP warm-up before ShowWindow so it overlaps.
+    if (!needsD2DFrame1 && app.root && (app.root->docFlags & DocFlagTracked) &&
+        (app.root->docFlags & (DocFlagImage | DocFlagPlantUml | DocFlagMermaid))) {
+        softwareWarmup.start();
+    }
+
     // Overlap viewport-first DirectWrite layout with the background WARP
     // warm-up whenever the document does not need renderTarget during layout.
     auto tryPreLayout = [&]() {
         if (!quickNote && !startInEditMode && !app.startPageShowing &&
             app.openMode == OPEN_READING && printPagesDir.empty() &&
             app.root && (app.root->docFlags & DocFlagTracked) &&
-            !(app.root->docFlags & (DocFlagImage | DocFlagPlantUml)) &&
+            !(app.root->docFlags & (DocFlagImage | DocFlagPlantUml | DocFlagMermaid)) &&
             app.pendingScrollRestore < 0.0f && !app.focusMermaidOnNextLayout &&
             app.width > 0 && app.height > 0) {
             app.lastViewportWidth = documentViewportWidth(app);
@@ -2575,17 +2635,23 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         tryPreLayout();
     }
 
-    // Create render target right before the first paint so document load and
-    // ShowWindow overlap with the background WARP warm-up.
-    auto rtStart = Clock::now();
-    softwareWarmup.wait();
-    if (!createRenderTarget(app)) {
-        MessageBoxW(nullptr, tr(app, "error.render_target_failed"),
-                   tr(app, "error.title"), MB_OK);
-        return 1;
+    // Use DirectWrite-to-GDI DIB for Frame 1 whenever the launch and visible
+    // viewport qualify (zero d2d1.dll / zero WARP wait). Otherwise fall back
+    // to creating the software Direct2D render target right before UpdateWindow.
+    const bool canUseGdiFirstFrame = !needsD2DFrame1 && gdiFrame1CanPaint(app);
+    if (canUseGdiFirstFrame) {
+        app.gdiFrame1Active = true;
+    } else {
+        auto rtStart = Clock::now();
+        softwareWarmup.wait();
+        if (!createRenderTarget(app)) {
+            MessageBoxW(nullptr, tr(app, "error.render_target_failed"),
+                       tr(app, "error.title"), MB_OK);
+            return 1;
+        }
+        app.metrics.renderTargetUs = usElapsed(rtStart);
+        g_firstTargetMade = true;
     }
-    app.metrics.renderTargetUs = usElapsed(rtStart);
-    g_firstTargetMade = true;
 
     // The file the launch was given, or the tab the session came back on,
     // goes to the view Markdown files open in (#322). Here, with the

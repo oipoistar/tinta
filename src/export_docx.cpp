@@ -268,7 +268,7 @@ struct RasterTarget {
     UINT width = 0, height = 0;
 
     bool open(App& app, float w, float h) {
-        if (!ensureWic(app) || !app.d2dFactory) return false;
+        if (!ensureWic(app) || !ensureD2D(app)) return false;
         width = (UINT)std::ceil(std::max(1.0f, w));
         height = (UINT)std::ceil(std::max(1.0f, h));
         if (width > 16000 || height > 16000) return false;

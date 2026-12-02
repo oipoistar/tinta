@@ -92,6 +92,7 @@ enum DocFlags : uint32_t {
     DocFlagCitation    = 1u << 8,
     DocFlagPlantUml    = 1u << 9,
     DocFlagMathInline  = 1u << 10,  // $...$: it may carry a \tag or a \label
+    DocFlagMermaid     = 1u << 11,  // ```mermaid fenced diagram
     DocFlagTracked     = 1u << 31,  // set by MarkdownParser when flags are populated
 };
 

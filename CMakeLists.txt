@@ -147,6 +147,7 @@ set(SOURCES
     src/signals.cpp
     src/tableedit.cpp
     src/d2d_init.cpp
+    src/gdi_frame1.cpp
     src/syntax.cpp
     src/syntax_extended.cpp
     src/utils.cpp
@@ -257,6 +258,7 @@ set(HEADERS
     include/settings.h
     include/keymap.h
     include/d2d_init.h
+    include/gdi_frame1.h
     include/syntax.h
     include/utils.h
     include/search.h
@@ -395,7 +397,8 @@ if(MSVC)
     target_link_libraries(tinta PRIVATE delayimp)
     target_link_options(tinta PRIVATE
         /DELAYLOAD:urlmon.dll /DELAYLOAD:winhttp.dll /DELAYLOAD:comdlg32.dll
-        /DELAYLOAD:d3d11.dll /DELAYLOAD:dbghelp.dll /DELAYLOAD:ws2_32.dll
+        /DELAYLOAD:d3d11.dll /DELAYLOAD:d2d1.dll /DELAYLOAD:dwrite.dll
+        /DELAYLOAD:dwmapi.dll /DELAYLOAD:dbghelp.dll /DELAYLOAD:ws2_32.dll
         /DELAYLOAD:cabinet.dll /DELAYLOAD:shlwapi.dll /DELAYLOAD:imm32.dll
         /DELAYLOAD:shell32.dll /DELAYLOAD:ole32.dll)
     if(TINTA_LTO)

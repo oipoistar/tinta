@@ -2460,7 +2460,7 @@ static IDWriteTextLayout* createDiagramTextLayout(
 static ID2D1PathGeometry* buildPolygonGeometry(
         App& app, const std::vector<mermaidext::Point>& points,
         float originX, float originY) {
-    if (points.size() < 3) return nullptr;
+    if (points.size() < 3 || !ensureD2D(app)) return nullptr;
     ID2D1PathGeometry* geometry = nullptr;
     if (FAILED(app.d2dFactory->CreatePathGeometry(&geometry)) || !geometry) {
         return nullptr;
@@ -2485,6 +2485,7 @@ static ID2D1PathGeometry* buildPolygonGeometry(
 
 static ID2D1PathGeometry* buildSliceGeometry(App& app, float radius,
                                              float a0, float a1) {
+    if (!ensureD2D(app)) return nullptr;
     // Local space: circle center at (radius, radius)
     ID2D1PathGeometry* geometry = nullptr;
     if (FAILED(app.d2dFactory->CreatePathGeometry(&geometry)) || !geometry) {
@@ -3727,7 +3728,7 @@ static void asyncImageWorker(HWND hwnd, UINT maxDimension,
 // render; <text> elements are not supported by D2D's SVG subset.
 static bool loadSvgBitmap(App& app, const std::wstring& path,
                           App::ImageEntry& entry) {
-    if (!app.d2dFactory || !ensureWic(app) || !app.renderTarget) return false;
+    if (!ensureD2D(app) || !ensureWic(app) || !app.renderTarget) return false;
     std::ifstream file(path, std::ios::binary);
     if (!file) return false;
     std::string bytes((std::istreambuf_iterator<char>(file)),

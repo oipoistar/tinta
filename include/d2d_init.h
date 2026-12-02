@@ -4,11 +4,19 @@
 #include "app.h"
 
 bool initD2D(App& app);
+// Lazily loads d2d1.dll and creates app.d2dFactory when startup deferred D2D
+// in favor of the DirectWrite-to-GDI Frame-1 fast path.
+bool ensureD2D(App& app);
 // Lazily initializes STA COM and WIC so text-only cold starts skip ole32/windowscodecs.
 bool ensureCom(App& app);
 bool ensureWic(App& app);
+// Decodes the embedded app icon (IDI_ICON1) into top-down premultiplied BGRA pixels
+// directly via GDI (no WIC, no Direct2D).
+bool decodeAppIconPixels(int size, std::vector<BYTE>& outPixels, int& outW, int& outH);
 // Decodes the embedded app icon (IDI_ICON1) directly via GDI without initializing WIC.
 ID2D1Bitmap* createAppIconBitmap(ID2D1RenderTarget* rt, int size);
+// Creates ClearType rendering parameters for `monitor` matching setMonitorText().
+IDWriteRenderingParams* createMonitorRenderingParams(App& app, HMONITOR monitor);
 void applyTheme(App& app, int themeIndex);
 // Tints the native title bar/border to the current theme (Windows 11;
 // Windows 10 falls back to the stock dark/light caption)

@@ -565,6 +565,13 @@ struct App {
     IWICImagingFactory* wicFactory = nullptr;
     // Cached system font collection (avoids repeated GetSystemFontCollection calls)
     IDWriteFontCollection* systemFontCollection = nullptr;
+    // When true during startup, initD2D initializes only DirectWrite and defers
+    // D2D1CreateFactory (and delay-loaded d2d1.dll) until ensureD2D() is needed.
+    bool deferD2DInit = false;
+    // DirectWrite-to-GDI DIB Frame-1 renderer state (active from first paint
+    // until GPU handoff or first D2D-only feature; released on shutdown).
+    bool gdiFrame1Active = false;
+    std::shared_ptr<void> gdiFrame1State;
     // When true during startup, updateOverlayFormats builds only folderBrowserFormat
     // eagerly and defers the remaining overlay/editor formats to ensureSecondaryFormats().
     bool deferSecondaryFormats = false;
@@ -2155,6 +2162,8 @@ struct App {
             linkPeekBitmap = nullptr;
         }
         clearLayoutCache();
+        gdiFrame1State.reset();
+        gdiFrame1Active = false;
         releaseOverlayFormats();
         releaseImageCache();
         if (wicFactory) { wicFactory->Release(); wicFactory = nullptr; }
