@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+- The start page and a document that is only text are on screen 8 to 16 ms sooner: the start page in 52 ms where it took 68, the README in 54 where it took 66. Their first frame is drawn without Direct2D, by DirectWrite into a bitmap that is copied to the window, and Direct2D takes over once the graphics driver is ready or at the first key or click. A document with a picture, a diagram or an emoji starts on Direct2D as before and opens as it did, a picture's about 3 ms later. (#345)
+
 ## [v4.1.4] - 2026-12-02
 
 Tinta is now even faster.

@@ -762,11 +762,6 @@ namespace {
 float captionButtonWidth(const App& app) { return dpi(app, 46.0f); }
 // Always-on-top pin, left of the caption buttons
 float pinButtonWidth(const App& app) { return dpi(app, 34.0f); }
-D2D1_RECT_F pinButtonRect(const App& app) {
-    float right = (float)app.width - captionButtonWidth(app) * 3.0f;
-    return D2D1::RectF(right - pinButtonWidth(app), 0.0f, right,
-                       chromeTopHeight(app));
-}
 
 struct StripMetrics {
     float height = 0.0f;
@@ -911,6 +906,12 @@ D2D1_RECT_F captionButtonRect(const App& app, int button) {
     float w = captionButtonWidth(app);
     float right = (float)app.width - w * (2 - button);
     return D2D1::RectF(right - w, 0.0f, right, chromeTopHeight(app));
+}
+
+D2D1_RECT_F pinButtonRect(const App& app) {
+    float right = (float)app.width - captionButtonWidth(app) * 3.0f;
+    return D2D1::RectF(right - pinButtonWidth(app), 0.0f, right,
+                       chromeTopHeight(app));
 }
 
 // Left edge of the caption controls: the pin and the window buttons

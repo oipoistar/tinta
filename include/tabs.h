@@ -54,6 +54,7 @@ void tabCycle(App& app, HWND hwnd, int direction);
 
 // Title-bar geometry shared by rendering and non-client hit testing
 D2D1_RECT_F captionButtonRect(const App& app, int button);  // 0 min 1 max 2 close
+D2D1_RECT_F pinButtonRect(const App& app);
 float captionIslandLeft(const App& app);
 D2D1_RECT_F titleDragRect(const App& app); // reserved empty space beside tab controls
 int captionHitTest(const App& app, float x, float y);       // 0 none, 1..3

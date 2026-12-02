@@ -68,13 +68,15 @@ void applyWindowChrome(App& app) {
 bool initD2D(App& app) {
     auto t0 = Clock::now();
 
-    HRESULT hr = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &app.d2dFactory);
-    if (FAILED(hr)) return false;
+    if (!app.deferD2DInit) {
+        HRESULT hr = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &app.d2dFactory);
+        if (FAILED(hr)) return false;
+    }
 
     app.metrics.d2dInitUs = usElapsed(t0);
     t0 = Clock::now();
 
-    hr = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,
+    HRESULT hr = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,
         __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(&app.dwriteFactory));
     if (app.dwriteFactory) {
         app.dwriteFactory->CreateTextAnalyzer(&app.textAnalyzer);
@@ -86,6 +88,14 @@ bool initD2D(App& app) {
     // COM and WIC initialize lazily in ensureWic() on the first real image,
     // export, or print operation so text-only cold starts skip ole32/WIC.
     return true;
+}
+
+bool ensureD2D(App& app) {
+    if (app.d2dFactory) return true;
+    auto t0 = Clock::now();
+    HRESULT hr = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &app.d2dFactory);
+    app.metrics.d2dInitUs += usElapsed(t0);
+    return SUCCEEDED(hr) && app.d2dFactory != nullptr;
 }
 
 bool ensureCom(App& app) {
@@ -106,13 +116,15 @@ bool ensureWic(App& app) {
     return SUCCEEDED(hr) && app.wicFactory != nullptr;
 }
 
-ID2D1Bitmap* createAppIconBitmap(ID2D1RenderTarget* rt, int size) {
-    if (!rt || size <= 0) return nullptr;
+bool decodeAppIconPixels(int size, std::vector<BYTE>& outPixels, int& outW, int& outH) {
+    outPixels.clear();
+    outW = outH = 0;
+    if (size <= 0) return false;
     HICON icon = (HICON)LoadImageW(GetModuleHandleW(nullptr), L"IDI_ICON1",
                                    IMAGE_ICON, size, size, 0);
-    if (!icon) return nullptr;
+    if (!icon) return false;
 
-    ID2D1Bitmap* bitmap = nullptr;
+    bool ok = false;
     ICONINFO ii{};
     if (GetIconInfo(icon, &ii)) {
         BITMAP bm{};
@@ -136,7 +148,7 @@ ID2D1Bitmap* createAppIconBitmap(ID2D1RenderTarget* rt, int size) {
                     if (pixels[i] != 0) { hasAlpha = true; break; }
                 }
                 if (hasAlpha) {
-                    // Premultiply straight BGRA into PBGRA for Direct2D
+                    // Premultiply straight BGRA into PBGRA
                     for (size_t i = 0; i + 3 < pixels.size(); i += 4) {
                         const UINT a = pixels[i + 3];
                         pixels[i + 0] = (BYTE)((pixels[i + 0] * a + 127) / 255);
@@ -156,11 +168,10 @@ ID2D1Bitmap* createAppIconBitmap(ID2D1RenderTarget* rt, int size) {
                         }
                     }
                 }
-                const D2D1_BITMAP_PROPERTIES props = D2D1::BitmapProperties(
-                    D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,
-                                      D2D1_ALPHA_MODE_PREMULTIPLIED));
-                rt->CreateBitmap(D2D1::SizeU((UINT32)w, (UINT32)h),
-                                 pixels.data(), (UINT32)(w * 4), props, &bitmap);
+                outPixels = std::move(pixels);
+                outW = w;
+                outH = h;
+                ok = true;
             }
             if (hdc) ReleaseDC(nullptr, hdc);
         }
@@ -168,6 +179,20 @@ ID2D1Bitmap* createAppIconBitmap(ID2D1RenderTarget* rt, int size) {
         if (ii.hbmMask) DeleteObject(ii.hbmMask);
     }
     DestroyIcon(icon);
+    return ok;
+}
+
+ID2D1Bitmap* createAppIconBitmap(ID2D1RenderTarget* rt, int size) {
+    if (!rt || size <= 0) return nullptr;
+    std::vector<BYTE> pixels;
+    int w = 0, h = 0;
+    if (!decodeAppIconPixels(size, pixels, w, h)) return nullptr;
+    ID2D1Bitmap* bitmap = nullptr;
+    const D2D1_BITMAP_PROPERTIES props = D2D1::BitmapProperties(
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,
+                          D2D1_ALPHA_MODE_PREMULTIPLIED));
+    rt->CreateBitmap(D2D1::SizeU((UINT32)w, (UINT32)h),
+                     pixels.data(), (UINT32)(w * 4), props, &bitmap);
     return bitmap;
 }
 
@@ -938,7 +963,37 @@ bool setMonitorText(App& app, HMONITOR monitor) {
 }
 }  // namespace
 
+IDWriteRenderingParams* createMonitorRenderingParams(App& app, HMONITOR monitor) {
+    if (!app.dwriteFactory) return nullptr;
+    IDWriteRenderingParams* base = nullptr;
+    if (!monitor || FAILED(g_monitorText.paramsOf(app.dwriteFactory, monitor, &base)) || !base) {
+        base = nullptr;
+        app.dwriteFactory->CreateRenderingParams(&base);  // the primary monitor's
+    }
+    if (!base) return nullptr;
+    const float gamma = base->GetGamma();
+    const float contrast = base->GetEnhancedContrast();
+    const int geometry = (int)base->GetPixelGeometry();
+    base->Release();
+
+    IDWriteRenderingParams* params = nullptr;
+    app.dwriteFactory->CreateCustomRenderingParams(
+        gamma, contrast,
+        1.0f,  // ClearType level
+        (DWRITE_PIXEL_GEOMETRY)geometry,
+        DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC,
+        &params);
+    if (params) {
+        app.textMonitor = monitor;
+        app.textGamma = gamma;
+        app.textContrast = contrast;
+        app.textPixelGeometry = geometry;
+    }
+    return params;
+}
+
 bool createRenderTarget(App& app) {
+    if (!ensureD2D(app)) return false;
     // Layout and the lightbox now retain their own image references. Drop
     // every old-target drawing before recreating device resources (#220).
     // On initial target creation, preserve a pre-built target-independent
