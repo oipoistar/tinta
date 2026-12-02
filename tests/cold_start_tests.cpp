@@ -665,9 +665,11 @@ void gdiFrame1Path(const fs::path& dir) {
           "Start Page GDI Frame 1 exports a non-empty PNG");
 
     // 2. Plain Markdown reading document renders via GDI Frame 1 without D2D
+    // (no emoji in it: a frame with a glyph in colour is left to Direct2D,
+    // see first_frame_tests.cpp)
     const std::string docMd =
         "# Heading One\n\n"
-        "A paragraph with **bold**, *italic*, `inline code`, ~~strike~~, and emoji 😀.\n\n"
+        "A paragraph with **bold**, *italic*, `inline code` and ~~strike~~.\n\n"
         "> A callout quote with a [link](https://example.com).\n\n"
         "- First bullet\n- [x] Checked task\n\n"
         "| Col A | Col B |\n|---|---|\n| 1 | 2 |\n\n"

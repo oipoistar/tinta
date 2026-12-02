@@ -90,6 +90,11 @@ struct GdiFrame1Surface {
     int stridePx = 0;
     bool topDown = true;
     bool dirtyGdi = false;
+    // The document's text holds a glyph in colour. Direct2D paints an emoji
+    // from the font's gradients where it has them and this path only from
+    // its flat layers, so such a frame is left to Direct2D: the picture must
+    // not change when Direct2D takes over
+    bool sawColorGlyphs = false;
 
     void flushGdi() {
         if (dirtyGdi) {
@@ -601,26 +606,12 @@ public:
                 baselineOriginX, baselineOriginY, glyphRun, glyphRunDescription,
                 measuringMode, nullptr, 0, &layers);
             if (SUCCEEDED(hr) && layers) {
-                BOOL hasRun = FALSE;
-                while (SUCCEEDED(layers->MoveNext(&hasRun)) && hasRun) {
-                    DWRITE_COLOR_GLYPH_RUN const* layer = nullptr;
-                    if (FAILED(layers->GetCurrentRun(&layer)) || !layer) continue;
-                    COLORREF cr = defaultRef;
-                    if (layer->paletteIndex != 0xFFFF) {
-                        const D2D1_COLOR_F lc = D2D1::ColorF(
-                            layer->runColor.r, layer->runColor.g,
-                            layer->runColor.b, layer->runColor.a * color_.a);
-                        cr = surface_.resolveTextColorRef(
-                            lc, layer->baselineOriginX,
-                            layer->baselineOriginY - layer->glyphRun.fontEmSize * 0.35f, bgHint_);
-                    }
-                    surface_.rt->DrawGlyphRun(
-                        layer->baselineOriginX, layer->baselineOriginY, measuringMode,
-                        &layer->glyphRun, surface_.renderParams, cr, nullptr);
-                    surface_.dirtyGdi = true;
-                }
+                // A run in colour: the frame is Direct2D's (see sawColorGlyphs).
+                // The failure ends this layout's drawing; the caller gives
+                // the frame up
                 layers->Release();
-                return S_OK;
+                surface_.sawColorGlyphs = true;
+                return E_ABORT;
             }
             if (layers) layers->Release();
         }
@@ -1315,7 +1306,12 @@ void renderTablessStripGdi(App& app, GdiFrame1Surface& surf) {
         surf.drawLine(cx - bw - dpi(app, 2.0f), cy + bh - 1.0f,
                       cx + bw + dpi(app, 2.0f), cy + bh - 1.0f, pin, dpi(app, 1.2f));
         surf.drawLine(cx, cy + bh - 1.0f,
-                      cx, cy + bh + dpi(app, 4.0f), pin, dpi(app, 1.1f));
+                      cx, cy + bh + dpi(app, 4.0f), pin, dpi(app, 1.2f));
+        // The pin is clicked by its box, as the strip's own drawing leaves it
+        App::TabHit pinHit;
+        pinHit.rect = r;
+        pinHit.index = -4;
+        app.tabHits.push_back(pinHit);
     }
 }
 
@@ -1378,6 +1374,21 @@ bool gdiFrame1CanPaint(const App& app) {
     if (tabStripVisible(app) || documentViewportX(app) > 0.0f) return false;
 
     if (!startPageActive(app)) {
+        // Emoji are Direct2D's to draw (see sawColorGlyphs). A document with
+        // a sign of one in its source goes there from the start, with the
+        // renderer warmed up beside the launch, and none of this painter's
+        // work is thrown away; one that shows a glyph in colour with no such
+        // sign is given up while it is painted
+        if (app.root && (app.root->docFlags & DocFlagTracked) && (app.root->docFlags & DocFlagColorGlyph)) {
+            return false;
+        }
+        // A document with a diagram is Direct2D's too, wherever the diagram
+        // stands: it is laid out before the window shows (as in v4.1.4), so
+        // the rule below, for layouts still to be made, would let it through
+        // with its diagram out of view, and this painter draws no diagrams
+        if (app.root && (app.root->docFlags & DocFlagTracked) && (app.root->docFlags & DocFlagMermaid)) {
+            return false;
+        }
         if (app.layoutDirty && app.root && (app.root->docFlags & DocFlagTracked) &&
             (app.root->docFlags & (DocFlagImage | DocFlagPlantUml | DocFlagMermaid))) {
             return false;
@@ -1529,6 +1540,11 @@ bool gdiFrame1Render(App& app, HDC paintDc) {
             drawTextLayoutGdi(*surf, run.layout,
                               run.pos.x - app.scrollX, run.pos.y - app.scrollY,
                               run.color, pageBg, true);
+            if (surf->sawColorGlyphs) {
+                // Nothing of this frame was shown yet: Direct2D draws it whole
+                surf->sawColorGlyphs = false;
+                return false;
+            }
             app.drawCalls++;
         }
         restFarTextLayouts(app);
@@ -1613,6 +1629,44 @@ bool gdiFrame1SavePng(App& app, const std::filesystem::path& path) {
            SUCCEEDED(out->WritePixels(h, stride, (UINT)opaque.size(), opaque.data())) &&
            SUCCEEDED(out->Commit()) &&
            SUCCEEDED(encoder->Commit());
+}
+
+bool gdiFrame1Pixels(App& app, std::vector<uint32_t>& out, int& width, int& height) {
+    auto surf = std::static_pointer_cast<GdiFrame1Surface>(app.gdiFrame1State);
+    out.clear();
+    width = height = 0;
+    if (!surf || !surf->bits || surf->width <= 0 || surf->height <= 0) return false;
+    surf->flushGdi();
+    width = surf->width;
+    height = surf->height;
+    out.resize((size_t)width * (size_t)height);
+    for (int y = 0; y < height; ++y) {
+        const uint32_t* row = surf->rowPtr(y);
+        for (int x = 0; x < width; ++x) out[(size_t)y * (size_t)width + (size_t)x] = row[x] & 0x00FFFFFFu;
+    }
+    return true;
+}
+
+bool gdiFrame1EndsOn(UINT message) {
+    switch (message) {
+        case WM_KEYDOWN:
+        case WM_SYSKEYDOWN:
+        case WM_CHAR:
+        case WM_LBUTTONDOWN:
+        case WM_LBUTTONDBLCLK:
+        case WM_RBUTTONDOWN:
+        case WM_MBUTTONDOWN:
+        case WM_XBUTTONDOWN:
+        case WM_POINTERDOWN:
+        case WM_TOUCH:
+        case WM_GESTURE:
+        case WM_COMMAND:
+        case WM_DROPFILES:
+        case WM_COPYDATA:
+            return true;
+        default:
+            return false;
+    }
 }
 
 void gdiFrame1Release(App& app) {

@@ -1669,8 +1669,8 @@ static bool isEmojiNameChar(char c) {
 }
 
 // Replaces :shortcode: with its emoji, in place, in every Text node
-// outside code
-static void splitEmojiShortcodes(const ElementPtr& parent) {
+// outside code. `replaced` is set when one was
+static void splitEmojiShortcodes(const ElementPtr& parent, bool& replaced) {
     if (parent->type == ElementType::Code ||
         parent->type == ElementType::CodeBlock ||
         parent->type == ElementType::MermaidDiagram) {
@@ -1678,7 +1678,7 @@ static void splitEmojiShortcodes(const ElementPtr& parent) {
     }
     for (auto& child : parent->children) {
         if (child->type != ElementType::Text) {
-            splitEmojiShortcodes(child);
+            splitEmojiShortcodes(child, replaced);
             continue;
         }
         std::string& text = child->text;
@@ -1698,6 +1698,7 @@ static void splitEmojiShortcodes(const ElementPtr& parent) {
             if (emoji) {
                 text.replace(pos, end - pos + 1, emoji);
                 pos += strlen(emoji);
+                replaced = true;
             } else {
                 // The closing colon may open the next shortcode
                 pos = end;
@@ -2034,6 +2035,12 @@ struct RawSyntaxHints {
     bool hasAt = false;         // '@'
     bool hasDotAlpha = false;   // '.' followed by ASCII letter (potential file ref)
     bool hasColon = false;      // ':'
+    // An emoji or a sign the system's fonts are likely to draw in colour
+    // (DocFlagColorGlyph): U+1F000 and up, U+2300 to U+23FF, U+2600 to
+    // U+27BF, U+2B00 to U+2B7F, the emoji variation selector, a numbered
+    // character reference, an alert's [!NAME]. (A :shortcode: is one once
+    // it is replaced; the parse sets the flag for it then.)
+    bool mayHoldColor = false;
 };
 
 static RawSyntaxHints scanRawSyntaxHints(const std::string& markdown) {
@@ -2052,6 +2059,8 @@ static RawSyntaxHints scanRawSyntaxHints(const std::string& markdown) {
                 // "[[", and the two that read as it once md4c is through:
                 // an escaped second bracket and a tag that leaves no element
                 if (i + 1 < n && (p[i + 1] == '[' || p[i + 1] == '\\' || p[i + 1] == '<')) h.hasWiki = true;
+                // > [!TIP]: an alert has a sign before its title
+                if (i + 2 < n && p[i + 1] == '!' && std::isalpha(static_cast<unsigned char>(p[i + 2]))) h.mayHoldColor = true;
                 break;
             case '@':
                 h.hasAt = true;
@@ -2064,10 +2073,32 @@ static RawSyntaxHints scanRawSyntaxHints(const std::string& markdown) {
                 // above once an HTML block's text is decoded
                 if (i + 1 < n && p[i + 1] == '#') {
                     h.hasInlineExt = h.hasWiki = h.hasAt = h.hasDotAlpha = h.hasColon = true;
+                    h.mayHoldColor = true;
                 }
                 break;
             case ':':
                 h.hasColon = true;
+                break;
+            case 0xF0:
+                // U+1F000 to U+1FFFF: emoji and their kin
+                if (i + 1 < n && static_cast<unsigned char>(p[i + 1]) == 0x9F) h.mayHoldColor = true;
+                break;
+            case 0xE2: {
+                // U+2300 to U+23FF (watch, hourglass, play and stop), U+2600
+                // to U+27BF (signs and dingbats), U+2B00 to U+2B7F (stars,
+                // arrows): fonts draw many of these in colour
+                const unsigned char next = i + 1 < n ? static_cast<unsigned char>(p[i + 1]) : 0;
+                if ((next >= 0x8C && next <= 0x8F) || (next >= 0x98 && next <= 0x9E) || next == 0xAC || next == 0xAD) {
+                    h.mayHoldColor = true;
+                }
+                break;
+            }
+            case 0xEF:
+                // U+FE0F: asks for the emoji form of the character before it
+                if (i + 2 < n && static_cast<unsigned char>(p[i + 1]) == 0xB8 &&
+                    static_cast<unsigned char>(p[i + 2]) == 0x8F) {
+                    h.mayHoldColor = true;
+                }
                 break;
             default:
                 break;
@@ -2127,12 +2158,19 @@ static ParseResult parseCore(const std::string& markdown, FootnoteData* notes,
 
     ctx.flushText();
     const RawSyntaxHints hints = scanRawSyntaxHints(markdown);
+    if (hints.mayHoldColor) ctx.root->docFlags |= DocFlagColorGlyph;
     if (hints.hasInlineExt || ctx.escapedSigns) splitInlineExtensions(ctx.root);
     if (ctx.escapedSigns) restoreEscapedSigns(ctx.root);
     if (hints.hasWiki) splitWikiLinks(ctx.root);
     if (citations && hints.hasAt) splitCitations(ctx.root, citations, ctx.root->docFlags);
     if (hints.hasDotAlpha) splitFileRefs(ctx.root);
-    if (hints.hasColon) splitEmojiShortcodes(ctx.root);
+    if (hints.hasColon) {
+        // A shortcode that became an emoji is a glyph in colour as much as
+        // one written out; one inside code stays the text it is
+        bool replaced = false;
+        splitEmojiShortcodes(ctx.root, replaced);
+        if (replaced) ctx.root->docFlags |= DocFlagColorGlyph;
+    }
     if (ctx.root->docFlags & (DocFlagBlockQuote | DocFlagHtmlBlock)) detectGitHubAlerts(ctx.root);
     if (ctx.root->docFlags & (DocFlagHeading | DocFlagTable | DocFlagImage | DocFlagMathDisplay | DocFlagHtmlBlock)) {
         attachCaptions(ctx.root, ctx.root->docFlags);

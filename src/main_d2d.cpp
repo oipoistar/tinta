@@ -1271,6 +1271,14 @@ static void updateCheckWorker(HWND hwnd) {
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     App* app = g_app;
 
+    // The first frame painted without Direct2D is for looking at. A key, a
+    // click or a file handed over runs commands that expect Direct2D's
+    // target, so the first of them brings it (#345): Ctrl+P did nothing
+    // until the GPU was ready
+    if (app && app->gdiFrame1Active && !app->renderTarget && gdiFrame1EndsOn(msg)) {
+        if (promoteToD2D(*app)) InvalidateRect(hwnd, nullptr, FALSE);
+    }
+
     // Middle-click autoscroll takes the pointer and every click while it
     // is on (#331)
     if (app && autoScrollMessage(*app, hwnd, msg, wParam, lParam)) return 0;
@@ -2154,6 +2162,13 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
     }
 
     SoftwareRenderWarmup softwareWarmup;
+    // The software renderer is warmed up beside everything that follows, for
+    // every launch that owns a window. A first frame painted without
+    // Direct2D does not wait for it. One that needs Direct2D after all (a
+    // picture, a diagram, an emoji in view) finds it ready, as it did before
+    // there was another painter: started only once the file was read, it made
+    // such a file open 10 to 14 ms later than v4.1.4 did (#345)
+    if (!forceRegister) softwareWarmup.start();
 
     // Skip compiling Midnight CSS in App's constructor; the real startup theme
     // is selected from savedSettings immediately below.
@@ -2180,9 +2195,6 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         (inputFile.empty() && !cascadeWindow && savedSettings.openInTabs &&
          savedSettings.sessionTabs.size() > 1);
     app.deferD2DInit = !needsD2DFrame1;
-    if (needsD2DFrame1 && !forceRegister) {
-        softwareWarmup.start();
-    }
 
     // A choice that is not certainly a built-in theme (themeChoiceIsBuiltin)
     // has the user's themes loaded before one is chosen
@@ -2584,20 +2596,17 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
     updateFileWriteTime(app);
     SetTimer(app.hwnd, TIMER_FILE_WATCH, 500, nullptr);
 
-    // If the parsed document requires Direct2D for Frame 1 (images, Mermaid,
-    // PlantUML), start WARP warm-up before ShowWindow so it overlaps.
-    if (!needsD2DFrame1 && app.root && (app.root->docFlags & DocFlagTracked) &&
-        (app.root->docFlags & (DocFlagImage | DocFlagPlantUml | DocFlagMermaid))) {
-        softwareWarmup.start();
-    }
-
     // Overlap viewport-first DirectWrite layout with the background WARP
     // warm-up whenever the document does not need renderTarget during layout.
     auto tryPreLayout = [&]() {
         if (!quickNote && !startInEditMode && !app.startPageShowing &&
             app.openMode == OPEN_READING && printPagesDir.empty() &&
             app.root && (app.root->docFlags & DocFlagTracked) &&
-            !(app.root->docFlags & (DocFlagImage | DocFlagPlantUml | DocFlagMermaid)) &&
+            // A picture needs the target to be laid out and PlantUML makes a
+            // picture. A Mermaid diagram needs only the factory, which its
+            // layout brings (ensureD2D): it is laid out here as it was in
+            // v4.1.4, beside the renderer's warm-up
+            !(app.root->docFlags & (DocFlagImage | DocFlagPlantUml)) &&
             app.pendingScrollRestore < 0.0f && !app.focusMermaidOnNextLayout &&
             app.width > 0 && app.height > 0) {
             app.lastViewportWidth = documentViewportWidth(app);

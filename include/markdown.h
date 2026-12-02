@@ -93,6 +93,12 @@ enum DocFlags : uint32_t {
     DocFlagPlantUml    = 1u << 9,
     DocFlagMathInline  = 1u << 10,  // $...$: it may carry a \tag or a \label
     DocFlagMermaid     = 1u << 11,  // ```mermaid fenced diagram
+    // The text may hold a glyph the fonts draw in colour: an emoji, written
+    // out, as a :shortcode: or as a character reference, or an alert's sign.
+    // Such a document's first frame is Direct2D's (gdi_frame1.h). A sign for
+    // it in the source, not a reading of the fonts: it may be set for text
+    // that turns out to have no colour in it.
+    DocFlagColorGlyph  = 1u << 12,
     DocFlagTracked     = 1u << 31,  // set by MarkdownParser when flags are populated
 };
 
