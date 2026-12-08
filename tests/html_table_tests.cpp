@@ -187,7 +187,7 @@ void theTree(App& app) {
     expect(app, "<table><tr><td>H<sub>2</sub>O <i>it</i></td><td><b>open\n<td>next</table>\n",
            "HtmlBlock[table[tr[td['H' Subscript['2'] 'O ' Emphasis['it']] td[Strong['open']] td['next']]]]");
     expect(app, "<table><tr><td>5 &lt; 7 &amp;&amp; a&nbsp;b &#8364; &#x2713; &quot;q&quot; &apos; &copy; & x</td></tr></table>\n",
-           "HtmlBlock[table[tr[td['5 < 7 && a\xC2\xA0" "b \xE2\x82\xAC \xE2\x9C\x93 \"q\" ' &copy; & x']]]]");
+           "HtmlBlock[table[tr[td['5 < 7 && a\xC2\xA0" "b \xE2\x82\xAC \xE2\x9C\x93 \"q\" ' \xC2\xA9 & x']]]]");
     // Blocks inside a cell are lines of it; a list's items are marked
     expect(app, "<table><tr><td><p>a</p><p>b</p><ul><li>one</li><li>two</li></ul><ol><li>x</li></ol></td></tr></table>\n",
            "HtmlBlock[table[tr[td['a' br 'b' br '" + bullet + "' 'one' br '" + bullet + "' 'two' br '1. ' 'x']]]]");
