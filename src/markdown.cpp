@@ -2,6 +2,9 @@
 #include "footnotes.h"
 #include <cstdint>
 #include <md4c.h>
+extern "C" {
+#include <entity.h>
+}
 #include <fstream>
 #include <sstream>
 #include <chrono>
@@ -735,6 +738,61 @@ static char escapedSignStandIn(char sign) {
     return sign == '~' ? '\x02' : sign == '=' ? '\x03' : sign == '^' ? '\x04' : '\0';
 }
 
+static void appendUtf8(std::string& out, uint32_t code) {
+    if (code < 0x80) {
+        out += (char)code;
+    } else if (code < 0x800) {
+        out += (char)(0xC0 | (code >> 6));
+        out += (char)(0x80 | (code & 0x3F));
+    } else if (code < 0x10000) {
+        out += (char)(0xE0 | (code >> 12));
+        out += (char)(0x80 | ((code >> 6) & 0x3F));
+        out += (char)(0x80 | (code & 0x3F));
+    } else {
+        out += (char)(0xF0 | (code >> 18));
+        out += (char)(0x80 | ((code >> 12) & 0x3F));
+        out += (char)(0x80 | ((code >> 6) & 0x3F));
+        out += (char)(0x80 | (code & 0x3F));
+    }
+}
+
+// A character reference, written with its & and ;, as the text it stands
+// for: any of HTML's named ones (&emsp; &copy; &rarr; ...) or a number,
+// &#8195; or &#x2003;. A number naming no character (0, a surrogate, past
+// U+10FFFF) is U+FFFD, as in CommonMark. False for a name HTML does not
+// have, which then stays as written (#352)
+static bool decodeCharRef(const char* ref, size_t size, std::string& out) {
+    if (size < 4 || ref[0] != '&' || ref[size - 1] != ';') return false;
+    if (ref[1] == '#') {
+        const bool hex = ref[2] == 'x' || ref[2] == 'X';
+        size_t i = hex ? 3 : 2;
+        if (i >= size - 1) return false;
+        uint32_t code = 0;
+        for (; i < size - 1; i++) {
+            const char c = ref[i];
+            uint32_t digit;
+            if (c >= '0' && c <= '9') digit = c - '0';
+            else if (hex && c >= 'a' && c <= 'f') digit = c - 'a' + 10;
+            else if (hex && c >= 'A' && c <= 'F') digit = c - 'A' + 10;
+            else return false;
+            code = code * (hex ? 16 : 10) + digit;
+            if (code > 0x10FFFF) code = 0x110000;  // stays out of range, never wraps
+        }
+        // Control characters other than tab and line ends are U+FFFD too:
+        // Tinta's own stand-ins are among them
+        if (code == 0 || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF) ||
+            (code < 0x20 && code != '\t' && code != '\n' && code != '\r'))
+            code = 0xFFFD;
+        appendUtf8(out, code);
+        return true;
+    }
+    const ENTITY* entity = entity_lookup(ref, size);
+    if (!entity) return false;
+    appendUtf8(out, entity->codepoints[0]);
+    if (entity->codepoints[1]) appendUtf8(out, entity->codepoints[1]);
+    return true;
+}
+
 static int textCallback(MD_TEXTTYPE type, const MD_CHAR* text, MD_SIZE size, void* userdata) {
     auto* ctx = static_cast<ParserContext*>(userdata);
 
@@ -823,20 +881,25 @@ static int textCallback(MD_TEXTTYPE type, const MD_CHAR* text, MD_SIZE size, voi
             break;
 
         case MD_TEXT_ENTITY:
-            // Convert HTML entities
-            if (size == 4 && strncmp(text, "&lt;", 4) == 0) {
-                ctx->addText("<", 1);
-            } else if (size == 4 && strncmp(text, "&gt;", 4) == 0) {
-                ctx->addText(">", 1);
-            } else if (size == 5 && strncmp(text, "&amp;", 5) == 0) {
-                ctx->addText("&", 1);
-            } else if (size == 6 && strncmp(text, "&quot;", 6) == 0) {
-                ctx->addText("\"", 1);
-            } else if (size == 6 && strncmp(text, "&nbsp;", 6) == 0) {
+            // A character reference as the character: &emsp; &copy; &#8195;
+            // (#352). &nbsp; stays the plain space it has always been here
+            if (size == 6 && strncmp(text, "&nbsp;", 6) == 0) {
                 ctx->addText(" ", 1);
             } else {
-                // Pass through unknown entities
-                ctx->addText(text, size);
+                std::string decoded;
+                if (decodeCharRef(text, size, decoded)) {
+                    // A ~, = or ^ written as a number is text, like an
+                    // escaped one: &#61;&#61;x&#61;&#61; marks nothing
+                    if (decoded.size() == 1) {
+                        if (char standIn = escapedSignStandIn(decoded[0])) {
+                            decoded[0] = standIn;
+                            ctx->escapedSigns = true;
+                        }
+                    }
+                    ctx->addText(decoded.data(), (MD_SIZE)decoded.size());
+                } else {
+                    ctx->addText(text, size);  // a name HTML does not have
+                }
             }
             break;
 
@@ -2469,48 +2532,26 @@ static void collapseSpace(std::string& text) {
     text.resize(out);
 }
 
-// The character references a table of keys is written with: &lt; &gt;
-// &amp; &quot; &apos; &nbsp; and the numbered ones. Any other stays as
-// written, as in Markdown text.
+// The character references raw HTML and a table of keys are written with:
+// any named one (&lt; &emsp; &copy; ...) or a number, as in Markdown text,
+// with &nbsp; a no-break space. A name HTML does not have stays as written.
 static void decodeEntities(std::string& text) {
     size_t amp = text.find('&');
     if (amp == std::string::npos) return;
-    static const struct { const char* name; const char* text; } kNamed[] = {
-        {"lt", "<"}, {"gt", ">"}, {"amp", "&"}, {"quot", "\""}, {"apos", "'"}, {"nbsp", "\xC2\xA0"}};
     std::string out;
     out.reserve(text.size());
     size_t pos = 0;
     for (; amp != std::string::npos; amp = text.find('&', pos)) {
         out.append(text, pos, amp - pos);
         pos = amp;
+        // The longest name HTML has is &CounterClockwiseContourIntegral;
         const size_t end = text.find(';', amp);
         std::string decoded;
-        if (end != std::string::npos && end - amp >= 3 && end - amp <= 9) {
-            const std::string name = text.substr(amp + 1, end - amp - 1);
-            if (name[0] == '#') {
-                const bool hex = name.size() > 2 && (name[1] == 'x' || name[1] == 'X');
-                char* stop = nullptr;
-                const unsigned long code = strtoul(name.c_str() + (hex ? 2 : 1), &stop, hex ? 16 : 10);
-                if (stop && !*stop && code >= 0x20 && code <= 0x10FFFF && (code < 0xD800 || code > 0xDFFF)) {
-                    if (code < 0x80) {
-                        decoded += (char)code;
-                    } else if (code < 0x800) {
-                        decoded += (char)(0xC0 | (code >> 6));
-                        decoded += (char)(0x80 | (code & 0x3F));
-                    } else if (code < 0x10000) {
-                        decoded += (char)(0xE0 | (code >> 12));
-                        decoded += (char)(0x80 | ((code >> 6) & 0x3F));
-                        decoded += (char)(0x80 | (code & 0x3F));
-                    } else {
-                        decoded += (char)(0xF0 | (code >> 18));
-                        decoded += (char)(0x80 | ((code >> 12) & 0x3F));
-                        decoded += (char)(0x80 | ((code >> 6) & 0x3F));
-                        decoded += (char)(0x80 | (code & 0x3F));
-                    }
-                }
+        if (end != std::string::npos && end - amp >= 3 && end - amp <= 40) {
+            if (text.compare(amp, end + 1 - amp, "&nbsp;") == 0) {
+                decoded = "\xC2\xA0";
             } else {
-                for (const auto& named : kNamed)
-                    if (name == named.name) decoded = named.text;
+                decodeCharRef(text.data() + amp, end + 1 - amp, decoded);
             }
         }
         if (decoded.empty()) {

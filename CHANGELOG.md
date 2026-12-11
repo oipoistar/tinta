@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Fixed
+- An HTML character reference is the character it stands for. Only `&lt;` `&gt;` `&amp;` `&quot;` and `&nbsp;` were read: `&emsp;`, `&copy;`, `&mdash;`, `&rarr;` and every number (`&#8195;`, `&#x2003;`) stood in the page as written. All of HTML's names are now read, in Markdown text and in raw HTML alike, so a table of contents can be indented with `&emsp;`. A name HTML does not have, inline code and a fenced block stay as written, and a `~`, `=` or `^` written as a number marks nothing. Reported and contributed by @tferi99 (#352)
+
 ### Changed
 - The start page and a document that is only text are on screen 8 to 16 ms sooner: the start page in 52 ms where it took 68, the README in 54 where it took 66. Their first frame is drawn without Direct2D, by DirectWrite into a bitmap that is copied to the window, and Direct2D takes over once the graphics driver is ready or at the first key or click. A document with a picture, a diagram or an emoji starts on Direct2D as before and opens as it did, a picture's about 3 ms later. (#345)
 
