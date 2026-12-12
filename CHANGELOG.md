@@ -1,6 +1,8 @@
 # Changelog
 
-## [Unreleased]
+## [v4.2.0] - 2026-12-12
+
+Read without accidental edits, find files by name and keep list numbers when you copy.
 
 ### Added
 - Open a file with `tinta --read-only notes.md` in its own reading window. You can search, copy and print without changing the document, even if files normally open in the editor. Requested by @milnak (#346)
@@ -10,7 +12,7 @@
 
 ### Fixed
 - Copying a numbered list as plain text keeps the numbers shown on the page, even when every item was written with the same number. Reported by @a86022 (#350)
-- An HTML character reference is the character it stands for. Only `&lt;` `&gt;` `&amp;` `&quot;` and `&nbsp;` were read: `&emsp;`, `&copy;`, `&mdash;`, `&rarr;` and every number (`&#8195;`, `&#x2003;`) stood in the page as written. All of HTML's names are now read, in Markdown text and in raw HTML alike, so a table of contents can be indented with `&emsp;`. A name HTML does not have, inline code and a fenced block stay as written, and a `~`, `=` or `^` written as a number marks nothing. Reported and contributed by @tferi99 (#352)
+- An HTML character reference is the character it stands for. Only `&lt;` `&gt;` `&amp;` `&quot;` and `&nbsp;` were read: `&emsp;`, `&copy;`, `&mdash;`, `&rarr;` and every number (`&#8195;`, `&#x2003;`) stood in the page as written. All of HTML's names are now read, in Markdown text and in raw HTML alike, so a table of contents can be indented with `&emsp;`. A name HTML does not have, inline code and a fenced block stay as written, and a `~`, `=` or `^` written as a number marks nothing. Reported and fixed by @tferi99 (#352, #354)
 
 ### Changed
 - The start page and a document that is only text are on screen 8 to 16 ms sooner: the start page in 52 ms where it took 68, the README in 54 where it took 66. Their first frame is drawn without Direct2D, by DirectWrite into a bitmap that is copied to the window, and Direct2D takes over once the graphics driver is ready or at the first key or click. A document with a picture, a diagram or an emoji starts on Direct2D as before and opens as it did, a picture's about 3 ms later. (#345)

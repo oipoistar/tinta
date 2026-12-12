@@ -55,31 +55,20 @@ jobs:
             - Portable: download `tinta.exe` below and run it (SmartScreen may ask: "More info", then "Run anyway")
             - Optionally run `tinta.exe /register` to register Markdown, Mermaid and PlantUML files
 
-            **Tinta is now even faster.** An everyday file is on screen in about two thirds of the time, and a very long table or code block several times sooner:
-
-            | Document | v4.1.3 | v4.1.4 | Faster |
-            | --- | ---: | ---: | ---: |
-            | Start page | 92 ms | 62 ms | 1.5x |
-            | Small Markdown file | 96 ms | 59 ms | 1.6x |
-            | Tinta's README | 94 ms | 62 ms | 1.5x |
-            | 10,000 paragraphs | 253 ms | 104 ms | 2.4x |
-            | A table of 4,000 rows | 545 ms | 175 ms | 3.1x |
-            | A code block of 10,000 lines | 447 ms | 65 ms | 6.9x |
-
-            From the start of the process to the first frame drawn, median of 11 launches on one machine. Special thanks to Gemini Neon for the amazing optimization work (#344).
-
-            Long documents also take far less memory, the HTML export colours code, and `uiFont=` sets the interface's font. For citations, papers and themes in CSS, new in 4.1, see the [v4.1.0 notes](https://github.com/oipoistar/tinta/releases/tag/v4.1.0).
+            **Read without accidental edits, find files by name and keep list numbers when you copy.**
 
             ### Added
-            - `uiFont=` in `settings.ini` names an installed font for the interface's own text: tabs, menus, panels, Settings and the start page. It is read at start, and a font that has Chinese, Japanese or Korean draws the interface's too. Suggested by @Maybe12333 (#343)
+            - Open a document in its own read-only window with `tinta --read-only notes.md`. You can still search, copy and print. Suggested by @milnak (#346)
+            - Turn off **Exit with Esc** in Settings → General to keep reading after an extra Esc. Esc still dismisses panels. Suggested by @sungnix (#348)
+            - Press Ctrl+Shift+F and select **File names only** to find open tabs and Markdown files in the current folder by name. Suggested by @ldfheros (#349)
+            - Turn off **Strict line breaks** in Settings → Appearance to keep single newlines visible in reading view, print, HTML and Word. Suggested by @willtse (#351)
 
             ### Changed
-            - A faster start, as in the table above: fewer system libraries load before the window is up, passes over things a document does not hold are skipped, a long table or code block is laid out from the part the window shows, and the build is compiled with whole-program optimisation. (#344)
-            - A long document takes far less memory: a file of 12,000 short sections held 2 GB and holds 265 MB. Text far from the window lets its shaped layout go until it is scrolled to or printed. Reported by @ZhiShan-zh (#340)
-            - The + button at the end of the tab strip opens the start page in a new tab, as Ctrl+T does; Ctrl+N, or New document on the start page, starts an empty note. By @suhailmahmood (#336, #339)
+            - The start page and text-only documents appear sooner because Tinta can draw them while the graphics driver starts up. (#345)
 
             ### Fixed
-            - The HTML export colours code as the page does, under built-in themes and your own; a code block was written in one colour. Reported by @fuba82 (#341)
+            - Numbered lists keep their displayed numbers when you paste them as plain text, even if every item starts with `1.` in the Markdown. Reported by @a86022 (#350)
+            - HTML character references such as `&emsp;` and `&#8195;` now display correctly in Markdown and HTML. They stay as typed in code. Reported and fixed by @tferi99 (#352, #354)
 
             ### What's included
             - Export as HTML, DOCX, or PDF, plus optional Pandoc formats
