@@ -1908,7 +1908,8 @@ void renderTabHoverCard(App& app) {
 // --- input ---
 
 bool tabStripMouseDown(App& app, HWND hwnd, int x, int y, bool middle) {
-    if ((float)y >= chromeTopHeight(app)) return false;
+    // Middle clicks come straight here from the window, even in preview.
+    if (app.showPrintPreview || (float)y >= chromeTopHeight(app)) return false;
     for (const App::TabHit& hit : app.tabHits) {
         if (x < hit.rect.left || x > hit.rect.right || y < hit.rect.top ||
             y > hit.rect.bottom) {

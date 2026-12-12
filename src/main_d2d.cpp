@@ -1307,6 +1307,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 y < (float)GetSystemMetrics(SM_CYSIZEFRAME)) {
                 return HTTOP;
             }
+            // Print preview replaces the title strip, including its window
+            // buttons. Only the resize borders above still belong to Windows (#355).
+            if (app->showPrintPreview) return HTCLIENT;
             if (appMenuButtonAt(*app, x, y)) return HTCLIENT;
             int button = captionHitTest(*app, x, y);
             if (button == 1) return HTMINBUTTON;

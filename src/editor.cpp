@@ -3123,6 +3123,13 @@ void handleEditorKeyDown(App& app, HWND hwnd, WPARAM wParam) {
     }
 
     if (wParam == VK_ESCAPE) {
+        // A click on a match returns the keys to the text but leaves Find
+        // open. Dismiss it before starting either editor exit path (#356).
+        if (app.showSearch) {
+            app.escPressedOnce = false;
+            searchInputKeyDown(app, hwnd, wParam);
+            return;
+        }
         // The reading view (#236) is a preview laid over the editor: Esc
         // closes it and returns to the source. Everywhere else Esc keeps
         // its documented meaning and leaves edit mode (#242).

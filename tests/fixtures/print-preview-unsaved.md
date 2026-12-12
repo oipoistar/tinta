@@ -24,3 +24,11 @@ still showing, try each of these:
 ```text
 The recovery draft is kept while the preview shows, too.
 ```
+
+## Paper and orientation
+
+Open [Print preview](https://github.com/oipoistar/tinta/issues/355) with
+**Ctrl+P**. Click the labels of each paper size, then *Landscape* and
+*Portrait*. Try the top and bottom of the buttons too. The highlighted
+choice and page should change. Double-clicking a label should leave the
+window the same size. Press Esc to return to the document.

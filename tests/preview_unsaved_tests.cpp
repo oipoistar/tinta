@@ -9,6 +9,7 @@
 #include "editor.h"
 #include "input.h"
 #include "keystroke.h"
+#include "overlays.h"
 #include "print.h"
 #include "render.h"
 #include "settings.h"
@@ -52,6 +53,48 @@ void preview(App& app) {
     check(app.showPrintPreview && !app.editMode, "the preview shows, the editor put aside");
 }
 
+// The preview replaces the title strip, including the menu icon and any
+// tabs whose last drawn rectangles are still around (#355).
+void previewHeader(App& app) {
+    preview(app);
+    app.renderTarget->BeginDraw();
+    renderPrintPreview(app);
+    check(SUCCEEDED(app.renderTarget->EndDraw()), "the print header draws");
+    const auto& first = app.printPreviewPaperBtn[0];
+    const auto& last = app.printPreviewOrientBtn[1];
+    app.tabHits.push_back({D2D1::RectF(first.left, first.top, last.right, first.bottom), 0});
+    auto click = [&](float x, float y) {
+        const LPARAM pt = MAKELPARAM((int)x, (int)y);
+        SetCursor(nullptr);
+        handleMouseMove(app, app.hwnd, pt);
+        check(app.hoveredTab == -1 && GetCursor() == LoadCursorW(nullptr, IDC_HAND),
+              "the hand is over the preview control without hovering a hidden tab");
+        handleMouseDown(app, app.hwnd, MK_LBUTTON, pt);
+        check(!app.swallowNextMouseUp && app.tabDragIndex < 0 && !app.appMenuPressed,
+              "no hidden tab or menu takes the press");
+        handleMouseUp(app, app.hwnd, 0, pt);
+        check(app.showPrintPreview && !app.showContextMenu, "the preview stays open");
+    };
+    for (int i = 1; i <= PRINT_PAPER_COUNT; ++i) {
+        int paper = i % PRINT_PAPER_COUNT;
+        const auto& r = app.printPreviewPaperBtn[paper];
+        // The left end of A4 overlaps the menu icon.
+        click(paper ? (r.left + r.right) / 2 : r.left + 5, (r.top + r.bottom) / 2);
+        check(app.printPreviewPaper == paper, "a press on the paper label changes paper");
+    }
+    for (int i : {1, 0}) {
+        const auto& r = app.printPreviewOrientBtn[i];
+        click((r.left + r.right) / 2, i ? r.top + 2 : (r.top + r.bottom) / 2);
+        check(app.printPreviewLandscape == (i == 1), "the orientation changes from the top row");
+    }
+    app.tabHits.back().index = -2;  // +, safe even if a middle press reaches the strip
+    check(!tabStripMouseDown(app, app.hwnd, (int)last.left + 5, (int)last.top + 5, true),
+          "a middle press cannot reach the hidden tab strip");
+    app.tabHits.pop_back();
+    keystroke(app, VK_ESCAPE);
+    check(!app.showPrintPreview && !app.editMode, "Esc returns to the reader");
+}
+
 void everything(App& app, const char* fixture) {
     const fs::path dir = fs::current_path() / "preview-unsaved";
     std::error_code ec;
@@ -65,6 +108,7 @@ void everything(App& app, const char* fixture) {
 
     tabsInit(app);
     check(openDocumentInViewer(app, doc.wstring()), "the fixture opens");
+    previewHeader(app);
     enterEditMode(app);
     for (int i = 0; i < 6; ++i) keystroke(app, 'Q');
     check(app.editMode && app.editorDirty && app.editorText.find(L"qqqqqq") != std::wstring::npos, "six letters are typed and not saved");

@@ -239,6 +239,8 @@ void findKeys(App& app, const std::vector<fs::path>& files) {
     if (editorLiveOn(app)) keystroke(app, VK_OEM_2, kCtrl);
     check(app.editMode && !editorLiveOn(app), "the source editor opens");
     const std::wstring source = app.editorText;
+    keystroke(app, VK_ESCAPE);
+    check(app.editMode && app.escPressedOnce, "#356: a first Esc in a clean source with no bar starts exit");
     check(keystroke(app, VK_F3) && app.showSearch && app.searchQuery == L"lantern" && matchCount(app) == count &&
               matchIndex(app) == 0,
           "#335: in another view than it was closed in, F3 opens on the first match");
@@ -251,7 +253,9 @@ void findKeys(App& app, const std::vector<fs::path>& files) {
           "#335: F3 and Shift+F3 step from the text too");
     check(app.editorText == source && !app.searchActive, "#335: and type nothing, the keyboard still in the text");
     keystroke(app, VK_F3);
-    closeSearchInput(app);
+    keystroke(app, VK_ESCAPE);
+    check(!app.showSearch && !app.escPressedOnce && app.editMode && !app.confirmExitPending,
+          "#356: Esc in a clean source closes Find without counting towards exit");
     check(keystroke(app, VK_F3) && app.searchQuery == L"lantern" && matchIndex(app) == 4,
           "#335: closed on the fourth in the source, F3 opens on the fifth");
     closeSearchInput(app);
@@ -268,7 +272,9 @@ void findKeys(App& app, const std::vector<fs::path>& files) {
     check(live == count && keystroke(app, VK_F3) && matchIndex(app) == 1 && keystroke(app, VK_F3, kShift) &&
               matchIndex(app) == 0,
           "#335: F3 and Shift+F3 step in Live: " + std::to_string(live));
-    closeSearchInput(app);
+    releaseSearchInput(app);
+    keystroke(app, VK_ESCAPE);
+    check(!app.showSearch && !app.escPressedOnce && editorLiveOn(app), "#356: Esc in Live closes Find first");
     if (editorLiveOn(app)) keystroke(app, VK_OEM_2, kCtrl);
     check(app.editorText == source, "the text is as it was");
     exitEditMode(app);

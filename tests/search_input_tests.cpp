@@ -178,6 +178,35 @@ void focusTransfers(App& app) {
     key(app, 'F', 6, true);
     check(app.searchActive && !app.searchReplaceMode, "Ctrl+F refocuses an already visible bar");
     key(app, VK_ESCAPE);
+    // The text has the keys again and the bar is still visible (#356).
+    for (unsigned shortcut : {'F', 'H'}) {
+        reset();
+        keystroke(app, shortcut, {true});
+        type(app, L"lantern");
+        paint(app);
+        D2D1_POINT_2F point{};
+        check(editorCaretPoint(app, point), "the first match has a caret position");
+        click(app, point.x + 10, point.y + 6);
+        const size_t caret = app.editorCursorPos;
+        const size_t start = app.editorText.find(L"lantern");
+        check(app.showSearch && !app.searchActive && caret > start && caret < start + 7,
+              "clicking inside the first match returns focus to the source");
+        auto text = app.editorText;
+        type(app, L"x");
+        text.insert(caret, L"x");
+        keystroke(app, VK_ESCAPE);
+        check(!app.showSearch && !app.searchReplaceMode && app.editorSearchMatches.empty() &&
+              app.searchLast.query == L"lantern", "Esc closes the bar and remembers the search for F3");
+        check(app.editMode && !app.confirmExitPending && !app.escPressedOnce && app.editorDirty &&
+              app.editorText == text && app.editorCursorPos == caret + 1,
+              "Esc leaves the edit and caret in place without asking to exit");
+        type(app, L"k");
+        text.insert(caret + 1, L"k");
+        check(app.editorText == text, "typing continues at the match");
+        keystroke(app, VK_ESCAPE);
+        check(app.confirmExitPending, "the next Esc still protects unsaved changes");
+        confirmExitAction(app, app.hwnd, 3);
+    }
     reset(); check(openCell(), "cell opens for Shift+Tab and Escape");
     key(app, VK_TAB); key(app, VK_TAB, 0, false, true);
     check(app.tableEditActive && app.tableEditRow == 1 && app.tableEditCol == 0, "table Tab/Shift+Tab remain cell navigation");
@@ -291,7 +320,10 @@ int runSearchInputTests() {
     app.hwnd = CreateWindowExW(0,L"STATIC",L"Find focus tests",WS_POPUP,0,0,1050,900,nullptr,nullptr,nullptr,nullptr);
     if (!app.hwnd || !initD2D(app) || !createRenderTarget(app)) return 2;
     app.width=1050; app.height=900; updateTextFormats(app);
-    app.currentFile=TINTA_FIND_FIXTURE;
+    // If Esc opens the save prompt unexpectedly, keep its answers in the test folder.
+    const auto copy = std::filesystem::absolute("find-table-focus.md");
+    std::filesystem::copy_file(TINTA_FIND_FIXTURE, copy, std::filesystem::copy_options::overwrite_existing);
+    app.currentFile = toUtf8(copy.wstring());
     Settings settings; settings.keyProfile="windows"; applyKeymap(app,settings);
     enterEditMode(app); editorReparse(app); ensureLayoutComplete(app);
     check(app.tableCellRects.size()==6 && app.codeBlocks.size()==1, "mixed fixture lays out its table and code");

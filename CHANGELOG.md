@@ -5,6 +5,10 @@
 ### Changed
 - Large tables open sooner, and scrolling past repeated text takes less work. On one Windows PC the first frame of a 4,000-row table took 116 ms, down from 160 ms in v4.2.0 (median of 21 launches per build). Large tables and code blocks also use less peak memory while loading. See [measurements and checks](tests/reader-performance-validation.md).
 
+### Fixed
+- In Print / PDF, the paper size and orientation buttons now respond across the whole button, including the label. Reported by @Ishmaeel (#355)
+- After you click a search match and edit it, Esc closes Find or Replace and leaves you at the edit. Requested by @a86022 (#356)
+
 ## [v4.2.0] - 2026-12-12
 
 Read without accidental edits, find files by name and keep list numbers when you copy.

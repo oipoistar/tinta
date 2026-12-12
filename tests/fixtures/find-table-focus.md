@@ -11,8 +11,8 @@ Search words: alpha beta alpha. Unicode: 中文 café 😀 and é.
 
 > A quote with **bold**, `inline code` and $a+b=c$.
 
-- First list item
-- Second list item
+- Light the lantern.
+- Close the window.
 
 ```cpp
 int alpha = 123;
@@ -35,3 +35,10 @@ int alpha = 123;
 8. Repeat with Ctrl+F in reading mode, preview hidden, wrapped source,
    a narrow window, and Paper/Midnight themes. All surrounding content
    should continue to render and export normally.
+
+## [Esc after editing a match](https://github.com/oipoistar/tinta/issues/356)
+
+In the editor, press **Ctrl+F**, search for *lantern*, click inside the first
+match and type a letter. Press Esc and keep typing. The bar should close
+and both letters should be in the text. A second Esc should ask about
+unsaved edits. Repeat with Ctrl+H.

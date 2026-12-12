@@ -122,7 +122,7 @@ It's a viewer first: perfect as the double-click default for `.md` and `.mmd` fi
 | `B` | Toggle folder browser |
 | `Tab` | Toggle table of contents (type to filter, Enter jumps) |
 | `A` | Annotate the selected text |
-| `F` / `Ctrl+F` | Open search |
+| `F` / `Ctrl+F` | Open search. In the editor, `Esc` closes the bar even after you click back into the text |
 | `Enter` / `F3` | Next search match; `Shift+Enter` / `Shift+F3` the one before. With the bar closed, `F3` opens it on the word searched last |
 | `Ctrl+Shift+F` | Search results panel: every match beside the page |
 | `ESC` | Close overlay / Quit |

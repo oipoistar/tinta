@@ -1477,6 +1477,11 @@ void handleMouseMove(App& app, HWND hwnd, LPARAM lParam) {
     bool mouseMoved = app.mouseX != GET_X_LPARAM(lParam) || app.mouseY != GET_Y_LPARAM(lParam);
     app.mouseX = GET_X_LPARAM(lParam);
     app.mouseY = GET_Y_LPARAM(lParam);
+    // The preview header covers the menu and tab strip (#355).
+    if (app.showPrintPreview) {
+        setPrintPreviewCursor(app, (float)app.mouseX, (float)app.mouseY);
+        return;
+    }
     // An open text menu lights its rows and has the arrow wherever the pointer goes
     if (liveMenuMouseMove(app, hwnd, app.mouseX, app.mouseY) ||
         (sheetActive(app) && sheetTextMenuMouseMove(app, hwnd, app.mouseX, app.mouseY))) {
@@ -1597,13 +1602,6 @@ void handleMouseMove(App& app, HWND hwnd, LPARAM lParam) {
             SetCursor(cursorHand);
             return;
         }
-    }
-
-    // Print preview: no hover states; document hit-testing below would run
-    // against print-layout coordinates anyway
-    if (app.showPrintPreview) {
-        setPrintPreviewCursor(app, (float)app.mouseX, (float)app.mouseY);
-        return;
     }
 
     // Modal overlays own the cursor while open. Their hit rectangles are
@@ -2307,6 +2305,8 @@ static void toggleApplicationMenu(App& app, HWND hwnd, bool keyboard = false) {
 void handleMouseDown(App& app, HWND hwnd, WPARAM, LPARAM lParam) {
     // A fresh press is a new gesture, even if a cancelled drag released elsewhere.
     app.swallowNextMouseUp = false;
+    // Preview controls act on release. No hidden tab may take the press (#355).
+    if (app.showPrintPreview) return;
     // A click elsewhere puts the go-to-line prompt away (#276); one on the
     // prompt keeps it open and stays out of the text beneath (#282)
     if (app.gotoLineOpen) {
@@ -2367,7 +2367,7 @@ void handleMouseDown(App& app, HWND hwnd, WPARAM, LPARAM lParam) {
     }
 
 
-    // Title-bar tab strip and its switcher sit above every overlay
+    // Title-bar tab strip and its switcher
     {
         int mx = GET_X_LPARAM(lParam);
         int my = GET_Y_LPARAM(lParam);
@@ -2439,9 +2439,6 @@ void handleMouseDown(App& app, HWND hwnd, WPARAM, LPARAM lParam) {
     // Create-missing-reference dialog: buttons act on the release; the
     // press must not start a document selection underneath it
     if (app.createRefPending) return;
-
-    // Print preview: controls act on the release
-    if (app.showPrintPreview) return;
 
     // Annotation editor is modal: buttons act, outside dismisses (#126)
     if (app.annotEditorOpen && !app.editMode) {
