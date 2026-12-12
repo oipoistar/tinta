@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+- Large tables open sooner, and scrolling past repeated text takes less work. On one Windows PC the first frame of a 4,000-row table took 116 ms, down from 160 ms in v4.2.0 (median of 21 launches per build). Large tables and code blocks also use less peak memory while loading. See [measurements and checks](tests/reader-performance-validation.md).
+
 ## [v4.2.0] - 2026-12-12
 
 Read without accidental edits, find files by name and keep list numbers when you copy.

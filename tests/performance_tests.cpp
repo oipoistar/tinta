@@ -166,6 +166,99 @@ int rowMetricRegressions(App& app) {
     std::cout << "Wrap cache: " << checks << " cold-layout comparisons, " << failures << " failures\n";
     return failures;
 }
+// Compare the resumable reader against the independent, serial table path.
+// Include an offscreen outlier and enough unique cells to schedule workers.
+int readerLayoutChecks(App& app) {
+    std::ifstream in(std::filesystem::path(TINTA_SOURCE_DIR) / "tests/fixtures/reader-layout.md", std::ios::binary);
+    const std::string source((std::istreambuf_iterator<char>(in)), {});
+    auto doc = app.parser.parse(source);
+    if (source.empty() || !doc.success) return 1;
+    app.root = doc.root;
+    int failures = 0;
+    auto check = [&](bool ok, const char* message) {
+        if (!ok) {
+            ++failures;
+            std::cerr << "FAIL reader layout: " << message << '\n';
+        }
+    };
+    const size_t budget = app.textLayoutBudget;
+    for (int theme : {0, 5}) {
+        applyTheme(app, theme);
+        for (int width : {440, 1100}) {
+            app.width = width;
+            app.textLayoutBudget = budget;
+            layoutDocument(app);
+            const auto fullRects = app.textRects;
+            const auto fullText = app.docText;
+            const float fullHeight = app.contentHeight;
+            const size_t count = app.layoutTextRuns.size();
+            app.textLayoutBudget = 192;
+            app.pendingScrollRestore = app.contentHeight * .55f;
+            layoutDocumentViewportFirst(app);
+            check(!app.layoutComplete && app.textBands.empty(), "partial layout stays unindexed");
+            check(app.inactiveTextRuns > 0, "a jump within one large table releases distant rows");
+            ensureLayoutComplete(app);
+            app.pendingScrollRestore = -1;
+            // The serial path sums row heights. The incremental one adds
+            // line heights to the running Y, which already differed by 0.14
+            // px over this narrow 23,000 px page on v4.2.0. Columns, text
+            // ranges and wrapping must still agree.
+            bool same = fullRects.size() == app.textRects.size() && fullText == app.docText &&
+                        std::abs(fullHeight - app.contentHeight) < 0.5f;
+            for (size_t i = 0; same && i < fullRects.size(); ++i) {
+                const auto& a = fullRects[i];
+                const auto& b = app.textRects[i];
+                same = a.docStart == b.docStart && a.docLength == b.docLength &&
+                       a.rect.left == b.rect.left && a.rect.right == b.rect.right &&
+                       std::abs(a.rect.top - b.rect.top) < 0.5f && std::abs(a.rect.bottom - b.rect.bottom) < 0.5f;
+            }
+            check(app.layoutComplete && count == app.layoutTextRuns.size() && same && validBuckets(app),
+                  "full and incremental cell geometry differs");
+            check(!app.inlineLayouts && !app.textBands.empty(), "finished layout releases cache and indexes rows");
+
+            // Repeated cells have separate positions and a shared immutable
+            // layout, but bold and regular copies must not share a layout.
+            IDWriteTextLayout* regular = nullptr;
+            IDWriteTextLayout* bold = nullptr;
+            int reused = 0;
+            for (const auto& run : app.layoutTextRuns) {
+                if (!run.layout || run.docLength != 5 || app.docText.compare(run.docStart, 5, L"Ready")) continue;
+                auto& known = run.layout->GetFontWeight() >= DWRITE_FONT_WEIGHT_SEMI_BOLD ? bold : regular;
+                if (known == run.layout) ++reused;
+                known = run.layout;
+            }
+            check(reused > 200 && regular && bold && regular != bold, "sharing must preserve weight");
+
+            // Compare exact paint order even for lines on a band boundary
+            // and after jumping between distant, previously rested rows.
+            for (int position : {0, 47, 93, 5, 65, 20, 83, 0}) {
+                app.scrollY = app.targetScrollY = app.contentHeight * position / 100;
+                const float top = app.scrollY - 100, bottom = app.scrollY + app.height + 100;
+                std::vector<size_t> linear, indexed;
+                for (const auto& run : app.layoutTextRuns) {
+                    if (run.bounds.bottom >= top && run.bounds.top <= bottom)
+                        linear.push_back(&run - app.layoutTextRuns.data());
+                }
+                drawTextInView(app, top, bottom, [&](App::LayoutTextRun& run) {
+                    indexed.push_back(&run - app.layoutTextRuns.data());
+                    app.noteTextDrawn(run);
+                });
+                check(indexed == linear, "band skipping changed visible text or paint order");
+                restFarTextLayouts(app);
+                size_t inactive = 0;
+                for (const auto& run : app.layoutTextRuns) inactive += run.pinned || run.rested;
+                check(inactive == app.inactiveTextRuns, "drawing and resting disagree on the layout budget");
+            }
+        }
+    }
+    app.textLayoutBudget = budget;
+    app.width = 1000;
+    applyTheme(app, 0);
+    app.clearLayoutCache();
+    check(app.inactiveTextRuns == 0 && app.textBands.empty(), "layout reset left stale state");
+    return failures;
+}
+
 } // namespace
 
 int runPerformanceTests(bool benchmarks) {
@@ -201,6 +294,7 @@ int runPerformanceTests(bool benchmarks) {
             app.width = 1000;
             applyTheme(app, 0);
         }
+        failures += readerLayoutChecks(app);
         // Verify resumable mid-block incremental layout for huge code blocks and tables
         for (const std::string kind : {"code", "table"}) {
             const std::string source = document(kind, 400);

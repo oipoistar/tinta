@@ -28,6 +28,30 @@ void ensureLayoutComplete(App& app);
 void restFarTextLayouts(App& app);
 size_t restTextLayouts(App& app, const std::function<bool(const App::LayoutTextRun&)>& keep);
 
+// Only skip whole groups whose complete vertical extent misses the view.
+// Incremental layouts do not yet have an index and take the linear path.
+template<class Draw>
+void drawTextInView(App& app, float top, float bottom, Draw draw) {
+    auto& runs = app.layoutTextRuns;
+    auto visit = [&](size_t first, size_t last) {
+        for (size_t i = first; i < last; ++i) {
+            auto& run = runs[i];
+            if (run.bounds.bottom < top || run.bounds.top > bottom) continue;
+            draw(run);
+        }
+    };
+    if (app.textBands.empty()) {
+        visit(0, runs.size());
+        return;
+    }
+    size_t first = 0;
+    for (const auto& band : app.textBands) {
+        const size_t last = std::min(first + App::textBandSize, runs.size());
+        if (band.bottom >= top && band.top <= bottom) visit(first, last);
+        first = last;
+    }
+}
+
 // UI-thread completion for WM_APP_IMAGE_READY: takes ownership of the
 // AsyncImageResult, updates the image cache, and triggers a reflow
 void completeAsyncImage(App& app, void* asyncResult);

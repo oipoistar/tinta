@@ -21,6 +21,7 @@
 #include "plantuml_queue.h"
 
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <cctype>
 #include <cmath>
@@ -35,6 +36,7 @@
 #include <filesystem>
 #include <fstream>
 #include <urlmon.h>
+#include <system_error>
 #include <thread>
 #include <d2d1_3.h>
 #include <shlwapi.h>
@@ -66,6 +68,25 @@ App::LayoutShape listBullet(float textX, float baseline, float em, int depth, D2
     }
     return shape;
 }
+
+// An inline layout can be drawn repeatedly: position, colour, links and
+// selection belong to the run. Don't share justified text (alignLines
+// widens individual spaces), ruby text or titles whose styling can change.
+// Remember a hash first, and keep a layout only on a second sighting.
+// Once shared it is not evicted: #340 leaves shared layouts shaped, so this
+// bounds how many distinct layouts can stay pinned across the whole page.
+struct InlineLayoutCache {
+    struct Slot {
+        std::wstring text;
+        Microsoft::WRL::ComPtr<IDWriteTextFormat> format;
+        Microsoft::WRL::ComPtr<IDWriteTypography> typography;
+        float lineHeight = 0;
+        Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+        float width = 0, height = 0;
+    };
+    std::array<size_t, 256> recent{};
+    std::unordered_multimap<size_t, Slot> slots;
+};
 
 namespace {
 constexpr float kHugeWidth = 100000.0f;
@@ -106,6 +127,42 @@ static LayoutInfo createLayout(App& app, std::wstring_view text, IDWriteTextForm
         info.width = metrics.widthIncludingTrailingWhitespace;
         info.height = metrics.height;
     }
+    return info;
+}
+
+static LayoutInfo inlineLayout(App& app, std::wstring_view text, IDWriteTextFormat* format,
+                               float lineHeight, IDWriteTypography* typography, float spacing = 0.0f) {
+    const auto& block = page::current(app);
+    if ((app.layoutTextRuns.size() < 16 && !app.layoutMeasuring) || text.empty() || text.size() > 192 || spacing != 0.0f ||
+        (block.has(css::Prop::TextAlign) && block->textAlign == css::TextAlign::Justify))
+        return createLayout(app, text, format, lineHeight, typography, spacing);
+    if (!app.inlineLayouts) app.inlineLayouts = std::make_shared<InlineLayoutCache>();
+    const size_t hash = std::hash<std::wstring_view>{}(text) ^ (reinterpret_cast<size_t>(format) >> 4);
+    auto& cache = *app.inlineLayouts;
+    const auto range = cache.slots.equal_range(hash);
+    for (auto it = range.first; it != range.second; ++it) {
+        const auto& slot = it->second;
+        if (slot.format.Get() == format && slot.typography.Get() == typography &&
+            slot.lineHeight == lineHeight && slot.text == text) {
+            slot.layout->AddRef();
+            return {slot.layout.Get(), slot.width, slot.height};
+        }
+    }
+
+    LayoutInfo info = createLayout(app, text, format, lineHeight, typography);
+    auto& previous = cache.recent[hash % cache.recent.size()];
+    if (previous == hash && info.layout && cache.slots.size() < 128) {
+        InlineLayoutCache::Slot slot;
+        slot.text = text;
+        slot.format = format;
+        slot.typography = typography;
+        slot.lineHeight = lineHeight;
+        slot.layout = info.layout;
+        slot.width = info.width;
+        slot.height = info.height;
+        cache.slots.emplace(hash, std::move(slot));
+    }
+    previous = hash;
     return info;
 }
 
@@ -1040,7 +1097,7 @@ static void layoutInlineContent(App& app, const std::vector<ElementPtr>& element
 
                 size_t codeDocStart = app.docText.size();
                 if (run.style.css) text = page::transform(std::move(text), run.style.css);
-                LayoutInfo info = createLayout(app, text, format, lineHeight,
+                LayoutInfo info = inlineLayout(app, text, format, lineHeight,
                                                page::typography(app, run.style.css, app.codeTypography),
                                                page::letterSpacing(app, run.style.css));
                 float textWidth = info.width;
@@ -1301,7 +1358,7 @@ static void layoutInlineContent(App& app, const std::vector<ElementPtr>& element
         cumW[0] = 0.0f;
         isBoundary[0] = true;
         isBoundary[text.length()] = true;
-        LayoutInfo measureInfo = createLayout(app, text, format, lineHeight, typography, spacing);
+        LayoutInfo measureInfo = inlineLayout(app, text, format, lineHeight, typography, spacing);
         {
             if (measureInfo.layout) {
                 DWRITE_CLUSTER_METRICS stackClusters[128];
@@ -1365,7 +1422,7 @@ static void layoutInlineContent(App& app, const std::vector<ElementPtr>& element
                 info = measureInfo;
                 measureInfo.layout = nullptr;
             } else {
-                info = createLayout(app, segText, format, lineHeight, typography, spacing);
+                info = inlineLayout(app, segText, format, lineHeight, typography, spacing);
             }
             float segWidth = widthOf(segStart, segEnd);
             if (wrappedCode) {
@@ -1404,6 +1461,12 @@ static void layoutInlineContent(App& app, const std::vector<ElementPtr>& element
             // Word rects hit-test against the covering segment layout
             size_t segRun = app.layoutTextRuns.size() > runsBefore
                 ? app.layoutTextRuns.size() - 1 : (size_t)-1;
+            // Only the uniform segments from inlineLayout can be rebuilt
+            // from the document. Justification changes spaces individually.
+            if (segRun != SIZE_MAX && spacing == 0.0f &&
+                !(rootStyle.css.has(css::Prop::TextAlign) && rootStyle.css->textAlign == css::TextAlign::Justify)) {
+                app.layoutTextRuns[segRun].inlineLength = (UINT32)(coversAll ? text.size() : segText.size());
+            }
             for (const auto& w : segWords) {
                 float wx = segX + widthOf(segStart, w.start);
                 D2D1_RECT_F wb = D2D1::RectF(wx, y, wx + widthOf(w.start, w.start + w.len),
@@ -4203,7 +4266,7 @@ static void layoutTable(App& app, const ElementPtr& elem, float& y, float indent
                              cell->children[0]->type == ElementType::Text;
             float textWidth = 0;
             if (plainCell && !text.empty() && fmt) {
-                LayoutInfo mi = createLayout(app, text, fmt, lineHeight,
+                LayoutInfo mi = inlineLayout(app, text, fmt, lineHeight,
                                              app.bodyTypography);
                 textWidth = mi.width;
                 if (mi.layout) mi.layout->Release();
@@ -4868,12 +4931,31 @@ static size_t findFirstSourceOffset(const ElementPtr& elem) {
     return SIZE_MAX;
 }
 
+void restDistantLayouts(App& app);
+
 // Resumable intra-block layout state so a single huge code fence or table
 // yields right after filling the viewport instead of blocking Frame 1.
 struct PendingLayoutBlock {
+    size_t firstRun = 0;
+    // The entire block used to rest together on its first completed frame.
+    // After splitting that work, also release the tail of an oversized block.
+    void finishBudget(App& app) const {
+        if (!app.editMode && app.layoutTextRuns.size() - firstRun > app.textLayoutBudget)
+            restDistantLayouts(app);
+    }
     virtual ~PendingLayoutBlock() = default;
     virtual bool step(App& app, float& y, float targetY, Clock::time_point t0, int64_t budgetUs) = 0;
 };
+
+// A single table or code block can span the whole document. Check the
+// budget between its completed rows too, including a synchronous jump to
+// the end, when no frame gets a chance to release distant layouts.
+static void checkLayoutBudget(App& app) {
+    if (app.layoutTextRuns.size() - app.textRunsAtLastRest > app.textLayoutBudget) {
+        restFarTextLayouts(app);
+        app.textRunsAtLastRest = app.layoutTextRuns.size();
+    }
+}
 
 struct PendingCodeBlock final : PendingLayoutBlock {
     struct CachedPiece {
@@ -4937,6 +5019,7 @@ struct PendingCodeBlock final : PendingLayoutBlock {
     bool step(App& app, float& y, float targetY, Clock::time_point t0, int64_t budgetUs) override {
         size_t linesDone = 0;
         while (lineStart < wcode.length()) {
+            checkLayoutBudget(app);
             if (linesDone > 0) {
                 if (targetY >= 0.0f && textY > targetY) break;
                 if (budgetUs > 0 && (linesDone & 63) == 0 && usElapsed(t0) > budgetUs) break;
@@ -5062,6 +5145,8 @@ struct PendingCodeBlock final : PendingLayoutBlock {
             return false;
         }
 
+        pieceCache.clear();
+        finishBudget(app);
         const float blockHeight = (lineCount + wrappedRows) * lineHeight + pad[0] + pad[2];
         if (!frameless && bgRectIndex < app.layoutRects.size()) {
             app.layoutRects[bgRectIndex].rect.bottom = blockTop + blockHeight;
@@ -5114,6 +5199,7 @@ static std::shared_ptr<PendingCodeBlock> tryStartResumableCodeBlock(
     applyBlockBox(app, cssBlock.style(), indent, maxWidth);
     float scale = app.contentScale * app.zoomFactor;
     auto pb = std::make_shared<PendingCodeBlock>();
+    pb->firstRun = app.layoutTextRuns.size();
     pb->wcode = toWide(code);
     pb->language = detectLanguage(toWide(elem->language));
     pb->lineHeight = page::lineHeight(app, css, app.codeFormat, 20.0f * scale);
@@ -5196,6 +5282,7 @@ struct PendingTable final : PendingLayoutBlock {
                 if (targetY >= 0.0f && y > targetY) break;
                 if (budgetUs > 0 && (rowsDone & 15) == 0 && usElapsed(t0) > budgetUs) break;
             }
+            checkLayoutBudget(app);
             const size_t r = nextRow;
             const bool isHeader = r < headRows;
             const size_t first = rowFirst[r], end = rowFirst[r + 1];
@@ -5319,6 +5406,7 @@ struct PendingTable final : PendingLayoutBlock {
         }
 
         if (nextRow < rows.size()) return false;
+        finishBudget(app);
 
         App::TableInfo info;
         info.bounds = D2D1::RectF(indent, tableStartY, indent + totalWidth, y);
@@ -5351,6 +5439,7 @@ static std::shared_ptr<PendingTable> tryStartResumableTable(
     using css::Prop;
     applyBlockBox(app, cssBlock.style(), indent, maxWidth);
     auto pt = std::make_shared<PendingTable>();
+    pt->firstRun = app.layoutTextRuns.size();
     pt->grid = std::move(grid);
     const auto& rows = pt->grid.rows;
     const auto& cells = pt->grid.cells;
@@ -5465,6 +5554,16 @@ static std::shared_ptr<PendingTable> tryStartResumableTable(
     // of the rest is faster, and wraps the cell the guess missed.) A plain
     // cell that says what another said in the same face is as wide as it
     pt->colWidths.assign((size_t)colCount, minColWidth);
+    // Only the UI thread walks the page and resolves styles. Keep pointers
+    // into the maps (stable across rehashes) so a distinct string in one
+    // format is measured once, even if it occurs in several columns.
+    struct WidthJob {
+        IDWriteTextFormat* format;
+        const std::wstring* text;
+        float* width;
+    };
+    std::vector<WidthJob> jobs;
+    std::vector<const float*> plainWidths(cells.size());
     std::map<IDWriteTextFormat*, std::unordered_map<std::wstring, float>> measured;
     for (size_t i = 0; i < cells.size(); i++) {
         const TableGrid::Cell& at = cells[i];
@@ -5478,15 +5577,10 @@ static std::shared_ptr<PendingTable> tryStartResumableTable(
             std::wstring text = toWide(cell->children[0]->text);
             if (!text.empty()) {
                 auto& known = measured[fmt];
-                auto found = known.find(text);
-                if (found != known.end()) {
-                    textWidth = found->second;
-                } else {
-                    LayoutInfo mi = createLayout(app, text, fmt, pt->lineHeight, app.bodyTypography);
-                    textWidth = mi.width;
-                    if (mi.layout) mi.layout->Release();
-                    known.emplace(std::move(text), textWidth);
-                }
+                auto [it, added] = known.try_emplace(std::move(text), 0.0f);
+                if (added) jobs.push_back({fmt, &it->first, &it->second});
+                plainWidths[i] = &it->second;
+                continue;
             }
         } else if (!cell->children.empty() && fmt) {
             LayoutSnapshot snap = takeSnapshot(app);
@@ -5506,6 +5600,40 @@ static std::shared_ptr<PendingTable> tryStartResumableTable(
         }
         const float needed = textWidth + pt->padX * 2 + 6.0f * scale;
         if (needed > pt->colWidths[(size_t)at.col]) pt->colWidths[(size_t)at.col] = needed;
+    }
+
+    // Measure exact widths, including outliers below the viewport. Workers
+    // only read DirectWrite inputs and write disjoint results. The calling
+    // thread drains the same queue and joins them before sizing any column.
+    std::atomic<size_t> next{0};
+    auto measure = [&] {
+        for (;;) {
+            size_t start = next.fetch_add(64, std::memory_order_relaxed);
+            if (start >= jobs.size()) break;
+            const size_t end = std::min(start + 64, jobs.size());
+            for (size_t j = start; j < end; ++j) {
+                const auto& job = jobs[j];
+                LayoutInfo mi = createLayout(app, *job.text, job.format, pt->lineHeight, app.bodyTypography);
+                *job.width = mi.width;
+                if (mi.layout) mi.layout->Release();
+            }
+        }
+    };
+    std::thread workers[2];
+    if (jobs.size() >= 512) {
+        size_t count = std::min<size_t>({3, std::thread::hardware_concurrency(), jobs.size() / 256});
+        try {
+            for (size_t i = 1; i < count; ++i) workers[i - 1] = std::thread(measure);
+        } catch (const std::system_error&) {
+            // Thread creation failed. Finish with the workers we have.
+        }
+    }
+    measure();
+    for (auto& worker : workers) if (worker.joinable()) worker.join();
+    for (size_t i = 0; i < cells.size(); ++i) {
+        if (!plainWidths[i]) continue;
+        float& width = pt->colWidths[(size_t)cells[i].col];
+        width = std::max(width, *plainWidths[i] + pt->padX * 2 + 6.0f * scale);
     }
 
     float totalWidth = 0.0f;
@@ -5822,10 +5950,7 @@ bool layoutStep(App& app, float targetY, int64_t budgetUs) {
         if (budgetUs > 0 && usElapsed(t0) > budgetUs) break;
         // Between two blocks nothing of the layout holds on to a run's
         // layout: the ones far from the window may rest (#340)
-        if (app.layoutTextRuns.size() > app.textRunsAtLastRest + app.textLayoutBudget) {
-            restFarTextLayouts(app);
-            app.textRunsAtLastRest = app.layoutTextRuns.size();
-        }
+        checkLayoutBudget(app);
 
         const auto& child = children[app.layoutNextBlock];
         // A folded section's blocks are not laid out; their headings and
@@ -5891,6 +6016,21 @@ bool layoutStep(App& app, float targetY, int64_t budgetUs) {
 }
 
 void layoutFinish(App& app) {
+    app.inlineLayouts.reset();
+    // All shifts, alignment and trial layouts are complete. Record the
+    // true extent of each group once, not the top of its first run.
+    const auto& runs = app.layoutTextRuns;
+    if (runs.size() >= 512) {
+        for (size_t i = 0; i < runs.size(); i += App::textBandSize) {
+            App::TextBand band{runs[i].bounds.top, runs[i].bounds.bottom};
+            const size_t end = std::min(i + App::textBandSize, runs.size());
+            for (size_t j = i + 1; j < end; ++j) {
+                band.top = std::min(band.top, runs[j].bounds.top);
+                band.bottom = std::max(band.bottom, runs[j].bounds.bottom);
+            }
+            app.textBands.push_back(band);
+        }
+    }
     // Defer toLower to when search actually needs it (lazy rebuild)
     app.docTextLower.clear();
     mapSearchMatchesToLayout(app);
@@ -5977,6 +6117,22 @@ private:
     std::vector<char> covered;
     bool bad = false;
 };
+
+// A uniform inline segment has only one range setting, its typography.
+// The layout is itself the original format. Reuse it and docText instead
+// of drawing glyphs just to reconstruct text and querying every attribute.
+IDWriteTextLayout* inlineTwin(App& app, const App::LayoutTextRun& run) {
+    if (!run.inlineLength || run.docStart > app.docText.size() ||
+        run.inlineLength > app.docText.size() - run.docStart) return nullptr;
+    auto* layout = run.layout;
+    Microsoft::WRL::ComPtr<IDWriteTypography> typography;
+    if (FAILED(layout->GetTypography(0, &typography))) return nullptr;
+    Microsoft::WRL::ComPtr<IDWriteTextLayout> twin;
+    if (FAILED(app.dwriteFactory->CreateTextLayout(app.docText.data() + run.docStart, run.inlineLength,
+            layout, layout->GetMaxWidth(), layout->GetMaxHeight(), &twin))) return nullptr;
+    if (typography && FAILED(twin->SetTypography(typography.Get(), {0, run.inlineLength}))) return nullptr;
+    return twin.Detach();
+}
 
 // A new layout that is `shaped` before shaping: null when the text or a
 // setting of the old one cannot be read back for all of it
@@ -6095,6 +6251,7 @@ size_t restTextLayouts(App& app, const std::function<bool(const App::LayoutTextR
     size_t rested = 0;
     for (auto& run : app.layoutTextRuns) {
         if (!run.layout || run.rested || run.pinned || (keep && keep(run))) continue;
+        ++app.inactiveTextRuns;
         // A layout that several runs draw with (a code block's repeated
         // pieces, an equation's from the equations' cache) is shaped once
         // for all of them: a twin for each would cost more than it saves
@@ -6103,7 +6260,9 @@ size_t restTextLayouts(App& app, const std::function<bool(const App::LayoutTextR
             run.pinned = true;
             continue;
         }
-        if (IDWriteTextLayout* twin = unshapedTwin(app, run.layout)) {
+        IDWriteTextLayout* twin = inlineTwin(app, run);
+        if (!twin) twin = unshapedTwin(app, run.layout);
+        if (twin) {
             run.layout->Release();
             run.layout = twin;
             run.rested = true;
@@ -6117,10 +6276,12 @@ size_t restTextLayouts(App& app, const std::function<bool(const App::LayoutTextR
 
 void restFarTextLayouts(App& app) {
     // The editor's views read runs all over the document as they go
-    if (app.editMode || app.layoutTextRuns.size() <= app.textLayoutBudget) return;
-    size_t shaped = 0;
-    for (const auto& run : app.layoutTextRuns) shaped += run.layout && !run.rested && !run.pinned ? 1 : 0;
-    if (shaped <= app.textLayoutBudget) return;
+    if (app.editMode || app.layoutTextRuns.size() - app.inactiveTextRuns <= app.textLayoutBudget) return;
+    restDistantLayouts(app);
+}
+
+namespace {
+void restDistantLayouts(App& app) {
     // What stays: a few windows round the one on screen, and round where a
     // scroll under way or a reading position to come back to will end
     const float screen = std::max((float)app.height, 600.0f);
@@ -6132,6 +6293,7 @@ void restFarTextLayouts(App& app) {
         return false;
     });
 }
+} // namespace
 
 void layoutDocument(App& app) {
     auto t0 = Clock::now();

@@ -550,6 +550,7 @@ void useInstalledFaces(App& app, D2DTheme& theme) {
 }
 
 void updateTextFormats(App& app) {
+    app.inlineLayouts.reset();
     // Editor line layouts hold the old format/size
     app.clearEditorLineLayoutCache();
     // Math boxes were laid out against the old theme font
@@ -898,6 +899,7 @@ void ensureThemePreviewFormats(App& app) {
 }
 
 void createTypography(App& app) {
+    app.inlineLayouts.reset();
     // Release existing typography objects
     if (app.bodyTypography) { app.bodyTypography->Release(); app.bodyTypography = nullptr; }
     if (app.codeTypography) { app.codeTypography->Release(); app.codeTypography = nullptr; }

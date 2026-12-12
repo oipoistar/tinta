@@ -274,6 +274,7 @@ inline D2D1_COLOR_F hexColor(uint32_t hex, float alpha = 1.0f) {
 }
 
 // Forward declare App for dpi() helper
+struct InlineLayoutCache;
 struct App;
 // A sheet open in a tab (sheet_ui.h)
 struct SheetDoc;
@@ -1647,6 +1648,9 @@ struct App {
         // (render.h, restTextLayouts); or one that cannot have a twin
         bool rested = false;
         bool pinned = false;
+        // For an immutable inline segment, the original text is already in
+        // docText. Its layout can include spaces beyond the final word rect.
+        UINT32 inlineLength = 0;
     };
     struct LayoutRect {
         D2D1_RECT_F rect{};
@@ -1707,6 +1711,19 @@ struct App {
     // preview split drag) triggers a relayout in the render loop
     float lastViewportWidth = -1.0f;
     std::vector<LayoutTextRun> layoutTextRuns;
+    // Consecutive groups, in paint order. Table cells need not be sorted by Y.
+    struct TextBand { float top, bottom; };
+    static constexpr size_t textBandSize = 128;
+    std::vector<TextBand> textBands;
+    // Runs already rested or pinned by restTextLayouts. Drawing a rested
+    // run puts it back against the budget without recounting the whole page.
+    size_t inactiveTextRuns = 0;
+    void noteTextDrawn(LayoutTextRun& run) {
+        if (run.rested) {
+            run.rested = false;
+            --inactiveTextRuns;
+        }
+    }
     std::vector<LayoutRect> layoutRects;
     std::vector<LayoutLine> layoutLines;
     std::vector<LayoutShape> layoutShapes;
@@ -1726,6 +1743,7 @@ struct App {
     // layout last looked. About 19 KB a layout in the body face: 80 MB
     size_t textLayoutBudget = 4096;
     size_t textRunsAtLastRest = 0;
+    std::shared_ptr<InlineLayoutCache> inlineLayouts;
     // Active intra-block continuation state for huge code blocks / tables
     std::shared_ptr<void> pendingLayoutBlock;
 
@@ -2084,9 +2102,12 @@ struct App {
             }
         }
         layoutTextRuns.clear();
+        textBands.clear();
+        inactiveTextRuns = 0;
         layoutRects.clear();
         blockSpans.clear();
         pendingLayoutBlock.reset();
+        inlineLayouts.reset();
         textRunsAtLastRest = 0;
         ++layoutSerial;
         frontmatterOverflow.clear();

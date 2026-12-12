@@ -620,16 +620,10 @@ render_document:
         app.drawCalls++;
     }
 
-    for (auto& run : app.layoutTextRuns) {
-        if (run.bounds.bottom < viewportTop - cullMargin ||
-            run.bounds.top > viewportBottom + cullMargin) {
-            continue;
-        }
+    drawTextInView(app, viewportTop - cullMargin, viewportBottom + cullMargin, [&](App::LayoutTextRun& run) {
         if (run.bounds.right < viewportLeft - cullMargin ||
-            run.bounds.left > viewportRight + cullMargin) {
-            continue;
-        }
-        run.rested = false;  // drawing shapes it (#340)
+            run.bounds.left > viewportRight + cullMargin) return;
+        app.noteTextDrawn(run);
         app.brush->SetColor(run.color);
         D2D1_POINT_2F drawPos = D2D1::Point2F(run.pos.x - app.scrollX, run.pos.y - app.scrollY);
         if (app.deviceContext) {
@@ -639,7 +633,7 @@ render_document:
             app.renderTarget->DrawTextLayout(drawPos, run.layout, app.brush);
         }
         app.drawCalls++;
-    }
+    });
     // A long document keeps the layouts near the window shaped and lets
     // the rest go (#340): scrolling through it does not add up
     restFarTextLayouts(app);

@@ -535,7 +535,7 @@ void drawDocumentRange(App& app, ID2D1DeviceContext* dc,
         if (!run.layout) continue;
         if (!inRange(run.bounds.top, run.bounds.bottom)) continue;
         bool banded = applyBand(run.bounds.top, run.bounds.bottom);
-        run.rested = false;  // drawing shapes it (#340)
+        app.noteTextDrawn(run);  // drawing shapes it (#340)
         brush->SetColor(run.color);
         dc->DrawTextLayout(D2D1::Point2F(run.pos.x + dx, run.pos.y + dy),
                            run.layout, brush, textOptions);

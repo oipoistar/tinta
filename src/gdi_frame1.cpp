@@ -1537,7 +1537,7 @@ bool gdiFrame1Render(App& app, HDC paintDc) {
                 run.bounds.top > viewportBottom + cullMargin) continue;
             if (run.bounds.right < viewportLeft - cullMargin ||
                 run.bounds.left > viewportRight + cullMargin) continue;
-            run.rested = false;
+            app.noteTextDrawn(run);
             drawTextLayoutGdi(*surf, run.layout,
                               run.pos.x - app.scrollX, run.pos.y - app.scrollY,
                               run.color, pageBg, true);
