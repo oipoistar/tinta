@@ -137,6 +137,7 @@ void updateWindowTitle(App& app) {
         title = L"Tinta - ";
         title += tr(app, "title.untitled");
     }
+    if (app.readOnly) title += std::wstring(L" [") + tr(app, "title.read_only") + L"]";
     SetWindowTextW(app.hwnd, title.c_str());
 }
 

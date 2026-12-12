@@ -59,6 +59,10 @@ bool selectionRangeRect(const App& app, const App::TextRect& tr,
 // lines and blocks, so this pastes as sensible plain text.
 std::wstring selectionTextForRange(const App& app, size_t start, size_t end);
 
+// Plain clipboard text adds the ordered markers drawn beside the selection.
+// Annotations still need the exact selected words to find them in the source.
+std::wstring clipboardTextForRange(const App& app, size_t start, size_t end);
+
 // The same range as an HTML fragment: the plain text's lines (a <div> each)
 // and spacing, with bold in <b>, italics in <i>, web and mail links in
 // <a href> and list items in <ul>/<ol>, so a paste into Outlook or Word

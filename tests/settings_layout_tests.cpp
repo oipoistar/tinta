@@ -265,7 +265,7 @@ int runSettingsLayoutTests(const char* fixture) {
     }
 
     // --- Every page, in every language, at two widths, light and dark ---
-    const std::vector<int> pages[3] = {{2, 5, 1}, {5, 2, 2}, {7, 2}};  // #323's row in General, #324's in Appearance, #322's in Editor
+    const std::vector<int> pages[3] = {{3, 5, 1}, {6, 2, 2}, {7, 2}};  // General, Appearance and Editor
     const char* languages[] = {"en", "de", "fr", "it", "ru", "zh", "ja", "ko"};
     int trimmedWide = 0, trimmedNarrow = 0;
     for (const char* language : languages) {
@@ -327,21 +327,28 @@ int runSettingsLayoutTests(const char* fixture) {
               "at 1050 the sections are a rail at the left, a dialog's padding from the page");
         check(about(app.settingsGroupLabels[0].left, app.settingsRows[0].text.left),
               "group labels and the rows' names share one left edge");
-        // The two reading widths, the heading lines, code wrapping (#324) and folding are one group;
+        // The two reading widths, the heading lines, code wrapping, line breaks and folding are one group;
         // themes are another
-        check(app.settingsRows[0].group == 0 && app.settingsRows[4].group == 0 && app.settingsRows[5].group == 1 &&
-                  app.settingsRows[6].group == 1 && app.settingsRows[7].group == 2,
+        check(app.settingsRows[0].group == 0 && app.settingsRows[5].group == 0 && app.settingsRows[6].group == 1 &&
+                  app.settingsRows[7].group == 1 && app.settingsRows[8].group == 2,
               "Follow Windows theme and Themes are neighbours in a group of their own");
         const D2D1_RECT_F* follow = hitOf(app, SET_TOGGLE_FOLLOW);
         const D2D1_RECT_F* newTheme = hitOf(app, SET_NEW_THEME);
-        check(follow && newTheme && inside(*follow, app.settingsRows[5].row) && inside(*newTheme, app.settingsRows[6].row),
+        check(follow && newTheme && inside(*follow, app.settingsRows[6].row) && inside(*newTheme, app.settingsRows[7].row),
               "each in its own row");
         check(about(height(app.settingsRows[0].row), (rowTwoLine + sp24) * s) &&
                   about(height(app.settingsRows[2].row), rowTwoLine * s),
               "a slider's row is a two-line row and the slider's line");
-        // Before: eight cards of 58 or 84 with 10 between, 718 in all; a ninth setting since (#324)
-        check(height(panel) / s <= 718.0f + rowTwoLine,
-              "the Appearance page is no taller than it was as eight cards, but for the row added since");
+        const auto* breaks = hitOf(app, SET_TOGGLE_STRICT_BREAKS);
+        check(breaks && app.strictLineBreaks, "the reader starts with strict Markdown breaks");
+        if (breaks) {
+            click(app, *breaks);
+            check(!app.strictLineBreaks && app.layoutDirty, "the switch requests a new layout");
+            click(app, *breaks);
+        }
+        // Before: eight cards of 58 or 84 with 10 between, 718 in all; two more settings since (#324, #351)
+        check(height(panel) / s <= 718.0f + 2 * rowTwoLine,
+              "the Appearance page is no taller than it was as eight cards, plus the two new rows");
     }
 
     // --- Ink: what explains a setting still reads at 4.5 to 1 ------------
@@ -443,6 +450,13 @@ int runSettingsLayoutTests(const char* fixture) {
         draw(app);
         handleMouseWheel(app, app.hwnd, MAKEWPARAM(0, (WORD)(short)-WHEEL_DELTA), over);
         check(app.settingsScrollMax == 0.0f && app.settingsScroll == 0.0f, "a page that fits does not move");
+        const auto* exit = hitOf(app, SET_TOGGLE_ESCAPE_EXIT);
+        check(exit && app.escapeToExit, "Esc exits by default and the switch is reachable");
+        if (exit) {
+            click(app, *exit);
+            check(!app.escapeToExit, "Esc exit can be turned off");
+            click(app, *exit);
+        }
     }
 
     // --- Narrow: sections across the top, a wide control under its label -
@@ -462,13 +476,13 @@ int runSettingsLayoutTests(const char* fixture) {
         open(app, 1, 430, 1100);
         draw(app);
         structure(app, "at 430", pages[1], false);
-        const auto& themes = app.settingsRows[6];
+        const auto& themes = app.settingsRows[7];
         check(themes.stacked && about(height(themes.row), (rowTwoLine + controlBox + sp8) * s) &&
                   themes.control.top >= themes.text.bottom && about(themes.control.left, themes.text.left),
               "at 430 the four theme buttons go under their label, on its left edge");
         const D2D1_RECT_F* newTheme = hitOf(app, SET_NEW_THEME);
         check(newTheme && inside(*newTheme, themes.row), "and stay inside their row");
-        check(!app.settingsRows[5].stacked && !app.settingsRows[3].stacked && !app.settingsRows[2].stacked,
+        check(!app.settingsRows[6].stacked && !app.settingsRows[3].stacked && !app.settingsRows[2].stacked,
               "a switch stays beside its label");
         saveSettingsPreview(app, dir / "frames" / "narrow-430.png");
     }

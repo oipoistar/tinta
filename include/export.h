@@ -15,6 +15,10 @@
 // Opens the dialog and dispatches on the chosen filter/extension
 void exportDocumentAs(App& app, HWND hwnd);
 
+// A read-only window can export a copy, but never over one of its
+// documents, including a different name for the same file (#346).
+bool exportWouldOverwriteSource(const App& app, const std::wstring& path);
+
 // Direct writers (also callable from tests/tools)
 bool exportHtmlFile(App& app, const std::wstring& path);
 bool exportDocxFile(App& app, const std::wstring& path);

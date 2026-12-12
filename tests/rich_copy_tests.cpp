@@ -62,7 +62,10 @@ void checkClipboardHtml(const std::string& html, const std::string& want) {
 void layoutTests(App& app) {
     const std::wstring& text = app.docText;
     std::wstring all = selectionHtmlForRange(app, 0, text.size());
-    check(selectionTextForRange(app, 0, text.size()) == text, "plain text is the document text");
+    const auto plain = clipboardTextForRange(app, 0, text.size());
+    check(selectionTextForRange(app, 0, text.size()) == text, "annotation ranges still match document text");
+    check(has(plain, L"1. Book") && has(plain, L"2. Go") && !has(plain, L"2. Pay"),
+          "plain text uses the displayed numbers around an unnumbered task (#350)");
 
     check(has(all, L"<b>Please review the attached garden plan</b> before"),
           "a bold phrase is one <b> span, the text after it is not bold");
@@ -225,6 +228,8 @@ std::string clipboardFormat(HWND hwnd, UINT format) {
 // Ctrl+A, Ctrl+C through the real key handler, then both formats back
 void clipboardTests(App& app) {
     ClipboardSnapshot saved(app.hwnd);
+    check(saved.captured, "clipboard preserved before exercising Ctrl+C");
+    if (!saved.captured) return;
     keystroke(app, 'A', {true});
     keystroke(app, 'C', {true});
     std::string html = clipboardFormat(app.hwnd, RegisterClipboardFormatW(L"HTML Format"));
@@ -241,7 +246,7 @@ void clipboardTests(App& app) {
         }
         CloseClipboard();
     }
-    check(text == app.docText, "Ctrl+C keeps the plain text");
+    check(text == clipboardTextForRange(app, 0, app.docText.size()), "Ctrl+C includes the displayed numbers");
 }
 }  // namespace
 

@@ -2073,6 +2073,7 @@ void runAction(App& app, HWND hwnd, SheetDoc& doc, int action) {
 
 bool sheetKeyDown(App& app, HWND hwnd, WPARAM key, bool& handled) {
     handled = false;
+    if (app.readOnly) return false;  // leave window shortcuts to the reader
     SheetDoc* docPtr = activeSheet(app);
     if (!docPtr) return false;
     SheetDoc& doc = *docPtr;
@@ -2628,6 +2629,7 @@ void sheetSetCursor(App& app, int x, int y) {
 }
 
 bool sheetMouseDown(App& app, HWND hwnd, int x, int y) {
+    if (app.readOnly) return sheetMiddleDown(app, hwnd, x, y);  // drag to pan, never move cards
     SheetDoc* docPtr = activeSheet(app);
     if (!docPtr) return false;
     SheetDoc& doc = *docPtr;
@@ -3044,6 +3046,7 @@ bool sheetPressed(App& app) {
 }
 
 bool sheetMouseUp(App& app, HWND hwnd, int x, int y) {
+    if (app.readOnly) return sheetMiddleUp(app, hwnd, x, y);
     SheetDoc* docPtr = activeSheet(app);
     if (!docPtr || !docPtr->pressed) return false;
     SheetDoc& doc = *docPtr;
@@ -3280,6 +3283,7 @@ bool sheetMouseWheel(App& app, HWND hwnd, float delta, bool horizontal, int x, i
 }
 
 bool sheetContextMenu(App& app, HWND hwnd, int x, int y, bool byKeys) {
+    if (app.readOnly) return false;
     SheetDoc* doc = activeSheet(app);
     if (!doc) return false;
     // A card being typed in has the text's menu, the one Live has
@@ -3334,6 +3338,7 @@ void sheetCloseTextMenu(App& app) {
 }
 
 bool sheetDropFiles(App& app, HWND hwnd, const std::vector<std::wstring>& files, int x, int y) {
+    if (app.readOnly) return false;
     SheetDoc* doc = activeSheet(app);
     if (!doc) return false;
     D2D1_POINT_2F s = toSheet(app, *doc, (float)x, (float)y);

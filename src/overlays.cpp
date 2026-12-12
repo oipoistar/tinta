@@ -103,7 +103,10 @@ void renderSearchOverlay(App& app) {
         float textX = barX + dpi(app, 42.0f);
         size_t matchCount = app.editMode ? app.editorSearchMatches.size() : app.searchMatches.size();
         std::wstring countText;
-        if (!app.searchQuery.empty()) {
+        if (app.showSearchPanel && app.searchNamesOnly && !app.searchQuery.empty()) {
+            matchCount = app.folderResults.size();
+            if (!app.folderSearchPending) countText = std::to_wstring(matchCount);
+        } else if (!app.searchQuery.empty()) {
             int currentIdx = app.editMode ? app.editorSearchCurrentIndex : app.searchCurrentIndex;
             if (matchCount == 0) countText = tr(app, "search.no_matches");
             else {
@@ -628,8 +631,10 @@ void renderFolderBrowser(App& app) {
                 if (isFolder) drawFolderGlyph(app, gcx, gcy, dpi(app, 13.0f), glyphColor, true);
                 else drawPageGlyph(app, gcx, gcy, dpi(app, 13.0f), glyphColor, true);
             };
-            drawAddButton(folderBtnX, true);
-            drawAddButton(fileBtnX, false);
+            if (!app.readOnly) {
+                drawAddButton(folderBtnX, true);
+                drawAddButton(fileBtnX, false);
+            }
 
             // Pin toggle (#156): a pinned browser survives document clicks
             {
@@ -2645,7 +2650,7 @@ std::vector<SettingsGroupSpec> settingsPage(App& app, int section) {
     if (section == 0) {
         SettingsRowSpec files;
         files.controlOnly = true;
-        page.push_back({tr(app, "settings.group.interface"), {dropdown, dropdown}});
+        page.push_back({tr(app, "settings.group.interface"), {dropdown, dropdown, toggle}});
         page.push_back({tr(app, "settings.group.files"), {toggle, toggle, toggle, toggle, toggle}});
         page.push_back({tr(app, "settings.config_files"), {files}});
     } else if (section == 1) {
@@ -2656,7 +2661,7 @@ std::vector<SettingsGroupSpec> settingsPage(App& app, int section) {
         const SettingsRowSpec themes{settingsChipsWidth(
             app, {tr(app, "settings.browse"), tr(app, "settings.edit"), tr(app, "settings.import"),
                   tr(app, "settings.new")})};
-        page.push_back({tr(app, "settings.group.reading"), {slider, slider, toggle, toggle, folding}});
+        page.push_back({tr(app, "settings.group.reading"), {slider, slider, toggle, toggle, toggle, folding}});
         page.push_back({tr(app, "settings.group.theme"), {toggle, themes}});
         page.push_back({tr(app, "settings.group.window"), {side, toggle}});
     } else if (section == 2) {
@@ -3099,6 +3104,8 @@ void renderSettingsOverlay(App& app) {
             dropdown(slot, tr(app, profKey), app.settingsKeysOpen, SET_KEYS_DROPDOWN, SET_EDIT_KEYS,
                      app.settingsKeysBox);
         }
+        toggleRow("settings.escape_exit", "settings.escape_exit.hint",
+                  app.escapeToExit, SET_TOGGLE_ESCAPE_EXIT);
         toggleRow("settings.folder_search", "settings.folder_search.hint",
                   app.folderSearchEnabled, SET_TOGGLE_FOLDERSEARCH);
         toggleRow("settings.browse_focus_path", "settings.browse_focus_path.hint",
@@ -3126,6 +3133,8 @@ void renderSettingsOverlay(App& app) {
         toggleRow("settings.heading_rules", "settings.heading_rules.hint",
                   app.headingRules, SET_TOGGLE_HEADRULES);
         toggleRow("settings.wrap_code", "settings.wrap_code.hint", app.wrapCode, SET_TOGGLE_WRAPCODE);
+        toggleRow("settings.strict_breaks", "settings.strict_breaks.hint",
+                  app.strictLineBreaks, SET_TOGGLE_STRICT_BREAKS);
         {
             // Folding sections (#316): Off, On (arrows beside headings), or
             // Folded (documents open with every section folded). Each

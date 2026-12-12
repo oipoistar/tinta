@@ -57,7 +57,9 @@ std::wstring titleForPath(App& app, const std::string& path) {
     if (path.empty()) return tr(app, "title.untitled");
     std::wstring wide = toWide(path);
     size_t lastSep = wide.find_last_of(L"\\/");
-    return lastSep == std::wstring::npos ? wide : wide.substr(lastSep + 1);
+    std::wstring title = lastSep == std::wstring::npos ? wide : wide.substr(lastSep + 1);
+    if (app.readOnly) title += std::wstring(L" [") + tr(app, "title.read_only") + L"]";
+    return title;
 }
 
 // Keep the active tab's bookkeeping in sync with the app state (path can
@@ -729,6 +731,7 @@ void tabOpenStartPage(App& app, HWND hwnd) {
 }
 
 void tabOpenQuickNote(App& app, HWND hwnd) {
+    if (app.readOnly) return;
     // Ctrl+N beside a document, in-window: a fresh untitled quick-note tab
     // straight into the editor; the first Ctrl+S runs the classic Save As
     // flow and the tab picks up the chosen name. (The + button opened one
@@ -2426,7 +2429,7 @@ void tabDragMove(App& app, HWND hwnd, int x, int y) {
                         : (app.tabs[index].editMode &&
                            app.tabs[index].editorDirty);
     const std::string& path = active ? app.currentFile : app.tabs[index].path;
-    bool detachable = !dirty && !path.empty() && std::ifstream(toWide(path)).good();
+    bool detachable = !app.readOnly && !dirty && !path.empty() && std::ifstream(toWide(path)).good();
 
     // Clear of the strip: the tab floats as a ghost card until release
     float stripH = chromeTopHeight(app);
@@ -2532,6 +2535,7 @@ void tabDragEnd(App& app, HWND hwnd, int x, int y) {
 }
 
 void tabWindowDropMerge(App& app, HWND hwnd) {
+    if (app.readOnly) return;
     // A tabless window dropped so the cursor lands on another Tinta
     // window's tab strip donates its document there (Notepad-style);
     // multi-tab windows hand tabs over through per-tab drags instead

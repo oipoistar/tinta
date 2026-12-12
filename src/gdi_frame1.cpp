@@ -891,9 +891,10 @@ void renderStartPageGdi(App& app, GdiFrame1Surface& surf) {
         {"start.new", keyLabel(app.keymap[KA_NEWFILE]), false, 2},
         {"start.new_sheet", L"S", false, 6},
     };
+    const int buttonCount = app.readOnly ? 2 : 4;  // Open and Browse, no creation
     IDWriteTextLayout* labels[4] = {};
     float widest = 0.0f;
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < buttonCount; ++i) {
         labels[i] = spLayoutGdi(app, tr(app, btns[i].label), 13.0f,
                                 btns[i].primary ? DWRITE_FONT_WEIGHT_SEMI_BOLD
                                                 : DWRITE_FONT_WEIGHT_NORMAL,
@@ -908,7 +909,7 @@ void renderStartPageGdi(App& app, GdiFrame1Surface& surf) {
     const int cols = widest * 2.0f + btnGap <= leftW ? 2 : 1;
     const float btnW = cols == 2 ? (leftW - btnGap) * 0.5f : leftW;
     const float btnRad = dpi(app, 8.0f);
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < buttonCount; ++i) {
         const Btn& b = btns[i];
         const float bx = x0 + (float)(i % cols) * (btnW + btnGap);
         const float by = btnY + (float)(i / cols) * (btnH + btnGap);
@@ -936,7 +937,7 @@ void renderStartPageGdi(App& app, GdiFrame1Surface& surf) {
         }
         addHit(bx, by, bx + btnW, by + btnH, b.id);
     }
-    btnY += (float)((4 + cols - 1) / cols - 1) * (btnH + btnGap);
+    btnY += (float)((buttonCount + cols - 1) / cols - 1) * (btnH + btnGap);
 
     // RECENT section
     const float recY = btnY + btnH + dpi(app, 34.0f);
@@ -1053,7 +1054,7 @@ void renderStartPageGdi(App& app, GdiFrame1Surface& surf) {
             {L"\u29C9", "start.learn_sheet", "start.learn_sheet_d"},
         };
         const float cardRad = dpi(app, 9.0f);
-        for (int i = 0; i < 4; ++i) {
+        for (int i = 0; i < (app.readOnly ? 3 : 4); ++i) {
             const float padX = dpi(app, 16.0f);
             const float padY = dpi(app, 14.0f);
             IDWriteTextLayout* title = spLayoutGdi(app, tr(app, cards[i].title), 13.0f,

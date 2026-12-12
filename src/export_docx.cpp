@@ -960,8 +960,11 @@ void walkInline(DocxCtx& ctx, const ElementPtr& elem, RunProps props,
             break;
         }
         case ElementType::SoftBreak:
-            emitTextRun(ctx, " ", props, out);
-            break;
+            if (ctx.app.strictLineBreaks) {
+                emitTextRun(ctx, " ", props, out);
+                break;
+            }
+            [[fallthrough]];
         case ElementType::HardBreak:
             out += "<w:r><w:br/></w:r>";
             break;
@@ -1876,6 +1879,7 @@ std::string numberingXml(const DocxCtx& ctx) {
 }  // namespace
 
 bool exportDocxFile(App& app, const std::wstring& path) {
+    if (exportWouldOverwriteSource(app, path)) return false;
     if (!app.root) return false;
 
     DocxCtx ctx{app};

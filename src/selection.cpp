@@ -311,6 +311,29 @@ std::wstring selectionTextForRange(const App& app, size_t start, size_t end) {
     return app.docText.substr(start, end - start);
 }
 
+std::wstring clipboardTextForRange(const App& app, size_t start, size_t end) {
+    end = std::min(end, app.docText.size());
+    if (start >= end) return {};
+    // The marker is painted separately. Keep it out of search and hit
+    // testing, and add it only to plain text. Rich copy already uses <ol>.
+    std::wstring text;
+    size_t pos = start;
+    auto item = std::lower_bound(app.docListItems.begin(), app.docListItems.end(), start,
+        [](const App::DocListItem& it, size_t at) { return it.start < at; });
+    for (; item != app.docListItems.end() && item->start < end; ++item) {
+        if (!item->ordered || item->task) continue;
+        // A word selected at the start of a line is still just a word.
+        if (item->start == start && end < item->end && app.docText[end] != L'\n' &&
+            app.docText.find(L'\n', start) >= end) continue;
+        text.append(app.docText, pos, item->start - pos);
+        text.append(item->depth * 2, L' ');
+        text += std::to_wstring(item->number) + L". ";
+        pos = item->start;
+    }
+    text.append(app.docText, pos, end - pos);
+    return text;
+}
+
 // A link's address as an HTML attribute value
 static std::wstring hrefAttribute(const std::string& url) {
     std::wstring out;
@@ -524,7 +547,7 @@ std::wstring selectionHtmlForRange(const App& app, size_t start, size_t end) {
 }
 
 bool copySelectionRange(const App& app, HWND hwnd, size_t start, size_t end, bool* held) {
-    std::wstring text = selectionTextForRange(app, start, end);
+    std::wstring text = clipboardTextForRange(app, start, end);
     if (text.empty()) return false;
     return copyRichTextToClipboard(hwnd, text, selectionHtmlForRange(app, start, end), held);
 }

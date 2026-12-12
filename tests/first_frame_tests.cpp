@@ -412,6 +412,17 @@ void parity(const fs::path& dir) {
         check(start.gdi, "the start page is painted without Direct2D (" + stage.name + ")");
         checkSame(start, "start page, " + stage.name);
 
+        app.readOnly = true;
+        Painted reader = paintBoth(stage, "read-only start page");
+        checkSame(reader, "read-only start page, " + stage.name);
+        bool hasOpen = false, hasCreate = false;
+        for (const auto& hit : app.startPageHits) {
+            if (hit.second == 1) hasOpen = true;
+            if (hit.second == 2 || hit.second == 6 || hit.second == 23) hasCreate = true;
+        }
+        check(hasOpen && !hasCreate, "read-only start page can open a file but cannot create one");
+        app.readOnly = false;
+
         showDocument(app, dir / "text.md");
         Painted top = paintBoth(stage, "text.md");
         check(top.gdi, "a document of text is painted without Direct2D (" + stage.name + ")");

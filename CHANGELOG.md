@@ -2,7 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+- Open a file with `tinta --read-only notes.md` in its own reading window. You can search, copy and print without changing the document, even if files normally open in the editor. Requested by @milnak (#346)
+- Turn off **Exit with Esc** in Settings → General to keep reading after an extra Esc. Esc still dismisses panels, and Q still quits. Requested by @sungnix (#348)
+- Choose **File names only** in the Ctrl+Shift+F panel to filter open tabs and nearby Markdown files without searching their contents. Requested by @ldfheros (#349)
+- Turn off **Strict line breaks** in Settings → Appearance to keep single newlines in the reading view and in HTML and Word exports. Requested by @willtse (#351)
+
 ### Fixed
+- Copying a numbered list as plain text keeps the numbers shown on the page, even when every item was written with the same number. Reported by @a86022 (#350)
 - An HTML character reference is the character it stands for. Only `&lt;` `&gt;` `&amp;` `&quot;` and `&nbsp;` were read: `&emsp;`, `&copy;`, `&mdash;`, `&rarr;` and every number (`&#8195;`, `&#x2003;`) stood in the page as written. All of HTML's names are now read, in Markdown text and in raw HTML alike, so a table of contents can be indented with `&emsp;`. A name HTML does not have, inline code and a fenced block stay as written, and a `~`, `=` or `^` written as a number marks nothing. Reported and contributed by @tferi99 (#352)
 
 ### Changed

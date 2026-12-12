@@ -2011,6 +2011,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 settings.zenWidthPct = app->zenWidthPct;
                 settings.headingRules = app->headingRules;
                 settings.wrapCode = app->wrapCode;
+                settings.searchNamesOnly = app->searchNamesOnly;
+                settings.escapeToExit = app->escapeToExit;
+                settings.strictLineBreaks = app->strictLineBreaks;
                 settings.middleClickScroll = app->middleClickScroll;
                 settings.foldSections = app->foldSections;
                 settings.foldOnOpen = app->foldOnOpen;
@@ -2090,6 +2093,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
     bool forceTabStripArg = false;
     bool forceRegister = false;
     bool cascadeWindow = false;   // offset from the saved position (new-file windows)
+    bool readOnly = false;
     bool startInEditMode = false; // open straight into the editor
     bool quickNote = false;       // Ctrl+N: untitled buffer, no backing file
     std::wstring printPagesDir;   // debug: render print pages as PNGs and exit
@@ -2114,6 +2118,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         } else if (arg == L"--tabbed") {
             // Drag-out satellites keep the tab row even with one tab
             forceTabStripArg = true;
+        } else if (arg == L"--read-only" || arg == L"--readonly") {
+            readOnly = true;
         } else if (arg == L"--edit") {
             startInEditMode = true;
         } else if (arg == L"--new") {
@@ -2141,10 +2147,14 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         }
     }
 
+    // A viewing window neither joins nor receives tabs from an editable
+    // window. The flag wins over --edit/--new in either order (#346).
+    if (readOnly) startInEditMode = quickNote = false;
+
     // Fast single-instance handoff: a plain file launch joins the existing
     // window as a new tab (Win11 Notepad model) in ~2-3 ms before any
     // theme/i18n/Direct2D setup runs.
-    HWND existingWindow = FindWindowW(L"Tinta", nullptr);
+    HWND existingWindow = readOnly ? nullptr : FindWindowW(L"Tinta", nullptr);
     if (existingWindow && !inputFile.empty() && !quickNote && !cascadeWindow &&
         !forceRegister && printPagesDir.empty() && exportHtmlPath.empty() &&
         exportDocxPath.empty() && exportPdfPath.empty() &&
@@ -2173,6 +2183,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
     // Skip compiling Midnight CSS in App's constructor; the real startup theme
     // is selected from savedSettings immediately below.
     App app{App::SkipDefaultTheme{}};
+    app.readOnly = readOnly;
     app.showStats = showStatsArg;
     app.forceTabStrip = forceTabStripArg;
     auto t0 = startupStart;
@@ -2258,6 +2269,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
     app.zenWidthPct = savedSettings.zenWidthPct;
     app.headingRules = savedSettings.headingRules;
     app.wrapCode = savedSettings.wrapCode;
+    app.searchNamesOnly = savedSettings.searchNamesOnly;
+    app.escapeToExit = savedSettings.escapeToExit;
+    app.strictLineBreaks = savedSettings.strictLineBreaks;
     app.middleClickScroll = savedSettings.middleClickScroll;
     app.foldSections = savedSettings.foldSections;
     app.foldOnOpen = savedSettings.foldOnOpen;
@@ -2338,7 +2352,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
     wc.hIcon = LoadIconW(hInstance, L"IDI_ICON1");
     wc.hIconSm = LoadIconW(hInstance, L"IDI_ICON1");
-    wc.lpszClassName = L"Tinta";
+    wc.lpszClassName = readOnly ? L"TintaReadOnly" : L"Tinta";
     RegisterClassExW(&wc);
 
     // Validate the saved window position against the monitors that exist
@@ -2381,11 +2395,11 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
 
     // Only the primary window persists and restores the tab session;
     // deliberate offshoots (new-note windows, drag-outs) are satellites
-    app.sessionOwner = !cascadeWindow && !quickNote;
+    app.sessionOwner = !readOnly && !cascadeWindow && !quickNote;
 
     app.hwnd = CreateWindowExW(
         WS_EX_ACCEPTFILES,
-        L"Tinta",
+        wc.lpszClassName,
         L"Tinta",
         WS_OVERLAPPEDWINDOW,
         windowX, windowY,
@@ -2497,7 +2511,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
     // back, beside the file the launch was given (#323).
     // When launching an explicit inputFile, defer session tab disk checks until
     // after Frame 1 so offline/slow previous tabs cannot stall opening the file.
-    bool restoreSession = !quickNote && !cascadeWindow && !startInEditMode &&
+    bool restoreSession = app.sessionOwner && !startInEditMode &&
                           printPagesDir.empty() && savedSettings.openInTabs &&
                           !savedSettings.sessionTabs.empty();
     bool deferSessionSeed = restoreSession && !inputFile.empty();
@@ -2715,8 +2729,10 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
 
     // Draft autosave sweep (crash recovery), and the offer to restore
     // whatever a crashed instance left behind
-    SetTimer(app.hwnd, TIMER_DRAFT_SAVE, DRAFT_SAVE_INTERVAL_MS, nullptr);
-    draftsScanForRecovery(app);
+    if (!readOnly) {
+        SetTimer(app.hwnd, TIMER_DRAFT_SAVE, DRAFT_SAVE_INTERVAL_MS, nullptr);
+        draftsScanForRecovery(app);
+    }
 
     app.metrics.totalStartupUs = usElapsed(startupStart);
 

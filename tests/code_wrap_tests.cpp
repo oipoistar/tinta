@@ -771,17 +771,21 @@ void settingsRow(App& app) {
             const D2D1_RECT_F panel = settingsPanelRect(app);
             const D2D1_RECT_F* toggle = hitOf(app, SET_TOGGLE_WRAPCODE);
             const D2D1_RECT_F* rules = hitOf(app, SET_TOGGLE_HEADRULES);
+            const D2D1_RECT_F* breaks = hitOf(app, SET_TOGGLE_STRICT_BREAKS);
             const D2D1_RECT_F* folding = hitOf(app, SET_FOLD_ON);
-            check(toggle && rules && folding, where + ": the row's toggle is on the page");
-            if (!toggle || !rules || !folding) continue;
+            check(toggle && rules && breaks && folding, where + ": the row's toggle is on the page");
+            if (!toggle || !rules || !breaks || !folding) continue;
             const App::SettingsRowBox* row = rowOf(app, *toggle);
             const App::SettingsRowBox* above = rowOf(app, *rules);
-            const App::SettingsRowBox* below = rowOf(app, *folding);
-            check(row && above && below, where + ": each control is in a row");
-            if (!row || !above || !below) continue;
-            check(row->group == above->group && row->group == below->group, where + ": in the reading group");
-            check(uiframe::about(above->row.bottom, row->row.top) && uiframe::about(row->row.bottom, below->row.top),
-                  where + ": right under Heading separators, over Fold sections");
+            const App::SettingsRowBox* below = rowOf(app, *breaks);
+            const App::SettingsRowBox* lastRow = rowOf(app, *folding);
+            check(row && above && below && lastRow, where + ": each control is in a row");
+            if (!row || !above || !below || !lastRow) continue;
+            check(row->group == above->group && row->group == below->group && row->group == lastRow->group,
+                  where + ": in the reading group");
+            check(uiframe::about(above->row.bottom, row->row.top) && uiframe::about(row->row.bottom, below->row.top) &&
+                      uiframe::about(below->row.bottom, lastRow->row.top),
+                  where + ": Heading separators, Wrap code, Strict line breaks, Fold sections in order");
             check(inside(row->row, panel) && inside(*toggle, row->row) && uiframe::overlap(*toggle, row->control),
                   where + ": inside the dialog, the toggle in the row's control");
             check(uiframe::about(uiframe::width(*toggle), uiframe::width(*rules)) &&

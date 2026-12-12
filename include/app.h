@@ -409,6 +409,7 @@ struct Settings {
     // files join the current document's matches
     bool folderSearchEnabled = true;
     bool tabSearchEnabled = true;
+    bool searchNamesOnly = false;  // results panel only (#349)
     // B opens the folder browser with the path box focused (#81)
     bool browserFocusPath = false;
     // Plain file launches join the existing window as a new tab (Win11
@@ -444,6 +445,8 @@ struct Settings {
     // Long lines in code blocks wrap at the block's edge (#324): off, the
     // block grows as wide as its longest line and the page scrolls sideways
     bool wrapCode = true;
+    bool strictLineBreaks = true;  // join soft breaks in prose (#351)
+    bool escapeToExit = true;      // only the final Escape in reading view (#348)
     bool middleClickScroll = true;  // a middle click scrolls the view towards the pointer (#331)
     // Folding sections in the reading view (#316): the arrows beside
     // headings, and whether documents open with every section folded
@@ -1079,7 +1082,9 @@ struct App {
     int readingWidthPct = 100;  // mirrors Settings (#82); 100 = full width
     int zenWidthPct = 60;
     bool headingRules = true;   // mirrors Settings (#154)
-    bool wrapCode = true;       // mirrors Settings (#324)
+    bool wrapCode = true;
+    bool strictLineBreaks = true;  // join soft breaks in prose (#351)
+    bool escapeToExit = true;
     bool middleClickScroll = true;  // mirrors Settings (#331)
     // Folding sections (#316), mirroring Settings: the arrows beside
     // headings, and documents opening with every section folded
@@ -1544,6 +1549,7 @@ struct App {
     // thread while the panel is up (#246)
     bool folderSearchEnabled = true;
     bool tabSearchEnabled = true;
+    bool searchNamesOnly = false;  // results panel only (#349)
     bool folderSearchPending = false;  // waiting on the debounce or the scan
     // B opens the folder browser with the path box focused (#81)
     bool browserFocusPath = false;
@@ -1956,6 +1962,7 @@ struct App {
     // The view a Markdown file opens in (#322), an OpenMode; held, a file
     // opens in the reading view whatever it says
     int openMode = 0;
+    bool readOnly = false;  // --read-only applies to the whole window, never saved (#346)
     bool openModeHeld = false;
 
     // Soft-wrap metrics: cumulative visual rows before each logical line

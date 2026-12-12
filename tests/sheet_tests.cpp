@@ -478,9 +478,11 @@ void commands(App& app, SheetDoc& doc, const fs::path& dir, const fs::path& out)
     // Copy as Mermaid, and a pasted flowchart becomes cards
     {
         ClipboardSnapshot saved(app.hwnd);
+        check(saved.captured, "clipboard preserved before the sheet test");
+        if (!saved.captured) return;
         runAction(app, app.hwnd, doc, ACT_COPY_MERMAID);
         std::wstring text;
-        if (OpenClipboard(app.hwnd)) {
+        if (ClipboardSnapshot::open(app.hwnd)) {
             if (HANDLE h = GetClipboardData(CF_UNICODETEXT)) {
                 if (auto* p = static_cast<const wchar_t*>(GlobalLock(h))) {
                     text = p;
@@ -1119,6 +1121,8 @@ void tenMore(App& app, const fs::path& dir, const fs::path& out) {
         // Lines pasted on a list item in the card are its items, as in Live (#305)
         {
             ClipboardSnapshot saved(app.hwnd);
+            check(saved.captured, "clipboard preserved before the sheet test");
+            if (!saved.captured) return;
             doc.edit.text = L"- one";
             doc.edit.caret = doc.edit.anchor = 5;
             check(copyToClipboard(app.hwnd, L"\ntwo\nthree"), "the test's lines reach the clipboard");

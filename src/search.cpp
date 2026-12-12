@@ -109,13 +109,14 @@ void startFolderSearchScan(App& app) {
     // Other tabs first, in strip order; a tab being edited is searched in
     // its parked buffer, unsaved changes included
     std::vector<ScanSource> tabs;
+    const bool namesOnly = app.searchNamesOnly;
     if (app.tabSearchEnabled) {
         for (size_t i = 0; i < app.tabs.size(); i++) {
             const App::DocTab& tab = app.tabs[i];
             if ((int)i == app.activeTab || tab.path.empty()) continue;
             ScanSource source;
             source.path = toWide(tab.path);
-            if (tab.editMode && !tab.editorText.empty()) {
+            if (!namesOnly && tab.editMode && !tab.editorText.empty()) {
                 source.hasText = true;
                 source.text = tab.editorText;
             }
@@ -131,12 +132,21 @@ void startFolderSearchScan(App& app) {
     std::wstring queryLower = toLower(app.searchQuery);
     HWND hwnd = app.hwnd;
 
-    std::thread([generation, queryLower, tabs, folder, current, hwnd] {
+    std::thread([generation, queryLower, tabs = std::move(tabs), folder, current, hwnd, namesOnly] {
         auto* msg = new FolderScanMsg{generation, {}};
+        // Filter before sorting and without reading files or parked buffers.
+        auto wanted = [&](const std::filesystem::path& path) {
+            return !namesOnly || toLower(path.filename().wstring()).find(queryLower) != std::wstring::npos;
+        };
         auto add = [&](const std::filesystem::path& path, bool openTab,
-                       const std::wstring& content) {
-            App::FolderFileResult result = scanText(content, queryLower);
-            if (result.totalMatches == 0) return false;
+                       const std::wstring* buffer = nullptr) {
+            App::FolderFileResult result;
+            if (!namesOnly) {
+                std::wstring content;
+                if (!buffer && !readSmallFile(path, content)) return false;
+                result = scanText(buffer ? *buffer : content, queryLower);
+                if (result.totalMatches == 0) return false;
+            }
             result.fileName = path.filename().wstring();
             result.fullPath = path.wstring();
             result.openTab = openTab;
@@ -144,19 +154,20 @@ void startFolderSearchScan(App& app) {
             return true;
         };
         for (const auto& tab : tabs) {
-            std::wstring content;
-            if (tab.hasText) content = tab.text;
-            else if (!readSmallFile(tab.path, content)) continue;
-            add(tab.path, true, content);
+            if (wanted(tab.path)) add(tab.path, true, tab.hasText ? &tab.text : nullptr);
         }
         if (!folder.empty()) {
             // The folder's other Markdown files, by name; the open document
             // and files already listed as tabs are not repeated
             std::vector<std::filesystem::path> siblings;
             std::error_code ec;
-            for (const auto& entry : std::filesystem::directory_iterator(folder, ec)) {
-                if (siblings.size() >= 400) break;
-                if (!entry.is_regular_file(ec)) continue;
+            // The content scan limits disk reads. A name filter must also
+            // find a file beyond the first 400 directory entries.
+            std::filesystem::directory_iterator it(folder, ec), end;
+            for (; !ec && it != end; it.increment(ec)) {
+                const auto& entry = *it;
+                if (!namesOnly && siblings.size() >= 400) break;
+                if (!wanted(entry.path()) || !entry.is_regular_file(ec)) continue;
                 std::wstring ext = entry.path().extension().wstring();
                 for (auto& c : ext) c = (wchar_t)std::towlower(c);
                 if (ext != L".md" && ext != L".markdown") continue;
@@ -171,9 +182,8 @@ void startFolderSearchScan(App& app) {
                       });
             int found = 0;
             for (const auto& path : siblings) {
-                if (found >= 50) break;
-                std::wstring content;
-                if (readSmallFile(path, content) && add(path, false, content)) found++;
+                if (!namesOnly && found >= 50) break;
+                if (add(path, false)) found++;
             }
         }
         if (!PostMessageW(hwnd, WM_APP_FOLDER_SEARCH, 0, (LPARAM)msg)) delete msg;
@@ -212,6 +222,7 @@ void performSearch(App& app) {
         }
     }
 
+    if (app.showSearchPanel && app.searchNamesOnly) return;
     if (app.searchQuery.empty() || !app.root) return;
 
     // docText and textRects must cover the whole document before searching

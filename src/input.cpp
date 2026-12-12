@@ -386,6 +386,7 @@ static void launchDocumentWindow(const std::wstring& fullPath) {
 // N key / context menu: open the folder browser with the new-file naming
 // row already active
 static void startNewFileFlow(App& app, HWND hwnd) {
+    if (app.readOnly) return;
     if (!app.showFolderBrowser) {
         app.showFolderBrowser = true;
         app.folderBrowserAnimation = 0;
@@ -500,6 +501,7 @@ static void commitFolderBrowserPath(App& app) {
 // Enter in the naming box: creates the file/folder in the browsed directory.
 // A new folder is entered; a new file opens straight into edit mode.
 static void commitFolderBrowserNaming(App& app) {
+    if (app.readOnly) return;
     std::wstring name = cleanPathInput(app.folderBrowserInput);
     if (name.empty()) {
         closeFolderBrowserInput(app);
@@ -1000,6 +1002,13 @@ static void settingsAction(App& app, HWND hwnd, int action) {
             app.headingRules = !app.headingRules;
             // Layout shifts (the rule adds height), so a repaint alone
             // is not enough
+            app.layoutDirty = true;
+            break;
+        case SET_TOGGLE_ESCAPE_EXIT:
+            app.escapeToExit = !app.escapeToExit;
+            break;
+        case SET_TOGGLE_STRICT_BREAKS:
+            app.strictLineBreaks = !app.strictLineBreaks;
             app.layoutDirty = true;
             break;
         case SET_TOGGLE_WRAPCODE:
@@ -2059,6 +2068,7 @@ static void closeSearchIfOpen(App& app) {
 }
 
 static void invokeContextMenuAction(App& app, HWND hwnd, int item) {
+    if (app.readOnly && !contextMenuItemEnabled(app, item)) return;
     switch (item) {
         case CTX_COPY:
             if (app.hasSelection && app.selAnchor != app.selFocus) {
@@ -2993,6 +3003,7 @@ void openFromDocument(App& app, HWND hwnd, const std::string& address, const std
 // A ghost reference: text files can be created on the spot; binary
 // documents need an existing file from their own application.
 static void offerCreateFileRef(App& app, const std::string& url) {
+    if (app.readOnly) return;
     std::string path = qmd::splitLinkTarget(url).path;
     if (qmd::fileRefIsExternal(path)) {
         auto wide = toWide(path);
@@ -3043,6 +3054,7 @@ static bool openFileRefTarget(App& app, HWND hwnd, const std::string& url) {
 // Start page actions (design t7). Ids match startPageHitAt: 1 open,
 // 2 new document, 3 browse, 4 clear, 5 shortcuts, 10+i recent, 20+i learn.
 static void startPageInvoke(App& app, HWND hwnd, int id) {
+    if (app.readOnly && (id == 2 || id == 6 || id == 23)) return;
     if (id == 1) {
         openFileDialog(app, hwnd);
     } else if (id == 2) {
@@ -3124,7 +3136,7 @@ static void createRefAction(App& app, HWND hwnd, int action) {
         InvalidateRect(hwnd, nullptr, FALSE);
         return;
     }
-    if (action == 1 && !app.createRefPath.empty()) {
+    if (!app.readOnly && action == 1 && !app.createRefPath.empty()) {
         std::filesystem::path target(toWide(app.createRefPath));
         std::error_code ec;
         if (target.has_parent_path()) {
@@ -3208,6 +3220,7 @@ void navigateForward(App& app, HWND hwnd) {
 
 // Task checkbox under the mouse, or nullptr (viewer mode only)
 static const App::TaskRect* taskRectAt(const App& app) {
+    if (app.readOnly) return nullptr;
     if (app.editMode) return nullptr;
     float docX = (app.mouseX - documentViewportX(app)) + app.scrollX;
     float docY = app.mouseY + app.scrollY;
@@ -3225,6 +3238,7 @@ static const App::TaskRect* taskRectAt(const App& app) {
 // raw bytes; the neighbors are verified so a file that changed since the
 // last layout is left alone. The file watcher then reloads the view.
 static void toggleTaskOnDisk(App& app, HWND hwnd, size_t markOffset, bool wasChecked) {
+    if (app.readOnly) return;
     if (app.currentFile.empty()) return;
     std::wstring widePath = toWide(app.currentFile);
     std::ifstream in(widePath, std::ios::binary);
@@ -3841,6 +3855,7 @@ void handleMouseUp(App& app, HWND hwnd, WPARAM, LPARAM lParam) {
             }
             if (inHeader && clickY >= g.btnY && clickY <= g.btnY + g.btnSize &&
                 clickX >= g.folderBtnX && clickX <= g.fileBtnX + g.btnSize) {
+                if (app.readOnly) return;
                 // + folder / + file buttons: start naming a new item
                 app.folderBrowserNaming =
                     (clickX < g.folderBtnX + g.btnSize + dpi(app, 2.0f)) ? 2 : 1;
@@ -4528,6 +4543,7 @@ bool handleKeyDown(App& app, HWND hwnd, WPARAM wParam) {
     // Focus transitions precede cell keyboard capture, including Ctrl+H (#223).
     if (ctrl && !shiftDown && (wParam == 'F' || wParam == 'H') &&
         !app.confirmExitPending) {
+        if (app.readOnly && wParam == 'H') return true;
         if (wParam == 'H' && !app.editMode) enterEditMode(app);
         openSearchInput(app, wParam == 'H');
         return true;
@@ -4645,6 +4661,7 @@ bool handleKeyDown(App& app, HWND hwnd, WPARAM wParam) {
                 }
                 break;
             case 'N':
+                if (app.readOnly) return true;
                 // Quick note, Notepad model: Ctrl+N stays in this window
                 // (the launcher or an empty tab is taken over in place, a
                 // document gets a fresh note tab); Ctrl+Shift+N spawns a
@@ -4691,10 +4708,10 @@ bool handleKeyDown(App& app, HWND hwnd, WPARAM wParam) {
                     // A copy the clipboard refused keeps its selection
                     if (copied) app.hasSelection = false;
                 } else if (app.root) {
-                    // If no selection, copy all
-                    std::wstring allText;
-                    extractText(app.root, allText);
-                    copied = copyToClipboard(hwnd, allText, &held);
+                    // With no selection, copy the rendered page, including
+                    // list numbers, just as Ctrl+A then Ctrl+C does (#350).
+                    ensureLayoutComplete(app);
+                    copied = copyToClipboard(hwnd, clipboardTextForRange(app, 0, app.docText.size()), &held);
                 }
                 // "Copied!" only for what reached the clipboard
                 if (copied) {
@@ -4824,7 +4841,7 @@ bool handleKeyDown(App& app, HWND hwnd, WPARAM wParam) {
                     app.themeChooserAnimation = 0;
                 } else if (app.zenMode) {
                     toggleZenMode(app, hwnd);
-                } else {
+                } else if (app.escapeToExit) {
                     // Through WM_CLOSE: unsaved tabs ask or become drafts
                     // (#252), and the session is saved
                     PostMessageW(hwnd, WM_CLOSE, 0, 0);

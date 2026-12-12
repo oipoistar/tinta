@@ -1164,9 +1164,11 @@ static void layoutInlineContent(App& app, const std::vector<ElementPtr>& element
             }
 
             case ElementType::SoftBreak:
-                text = L" ";
-                break;
-
+                if (app.strictLineBreaks) {
+                    text = L" ";
+                    break;
+                }
+                [[fallthrough]];
             case ElementType::HardBreak:
                 app.docText += L"\n";
                 x = startX;

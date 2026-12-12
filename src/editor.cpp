@@ -1878,6 +1878,7 @@ void editorScrollToSourceOffset(App& app, size_t byteOffset) {
 
 void restoreEditBuffer(App& app, const std::wstring& text, bool dirty,
                        float scrollY, size_t cursor, bool bom) {
+    if (app.readOnly) return;
     std::string content = toUtf8(text);
     if (bom) content.insert(0, UTF8_BOM);
     enterEditModeWithContent(app, content, false);
@@ -1891,6 +1892,7 @@ void restoreEditBuffer(App& app, const std::wstring& text, bool dirty,
 }
 
 void enterEditMode(App& app) {
+    if (app.readOnly) return;
     if (app.editMode) { setEditorReadingPreview(app, false); return; }
     // A sheet saves before its own text opens in the editor
     if (sheetActive(app)) sheetLeave(app);
@@ -1935,6 +1937,7 @@ void enterEditMode(App& app) {
 // read open as they always did; so does anything while the setting is
 // held, as a find result is, which opens to show its match on the page
 bool openModeApplies(const App& app) {
+    if (app.readOnly) return false;
     if (app.openMode != OPEN_LIVE && app.openMode != OPEN_SOURCE) return false;
     if (app.openModeHeld || app.editMode || app.currentFile.empty()) return false;
     const std::string& path = app.currentFile;
@@ -1970,6 +1973,7 @@ void applyOpenMode(App& app) {
 }
 
 void enterQuickNoteMode(App& app) {
+    if (app.readOnly) return;
     app.currentFile.clear();
     app.startPageEmbeddedOpen = false;  // the note replaces any Learn doc
     enterEditModeWithContent(app, std::string());
@@ -1980,6 +1984,7 @@ void enterQuickNoteMode(App& app) {
 // back at its original file when it had one
 void enterRecoveredDraft(App& app, HWND hwnd, const std::string& content,
                          const std::string& origPath) {
+    if (app.readOnly) return;
     // The draft of a file that is open already, as a restored session tab
     // usually is (#252), takes over that tab while it has no unsaved edits
     // of its own, instead of opening a second tab for the same file
@@ -2571,6 +2576,7 @@ static void writeEditorFile(App& app, HWND hwnd) {
 }
 
 void saveEditorFile(App& app, HWND hwnd) {
+    if (app.readOnly) return;
     tableEditCommit(app);
     if (app.currentFile.empty()) {
         saveEditorFileAs(app, hwnd);
@@ -2590,6 +2596,7 @@ void saveEditorFile(App& app, HWND hwnd) {
 
 // Save As (#121): pick a new path, write there, and the tab follows
 void saveEditorFileAs(App& app, HWND hwnd) {
+    if (app.readOnly) return;
     auto key = frontmatterSeenKey(app);
     std::string firstSeen = app.frontmatterFirstSeen.count(key) ? app.frontmatterFirstSeen[key] : "";
     if (!promptSaveAsPath(app, hwnd)) return;  // cancel keeps the old path
@@ -2613,6 +2620,7 @@ void saveEditorFileAs(App& app, HWND hwnd) {
 // variant copies the viewed file — either way the document continues
 // under the chosen name
 void saveFileAs(App& app, HWND hwnd) {
+    if (app.readOnly) return;
     if (app.editMode) {
         saveEditorFileAs(app, hwnd);
         return;

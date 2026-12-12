@@ -2004,7 +2004,7 @@ void renderSheet(App& app) {
     }
     drawPeek(app, doc, p);
     if (doc.readOnly) {
-        std::wstring text = tr(app, "sheet.read_only");
+        std::wstring text = tr(app, doc.loadError.empty() ? "sheet.read_only_short" : "sheet.read_only");
         IDWriteTextLayout* l = makeLayout(app, text, textFormat(app, uiFace(), dpi(app, 12.5f), DWRITE_FONT_WEIGHT_NORMAL), v.right - v.left - dpi(app, 80.0f), 200);
         DWRITE_TEXT_METRICS m = metrics(l);
         float cx = (v.left + v.right) * 0.5f;

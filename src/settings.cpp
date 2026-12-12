@@ -101,6 +101,9 @@ void saveSettings(const Settings& settings) {
     file << "readingWidthPct=" << settings.readingWidthPct << "\n";
     file << "zenWidthPct=" << settings.zenWidthPct << "\n";
     file << "headingRules=" << (settings.headingRules ? 1 : 0) << "\n";
+    file << "strictLineBreaks=" << (settings.strictLineBreaks ? 1 : 0) << "\n";
+    file << "escapeToExit=" << (settings.escapeToExit ? 1 : 0) << "\n";
+    file << "searchNamesOnly=" << (settings.searchNamesOnly ? 1 : 0) << "\n";
     file << "wrapCode=" << (settings.wrapCode ? 1 : 0) << "\n";
     file << "middleClickScroll=" << (settings.middleClickScroll ? 1 : 0) << "\n";
     file << "foldSections=" << (settings.foldSections ? 1 : 0) << "\n";
@@ -244,6 +247,7 @@ void persistSearchScopes(const App& app) {
     Settings settings = loadSettings();
     settings.folderSearchEnabled = app.folderSearchEnabled;
     settings.tabSearchEnabled = app.tabSearchEnabled;
+    settings.searchNamesOnly = app.searchNamesOnly;
     saveSettings(settings);
 }
 
@@ -474,6 +478,12 @@ Settings loadSettings() {
             if (parseIntPrefix(value, w) && w >= 30 && w <= 100) settings.zenWidthPct = w;
         } else if (key == "headingRules") {
             settings.headingRules = (value == "1");
+        } else if (key == "strictLineBreaks") {
+            settings.strictLineBreaks = (value != "0");
+        } else if (key == "escapeToExit") {
+            settings.escapeToExit = (value != "0");
+        } else if (key == "searchNamesOnly") {
+            settings.searchNamesOnly = (value == "1");
         } else if (key == "wrapCode") {
             settings.wrapCode = (value != "0");
         } else if (key == "middleClickScroll") {

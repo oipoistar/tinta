@@ -179,6 +179,7 @@ void sanitizeForComment(std::string& text) {
 }
 
 void writeSourceAndReload(App& app, HWND hwnd, const std::string& src) {
+    if (app.readOnly) return;
     if (app.currentFile.empty()) return;
     // The reading view holds the text as it was read, its lines ending in a
     // line feed whatever the file has. Written as held, a file with Windows
@@ -849,6 +850,7 @@ void annotationScrollTo(App& app, int index) {
 }
 
 void annotationOpenEditor(App& app, int index) {
+    if (app.readOnly) return;
     if (index < 0 || index >= (int)app.annotations.size()) return;
     app.annotEditorOpen = true;
     app.annotEditorIndex = index;
@@ -868,6 +870,7 @@ void annotationOpenEditor(App& app, int index) {
 }
 
 bool annotationBeginCreate(App& app) {
+    if (app.readOnly) return false;
     if (app.editMode || app.currentFile.empty() || !app.hasSelection ||
         app.selAnchor == app.selFocus) {
         return false;

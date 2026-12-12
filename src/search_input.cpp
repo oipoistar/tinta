@@ -259,8 +259,8 @@ void closeSearchInput(App& app) {
         if (last.hasPos) last.pos = app.editMode ? app.editorSearchMatches[index].startPos : app.searchMatches[index].startPos;
     }
     releaseSearchInput(app);
-    closeSearchPanel(app);  // the results panel lives with the bar (#246)
     app.showSearch = false;
+    closeSearchPanel(app);  // the results panel lives with the bar (#246)
     app.searchQuery.clear();
     app.searchFields[0] = {};
     app.searchMatches.clear();
@@ -308,6 +308,8 @@ bool searchInputKeyDown(App& app, HWND hwnd, WPARAM key) {
     } else if (key == VK_RETURN || key == VK_UP || key == VK_DOWN) {
         if (key == VK_RETURN && app.searchReplaceMode && ctrl) editorReplaceAll(app, hwnd);
         else if (key == VK_RETURN && field) editorReplaceCurrent(app, hwnd);
+        else if (key == VK_RETURN && app.showSearchPanel && app.searchNamesOnly)
+            searchPanelOpenFile(app, hwnd, 0, -1);
         else stepMatch(app, key == VK_UP || (key == VK_RETURN && shift));
     } else if (key == VK_LEFT || key == VK_RIGHT || key == VK_HOME || key == VK_END) {
         bool forward = key == VK_RIGHT;

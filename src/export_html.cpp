@@ -1475,7 +1475,7 @@ void walk(ExportCtx& ctx, const ElementPtr& elem) {
             emitImage(ctx, elem);
             break;
         case ElementType::SoftBreak:
-            ctx.out += "\n";
+            ctx.out += ctx.app.strictLineBreaks ? "\n" : "<br/>\n";
             break;
         case ElementType::HardBreak:
             ctx.out += "<br/>\n";
@@ -1624,7 +1624,22 @@ std::string cssFontList(const std::wstring& family, bool mono) {
 
 }  // namespace
 
+bool exportWouldOverwriteSource(const App& app, const std::wstring& path) {
+    if (!app.readOnly) return false;
+    auto same = [&](const std::string& file) {
+        if (file.empty()) return false;
+        const auto source = toWide(file);
+        std::error_code ec;
+        return _wcsicmp(source.c_str(), path.c_str()) == 0 || std::filesystem::equivalent(source, path, ec);
+    };
+    if (same(app.currentFile)) return true;
+    for (const auto& tab : app.tabs)
+        if (same(tab.path)) return true;
+    return false;
+}
+
 bool exportHtmlFile(App& app, const std::wstring& path) {
+    if (exportWouldOverwriteSource(app, path)) return false;
     if (!app.root) return false;
 
     std::string bodyFont = cssFontList(app.theme.fontFamily, false);

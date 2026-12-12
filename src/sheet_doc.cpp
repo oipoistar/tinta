@@ -176,7 +176,7 @@ namespace {
 void loadModel(App& app, SheetDoc& doc) {
     doc.loadedSource = app.sourceText;
     doc.loadError.clear();
-    doc.readOnly = false;
+    doc.readOnly = app.readOnly;
     Sheet model;
     SmdInfo info;
     std::string error;
@@ -1314,6 +1314,7 @@ bool sheetCreateAt(App& app, const std::wstring& sheetPath, std::string* error) 
 }
 
 bool sheetCreateInteractive(App& app, HWND hwnd) {
+    if (app.readOnly) return false;
     wchar_t file[MAX_PATH] = {};
     std::wstring suggested = std::wstring(tr(app, "sheet.default_name")) + L".smd";
     wcsncpy_s(file, suggested.c_str(), _TRUNCATE);

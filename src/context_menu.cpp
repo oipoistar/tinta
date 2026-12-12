@@ -84,6 +84,13 @@ float contextMenuItemTop(const App& app, int row) {
 }
 
 bool contextMenuItemEnabled(const App& app, int item) {
+    if (app.readOnly) {
+        switch (item) {
+            case CTX_EDIT: case CTX_ANNOTATE: case CTX_NEW: case CTX_QUICK_NOTE:
+            case CTX_SAVE: case CTX_SAVE_AS: case CTX_AS_SHEET:
+                return false;
+        }
+    }
     bool document = app.editMode || !app.currentFile.empty() || app.startPageEmbeddedOpen;
     switch (item) {
         case CTX_COPY: return app.hasSelection && app.selAnchor != app.selFocus;

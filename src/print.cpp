@@ -1,4 +1,5 @@
 #include "print.h"
+#include "export.h"
 #include "render.h"
 #include "d2d_init.h"
 #include "document.h"
@@ -1251,6 +1252,7 @@ int printDebugPages(App& app, const std::wstring& outDir) {
 // last print-preview paper choice, or the locale default before any
 // preview ran.
 bool exportPdfFile(App& app, const std::wstring& path) {
+    if (exportWouldOverwriteSource(app, path)) return false;
     if (!app.root || !app.deviceContext || !ensureWic(app)) return false;
     if (app.editMode) {
         editorReparse(app);  // include unsaved edits, like the preview

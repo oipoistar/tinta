@@ -560,9 +560,10 @@ void renderStartPage(App& app) {
         {"start.new", keyLabel(app.keymap[KA_NEWFILE]), false, 2},
         {"start.new_sheet", L"S", false, 6},
     };
+    const int buttonCount = app.readOnly ? 2 : 4;  // Open and Browse, no creation
     IDWriteTextLayout* labels[4] = {};
     float widest = 0.0f;
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < buttonCount; ++i) {
         labels[i] = spLayout(app, tr(app, btns[i].label), 13.0f,
                              btns[i].primary ? DWRITE_FONT_WEIGHT_SEMI_BOLD
                                              : DWRITE_FONT_WEIGHT_NORMAL,
@@ -576,7 +577,7 @@ void renderStartPage(App& app) {
     }
     int cols = widest * 2.0f + btnGap <= leftW ? 2 : 1;
     float btnW = cols == 2 ? (leftW - btnGap) * 0.5f : leftW;
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < buttonCount; ++i) {
         const Btn& b = btns[i];
         float bx = x0 + (float)(i % cols) * (btnW + btnGap);
         float by = btnY + (float)(i / cols) * (btnH + btnGap);
@@ -615,7 +616,7 @@ void renderStartPage(App& app) {
                    kBg, kFg, true);
         addHit(r.left, r.top, r.right, r.bottom, b.id);
     }
-    btnY += (float)((4 + cols - 1) / cols - 1) * (btnH + btnGap);
+    btnY += (float)((buttonCount + cols - 1) / cols - 1) * (btnH + btnGap);
 
     // --- RECENT
     float recY = btnY + btnH + dpi(app, 34.0f);
@@ -760,7 +761,7 @@ void renderStartPage(App& app) {
             {L"\u2318", "start.learn_md", "start.learn_md_d"},
             {L"\u29C9", "start.learn_sheet", "start.learn_sheet_d"},
         };
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < (app.readOnly ? 3 : 4); i++) {
             float padX = dpi(app, 16.0f);
             float padY = dpi(app, 14.0f);
             IDWriteTextLayout* title = spLayout(app, tr(app, cards[i].title),

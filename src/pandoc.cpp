@@ -182,6 +182,7 @@ void pandocExportFlow(App& app, HWND hwnd, int fmt) {
     ofn.lpstrDefExt = f.ext + 1;
     ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
     if (!runSaveFileDialog(ofn)) return;
+    if (exportWouldOverwriteSource(app, out)) return;
 
     // Stage the input on the UI thread: our HTML export (diagrams and
     // math as SVG) for rich targets, the raw buffer for LaTeX
@@ -191,6 +192,7 @@ void pandocExportFlow(App& app, HWND hwnd, int fmt) {
     swprintf_s(tempFile, _countof(tempFile), L"%stinta-pandoc-%lu%s",
                tempDir, GetCurrentProcessId(),
                f.htmlBridge ? L".html" : L".md");
+    if (exportWouldOverwriteSource(app, tempFile)) return;
     if (f.htmlBridge) {
         // The parse tree can lag the buffer while the render is hidden
         if (app.editMode) editorReparse(app);
