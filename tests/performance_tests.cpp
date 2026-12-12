@@ -166,6 +166,85 @@ int rowMetricRegressions(App& app) {
     std::cout << "Wrap cache: " << checks << " cold-layout comparisons, " << failures << " failures\n";
     return failures;
 }
+
+// Check the state left by a single large block. A pass at the end can
+// give the same final count while missing the peak during layout.
+int blockMemoryChecks(App& app) {
+    int failures = 0;
+    const auto budget = app.textLayoutBudget;
+    const bool strict = app.strictLineBreaks;
+    app.strictLineBreaks = false;
+    for (const std::string kind : {"log", "list", "quote", "table", "code"}) {
+        std::string source;
+        if (kind == "table") source = "| Id | Sample |\n| --- | --- |\n";
+        if (kind == "code") source = "```text\n";
+        for (int i = 0; i < (kind == "table" ? 1700 : 3400); ++i) {
+            const auto id = std::to_string(i);
+            if (kind == "table") source += "| " + id + " | Station " + id + " |\n";
+            else if (kind == "quote") source += "> Reading " + id + "\n>\n";
+            else source += (kind == "list" ? "- Reading " : "Reading ") + id + "\n";
+        }
+        if (kind == "code") source += "```\n";
+        app.root = app.parser.parse(source).root;
+        if (!app.root) { ++failures; continue; }
+        for (bool streamed : {false, true}) {
+            auto layout = [&] {
+                if (streamed) {
+                    layoutDocumentViewportFirst(app);
+                    ensureLayoutComplete(app);
+                } else layoutDocument(app);
+            };
+            // Compare each path with itself: table rows can round differently
+            // in the streaming and synchronous paths.
+            app.textLayoutBudget = SIZE_MAX;
+            layout();
+            const auto expected = layoutHash(app);
+            const auto runs = app.layoutTextRuns.size();
+            app.textLayoutBudget = 2048;
+            layout();
+            size_t inactive = 0, nearRested = 0;
+            for (const auto& run : app.layoutTextRuns) {
+                inactive += run.rested || run.pinned;
+                if (run.bounds.top < app.height && run.rested) ++nearRested;
+            }
+            // With about 3,400 runs, waiting a whole 2,048-run budget between
+            // checks would leave over a thousand runs in the last batch.
+            if (app.layoutTextRuns.size() != runs || layoutHash(app) != expected || !validBuckets(app) ||
+                runs <= app.textLayoutBudget || app.textRunsAtLastRest > runs || runs - app.textRunsAtLastRest >= 1024 ||
+                inactive != app.inactiveTextRuns || inactive < runs * 9 / 10 || nearRested) {
+                std::cerr << "FAIL block memory " << kind << " streamed=" << streamed << " runs=" << runs
+                          << " last=" << app.textRunsAtLastRest << " inactive=" << inactive << " nearRested=" << nearRested << '\n';
+                ++failures;
+            }
+        }
+    }
+    app.strictLineBreaks = strict;
+    app.textLayoutBudget = budget;
+    // Loading a small file after a large one should give back oversized
+    // spare storage without invalidating the new text or hit targets.
+    std::ifstream in(std::filesystem::path(TINTA_SOURCE_DIR) / "tests/fixtures/shift-log.md", std::ios::binary);
+    const std::string fixture((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    app.root = app.parser.parse(fixture).root;
+    for (int width : {440, 1100}) {
+        app.width = width;
+        layoutDocument(app);
+        const auto expected = layoutHash(app);
+        app.layoutTextRuns.reserve(32000);
+        app.textRects.reserve(64000);
+        app.docText.reserve(1000000);
+        layoutDocumentViewportFirst(app);
+        ensureLayoutComplete(app);
+        if (!app.root || app.docText.find(L"evening") == std::wstring::npos || app.linkRects.empty() ||
+            layoutHash(app) != expected || !validBuckets(app) || app.layoutTextRuns.capacity() >= 32000 ||
+            app.textRects.capacity() >= 64000 || app.docText.capacity() >= 1000000) {
+            std::cerr << "FAIL small document after a large one at " << width << '\n';
+            ++failures;
+        }
+    }
+    app.width = 1000;
+    return failures;
+}
+
 // Compare the resumable reader against the independent, serial table path.
 // Include an offscreen outlier and enough unique cells to schedule workers.
 int readerLayoutChecks(App& app) {
@@ -295,6 +374,7 @@ int runPerformanceTests(bool benchmarks) {
             applyTheme(app, 0);
         }
         failures += readerLayoutChecks(app);
+        failures += blockMemoryChecks(app);
         // Verify resumable mid-block incremental layout for huge code blocks and tables
         for (const std::string kind : {"code", "table"}) {
             const std::string source = document(kind, 400);

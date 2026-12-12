@@ -178,6 +178,28 @@ struct MeasuringOnly {
     ~MeasuringOnly() { --app.layoutMeasuring; }
 };
 
+void restDistantLayouts(App& app, size_t first = 0);
+
+// A log can be a single paragraph, and a table can have thousands of
+// cells. Don't wait for the next block to release distant text. When the
+// block alone looks larger than the normal scrolling budget, visit just
+// the new runs in batches of about 14 MiB of shaped body text (#340).
+static void checkLayoutBudget(App& app, size_t blockSize = 0) {
+    // A trial cell will roll its runs back. It must not move this cursor
+    // or leave inactive runs counted against the final layout.
+    if (app.editMode || app.layoutMeasuring || (blockSize && app.printLayout)) return;
+    const size_t count = app.layoutTextRuns.size();
+    const size_t fresh = count - app.textRunsAtLastRest;
+    if (blockSize > app.textLayoutBudget) {
+        if (fresh < std::min<size_t>(768, app.textLayoutBudget)) return;
+        restDistantLayouts(app, app.textRunsAtLastRest);
+    } else {
+        if (fresh <= app.textLayoutBudget) return;
+        restFarTextLayouts(app);
+    }
+    app.textRunsAtLastRest = count;
+}
+
 static bool bucketAbove(const App::LineBucket& bucket, float top) { return bucket.top < top; }
 
 static void addTextRect(App& app, const D2D1_RECT_F& rect, size_t docStart, size_t docLength,
@@ -1344,7 +1366,10 @@ static void layoutInlineContent(App& app, const std::vector<ElementPtr>& element
         IDWriteTypography* typography =
             page::typography(app, run.style.css, wrappedCode ? app.codeTypography : app.bodyTypography);
         const float spacing = page::letterSpacing(app, run.style.css);
-        size_t textDocStart = app.docText.size();
+        // A wrapped segment can rest before we reach the end of this span.
+        // Its exact text, including trailing spaces, must already be there.
+        const size_t textDocStart = app.docText.size();
+        app.docText += text;
         float linkLineStartX = x;
         float linkLineY = y;
 
@@ -1422,6 +1447,12 @@ static void layoutInlineContent(App& app, const std::vector<ElementPtr>& element
                 info = measureInfo;
                 measureInfo.layout = nullptr;
             } else {
+                // A wrap rules out handing the whole measurement layout
+                // to any later line. The break widths are already in cumW.
+                if (measureInfo.layout) {
+                    measureInfo.layout->Release();
+                    measureInfo.layout = nullptr;
+                }
                 info = inlineLayout(app, segText, format, lineHeight, typography, spacing);
             }
             float segWidth = widthOf(segStart, segEnd);
@@ -1474,6 +1505,7 @@ static void layoutInlineContent(App& app, const std::vector<ElementPtr>& element
                 addTextRect(app, wb, textDocStart + w.start, w.len, segRun);
             }
             segWords.clear();
+            checkLayoutBudget(app, runs.size());
         };
 
         // Break opportunities from the Unicode line breaking algorithm:
@@ -1564,7 +1596,6 @@ static void layoutInlineContent(App& app, const std::vector<ElementPtr>& element
         flushSegment(lastWordEnd);
         if (measureInfo.layout) measureInfo.layout->Release();
 
-        app.docText += text;
         markStyles(app, run.style, isLink, linkUrl, textDocStart, app.docText.size());
 
         if (isLink && lastWordEndX > linkLineStartX) {
@@ -3173,6 +3204,7 @@ static void layoutCodeBlock(App& app, const ElementPtr& elem, float& y, float in
 
     std::vector<SyntaxToken> tokens;
     while (lineStart < wcode.length()) {
+        checkLayoutBudget(app, lineCount);
         size_t lineEnd = wcode.find(L'\n', lineStart);
         if (lineEnd == std::wstring::npos) lineEnd = wcode.length();
 
@@ -3462,6 +3494,7 @@ static void layoutBlockquote(App& app, const ElementPtr& elem, float& y, float i
             inlineRun.push_back(child);
             continue;
         }
+        checkLayoutBudget(app, elem->children.size());
         layoutInlineRun(app, inlineRun, y, indent + quoteIndent, maxWidth - quoteIndent);
         layoutElement(app, child, y, indent + quoteIndent, maxWidth - quoteIndent);
     }
@@ -3544,6 +3577,7 @@ static void layoutList(App& app, const ElementPtr& elem, float& y, float indent,
 
     for (const auto& child : elem->children) {
         if (child->type != ElementType::ListItem) continue;
+        checkLayoutBudget(app, elem->children.size());
         page::Block item(app, child.get());
         const page::Style& css = item.style();
         y += page::before(app, 0);
@@ -4504,6 +4538,7 @@ static void layoutTable(App& app, const ElementPtr& elem, float& y, float indent
     };
 
     for (size_t r = 0; r < rows.size(); r++) {
+        checkLayoutBudget(app, cells.size());
         bool isHeader = r < headRows;
         y = rowY[r];
         const size_t first = rowFirst[r], end = rowFirst[r + 1];
@@ -4931,31 +4966,20 @@ static size_t findFirstSourceOffset(const ElementPtr& elem) {
     return SIZE_MAX;
 }
 
-void restDistantLayouts(App& app);
+// Include the final partial batch of an oversized block, just as when
+// the whole block rested at once on its first completed frame.
+static void finishBlockBudget(App& app, size_t firstRun) {
+    if (!app.editMode && !app.printLayout && app.layoutTextRuns.size() - firstRun > app.textLayoutBudget)
+        restDistantLayouts(app);
+}
 
 // Resumable intra-block layout state so a single huge code fence or table
 // yields right after filling the viewport instead of blocking Frame 1.
 struct PendingLayoutBlock {
     size_t firstRun = 0;
-    // The entire block used to rest together on its first completed frame.
-    // After splitting that work, also release the tail of an oversized block.
-    void finishBudget(App& app) const {
-        if (!app.editMode && app.layoutTextRuns.size() - firstRun > app.textLayoutBudget)
-            restDistantLayouts(app);
-    }
     virtual ~PendingLayoutBlock() = default;
     virtual bool step(App& app, float& y, float targetY, Clock::time_point t0, int64_t budgetUs) = 0;
 };
-
-// A single table or code block can span the whole document. Check the
-// budget between its completed rows too, including a synchronous jump to
-// the end, when no frame gets a chance to release distant layouts.
-static void checkLayoutBudget(App& app) {
-    if (app.layoutTextRuns.size() - app.textRunsAtLastRest > app.textLayoutBudget) {
-        restFarTextLayouts(app);
-        app.textRunsAtLastRest = app.layoutTextRuns.size();
-    }
-}
 
 struct PendingCodeBlock final : PendingLayoutBlock {
     struct CachedPiece {
@@ -5019,7 +5043,7 @@ struct PendingCodeBlock final : PendingLayoutBlock {
     bool step(App& app, float& y, float targetY, Clock::time_point t0, int64_t budgetUs) override {
         size_t linesDone = 0;
         while (lineStart < wcode.length()) {
-            checkLayoutBudget(app);
+            checkLayoutBudget(app, lineCount);
             if (linesDone > 0) {
                 if (targetY >= 0.0f && textY > targetY) break;
                 if (budgetUs > 0 && (linesDone & 63) == 0 && usElapsed(t0) > budgetUs) break;
@@ -5146,7 +5170,7 @@ struct PendingCodeBlock final : PendingLayoutBlock {
         }
 
         pieceCache.clear();
-        finishBudget(app);
+        finishBlockBudget(app, firstRun);
         const float blockHeight = (lineCount + wrappedRows) * lineHeight + pad[0] + pad[2];
         if (!frameless && bgRectIndex < app.layoutRects.size()) {
             app.layoutRects[bgRectIndex].rect.bottom = blockTop + blockHeight;
@@ -5282,7 +5306,7 @@ struct PendingTable final : PendingLayoutBlock {
                 if (targetY >= 0.0f && y > targetY) break;
                 if (budgetUs > 0 && (rowsDone & 15) == 0 && usElapsed(t0) > budgetUs) break;
             }
-            checkLayoutBudget(app);
+            checkLayoutBudget(app, cells.size());
             const size_t r = nextRow;
             const bool isHeader = r < headRows;
             const size_t first = rowFirst[r], end = rowFirst[r + 1];
@@ -5406,7 +5430,7 @@ struct PendingTable final : PendingLayoutBlock {
         }
 
         if (nextRow < rows.size()) return false;
-        finishBudget(app);
+        finishBlockBudget(app, firstRun);
 
         App::TableInfo info;
         info.bounds = D2D1::RectF(indent, tableStartY, indent + totalWidth, y);
@@ -5995,6 +6019,7 @@ bool layoutStep(App& app, float targetY, int64_t budgetUs) {
         }
         const size_t headings = app.headings.size(), runs = app.layoutTextRuns.size();
         layoutElement(app, child, y, app.layoutIndent, app.layoutMaxWidth);
+        finishBlockBudget(app, runs);
         app.blockSpans.push_back({offset, top, y});
         if (child->type == ElementType::Heading && headings < app.headings.size() && foldingActive(app)) {
             addFoldArrow(app, children, app.layoutNextBlock, headings, runs);
@@ -6015,7 +6040,28 @@ bool layoutStep(App& app, float targetY, int64_t budgetUs) {
     return !app.pendingLayoutBlock && app.layoutNextBlock >= children.size();
 }
 
+// Clearing vectors keeps their storage for reflow. After a much smaller
+// document has finished layout, give the largest unused buffers back.
+template<class Container>
+static void trimLayoutBuffer(Container& items) {
+    constexpr size_t minimum = 1024 * 1024 / sizeof(typename Container::value_type);
+    if (items.capacity() >= minimum && items.size() < items.capacity() / 8)
+        items.shrink_to_fit();
+}
+
 void layoutFinish(App& app) {
+    if (!app.printLayout) {
+        trimLayoutBuffer(app.layoutTextRuns);
+        trimLayoutBuffer(app.textRects);
+        trimLayoutBuffer(app.lineBuckets);
+        trimLayoutBuffer(app.layoutRects);
+        trimLayoutBuffer(app.layoutLines);
+        trimLayoutBuffer(app.layoutShapes);
+        trimLayoutBuffer(app.tableCellRects);
+        trimLayoutBuffer(app.linkRects);
+        trimLayoutBuffer(app.blockSpans);
+        trimLayoutBuffer(app.docText);
+    }
     app.inlineLayouts.reset();
     // All shifts, alignment and trial layouts are complete. Record the
     // true extent of each group once, not the top of its first run.
@@ -6247,9 +6293,10 @@ IDWriteTextLayout* unshapedTwin(App& app, IDWriteTextLayout* shaped) {
 
 } // namespace
 
-size_t restTextLayouts(App& app, const std::function<bool(const App::LayoutTextRun&)>& keep) {
+static size_t restFrom(App& app, size_t first, const std::function<bool(const App::LayoutTextRun&)>& keep) {
     size_t rested = 0;
-    for (auto& run : app.layoutTextRuns) {
+    for (size_t i = first; i < app.layoutTextRuns.size(); ++i) {
+        auto& run = app.layoutTextRuns[i];
         if (!run.layout || run.rested || run.pinned || (keep && keep(run))) continue;
         ++app.inactiveTextRuns;
         // A layout that several runs draw with (a code block's repeated
@@ -6274,6 +6321,10 @@ size_t restTextLayouts(App& app, const std::function<bool(const App::LayoutTextR
     return rested;
 }
 
+size_t restTextLayouts(App& app, const std::function<bool(const App::LayoutTextRun&)>& keep) {
+    return restFrom(app, 0, keep);
+}
+
 void restFarTextLayouts(App& app) {
     // The editor's views read runs all over the document as they go
     if (app.editMode || app.layoutTextRuns.size() - app.inactiveTextRuns <= app.textLayoutBudget) return;
@@ -6281,12 +6332,12 @@ void restFarTextLayouts(App& app) {
 }
 
 namespace {
-void restDistantLayouts(App& app) {
+void restDistantLayouts(App& app, size_t first) {
     // What stays: a few windows round the one on screen, and round where a
     // scroll under way or a reading position to come back to will end
     const float screen = std::max((float)app.height, 600.0f);
     float tops[3] = {app.scrollY, app.targetScrollY, app.pendingScrollRestore};
-    restTextLayouts(app, [&](const App::LayoutTextRun& run) {
+    restFrom(app, first, [&](const App::LayoutTextRun& run) {
         for (float top : tops) {
             if (top >= 0.0f && run.bounds.bottom >= top - 2.0f * screen && run.bounds.top <= top + 3.0f * screen) return true;
         }

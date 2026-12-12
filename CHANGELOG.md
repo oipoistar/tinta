@@ -4,6 +4,7 @@
 
 ### Changed
 - Large tables open sooner, and scrolling past repeated text takes less work. On one Windows PC the first frame of a 4,000-row table took 116 ms, down from 160 ms in v4.2.0 (median of 21 launches per build). Large tables and code blocks also use less peak memory while loading. See [measurements and checks](tests/reader-performance-validation.md).
+- Opening long logs, lists and quotes uses less memory. On the same PC, peak memory for a 9,500-line log fell from 331 to 135 MiB (median of three launches per build). Switching to a small note also releases unused space from the previous document. See [reader memory checks](tests/reader-memory-validation.md).
 
 ### Fixed
 - In Print / PDF, the paper size and orientation buttons now respond across the whole button, including the label. Reported by @Ishmaeel (#355)
