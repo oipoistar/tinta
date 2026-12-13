@@ -2,6 +2,8 @@
 
 [Return to the source heading](index.md#destination-heading)
 
+[Jump down](#destination-heading) · [Jump by filename](target%20notes.md#repeated-1) · [Missing](#no-such-heading)
+
 ## Surrounding content
 
 | Item | Value |
@@ -47,6 +49,8 @@ Paragraph 13. Ordinary content keeps the destination below the first viewport. *
 Paragraph 14. Ordinary content keeps the destination below the first viewport. **Bold**, *italic*, and $a+b=c$ remain readable.
 
 ## Destination heading
+
+[Next section](#repeated-1) · [Top](#)
 
 You arrived at the requested section.
 

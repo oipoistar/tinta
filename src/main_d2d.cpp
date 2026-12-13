@@ -21,6 +21,7 @@
 #include <functional>
 #include <thread>
 #include "settings.h"
+#include "updates.h"
 #include "selection.h"
 #include "document.h"
 #include "d2d_init.h"
@@ -1164,26 +1165,6 @@ static bool isStorePackaged() {
            APPMODEL_ERROR_NO_PACKAGE;
 }
 
-static std::string todayString() {
-    SYSTEMTIME st;
-    GetLocalTime(&st);
-    char buf[16];
-    sprintf_s(buf, _countof(buf), "%04u-%02u-%02u", st.wYear, st.wMonth,
-              st.wDay);
-    return buf;
-}
-
-// "X.Y.Z" newer than the running build?
-static bool isNewerVersion(const std::string& version) {
-    int major = 0, minor = 0, patch = 0;
-    if (sscanf_s(version.c_str(), "%d.%d.%d", &major, &minor, &patch) < 2) {
-        return false;
-    }
-    if (major != TINTA_VERSION_MAJOR) return major > TINTA_VERSION_MAJOR;
-    if (minor != TINTA_VERSION_MINOR) return minor > TINTA_VERSION_MINOR;
-    return patch > TINTA_VERSION_PATCH;
-}
-
 static void updateCheckWorker(HWND hwnd) {
     std::string version;
     HINTERNET session = WinHttpOpen(
@@ -1782,7 +1763,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             }
             if (wParam == TIMER_UPDATE_CHECK && app) {
                 KillTimer(hwnd, TIMER_UPDATE_CHECK);
-                std::thread(updateCheckWorker, hwnd).detach();
+                if (beginUpdateCheck(*app)) std::thread(updateCheckWorker, hwnd).detach();
             }
             if (wParam == TIMER_DRAFT_SAVE && app) {
                 draftsSweep(*app);
@@ -1852,25 +1833,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
 
         case WM_APP_UPDATE_CHECK: {
-            // Update worker finished (handler takes ownership). A failed
-            // check does not stamp the day, so it retries next launch.
+            // Always release the worker's result, even if checks were turned off.
             auto* version = (std::string*)lParam;
-            if (app && version && !version->empty()) {
-                app->updateLastCheck = todayString();
-                if (isNewerVersion(*version) &&
-                    *version != app->updateDismissedVersion) {
-                    app->updateVersion = *version;
-                    app->updateAvailable = true;
-                    wchar_t label[96];
-                    swprintf_s(label, _countof(label),
-                               tr(*app, "update.available"),
-                               toWide(*version).c_str());
-                    signalPush(*app, SIG_INFO, SIGI_UPDATE, label, L"",
-                               L"v" + toWide(*version), SIGA_OPEN_RELEASE,
-                               SIGC_DISMISS_UPDATE, false);
-                    InvalidateRect(hwnd, nullptr, FALSE);
-                }
-            }
+            if (app && version) finishUpdateCheck(*app, *version);
             delete version;
             return 0;
         }
@@ -1962,7 +1927,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 // showWordCount, closeKeepsDrafts and printMarginMm persist
                 // when changed and stay as on disk here, like openInTabs below
                 settings.followSystemTheme = app->followSystemTheme;
-                settings.checkUpdates = app->updateCheckEnabled;
+                // checkUpdates is saved at toggle time. Preserve a change
+                // made in a different window while this one was open.
                 settings.lastUpdateCheck = app->updateLastCheck;
                 settings.dismissedUpdate = app->updateDismissedVersion;
                 settings.folderSearchEnabled = app->folderSearchEnabled;
@@ -2204,6 +2170,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
     app.followSystemTheme = savedSettings.followSystemTheme;
 
     // Update check state (the timer arms after the window exists)
+    app.updatesManagedByStore = isStorePackaged();
     app.updateCheckEnabled = savedSettings.checkUpdates;
     app.updateLastCheck = savedSettings.lastUpdateCheck;
     app.updateDismissedVersion = savedSettings.dismissedUpdate;
@@ -2699,12 +2666,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         }
     }
 
-    // Update check: portable builds only, at most once a day, and only
-    // long after startup has finished (10 s timer arms a worker thread)
-    if (app.updateCheckEnabled && !isStorePackaged() &&
-        app.updateLastCheck != todayString()) {
-        SetTimer(app.hwnd, TIMER_UPDATE_CHECK, 10000, nullptr);
-    }
+    scheduleUpdateCheck(app);
 
     // Draft autosave sweep (crash recovery), and the offer to restore
     // whatever a crashed instance left behind

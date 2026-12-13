@@ -254,7 +254,11 @@ void handleLinkClick(App& app) {
         return;
     }
     if (app.hoveredLink[0] == '#') {
-        if (scrollToHeadingId(app, qmd::decodeLinkComponent(app.hoveredLink.substr(1))) && app.editMode) {
+        const float fromScroll = app.scrollY;
+        if (!scrollToHeadingId(app, qmd::decodeLinkComponent(app.hoveredLink.substr(1)))) return;
+        if (!app.editMode) {
+            navRecordJump(app, app.currentFile, fromScroll);
+        } else {
             // The next frame follows the source pane. Move it with the
             // explicit jump, just as a preview scrollbar drag does.
             editorFollowPreview(app);

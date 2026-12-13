@@ -58,6 +58,64 @@ void landed(App& app, const std::string& id) {
     check(app.pendingScrollRestore < 0, "explicit fragment wins over saved reading position");
 }
 
+// A local link and a file link back into the same document share the
+// reader's existing Back and Forward stacks (#338).
+void sameFileHistory(App& app) {
+    for (int theme : {0, 5}) for (int width : {650, 1050}) {
+        applyTheme(app, theme);
+        app.width = width;
+        updateTextFormats(app);
+        app.layoutDirty = true;
+        ensureLayoutComplete(app);
+        app.navBack.clear();
+        app.navForward.clear();
+        app.pendingScrollRestore = -1;
+        const float origin = 24.0f;
+        app.scrollY = app.targetScrollY = origin;
+        const auto first = std::find_if(app.linkRects.begin(), app.linkRects.end(),
+            [](const App::LinkRect& r) { return r.url == "#destination-heading"; });
+        check(first != app.linkRects.end(), "the local link is drawn");
+        if (first == app.linkRects.end()) continue;
+        const auto point = MAKELPARAM((int)(first->bounds.left + 3), (int)(first->bounds.top - origin + 3));
+        handleMouseMove(app, app.hwnd, point);
+        handleMouseDown(app, app.hwnd, MK_LBUTTON, point);
+        handleMouseUp(app, app.hwnd, 0, point);
+        landed(app, "destination-heading");
+        const float middle = app.scrollY;
+        check(middle > origin && app.navBack.size() == 1 && app.navBack.back().path == app.currentFile &&
+              app.navBack.back().scrollY == origin, "a real click saves the previous position exactly once");
+        click(app, "target%20notes.md#repeated-1");
+        landed(app, "repeated-1");
+        const float end = app.scrollY;
+        check(end > middle && app.navBack.size() == 2 && app.tabs.size() == 2,
+              "an explicit self-reference records a jump without creating another tab");
+
+        // Messages can arrive before a frame applies the deferred position.
+        navigateBack(app, app.hwnd);
+        check(readingPlace(app) == middle, "Back visits the intermediate heading");
+        navigateBack(app, app.hwnd);
+        check(readingPlace(app) == origin, "a second Back reaches the original scroll offset");
+        navigateForward(app, app.hwnd);
+        check(readingPlace(app) == middle, "rapid Forward uses the pending intermediate position");
+        navigateForward(app, app.hwnd);
+        check(readingPlace(app) == end, "Forward returns to the last heading");
+        navigateBack(app, app.hwnd);
+        check(readingPlace(app) == middle, "Back still works after rapid Forward");
+        app.scrollY = app.targetScrollY = readingPlace(app);
+        app.pendingScrollRestore = -1;
+        click(app, "#no-such-heading");
+        click(app, "#destination-heading");
+        click(app, "target%20notes.md#destination-heading");
+        check(app.navBack.size() == 1 && app.navForward.size() == 1 && readingPlace(app) == middle,
+              "missing and same-position links preserve Forward");
+        click(app, "#");
+        check(app.scrollY == 0 && app.navForward.empty() && app.navBack.size() == 2,
+              "a top link replaces the forward branch");
+        navigateBack(app, app.hwnd);
+        check(readingPlace(app) == middle, "Back returns from a top link");
+    }
+}
+
 // Based on the PDF regression cases supplied by @msaitov in #237.
 void pdfLinks(App& app) {
     namespace fs = std::filesystem;
@@ -189,7 +247,13 @@ void htmlAnchors(App& app) {
             landedOn(app, L"A1. Table link should navigate here",
                      "the table link lands on the line of its <a id>");
         }
+        // The last anchors can share the maximum scroll position. Follow
+        // B2 from a known position well above the end of the document.
+        app.scrollY = app.targetScrollY = 37.0f;
         click(app, "#b2");
+        check(!app.navBack.empty() && app.navBack.back().path == app.currentFile &&
+              app.navBack.back().scrollY == 37.0f && app.scrollY > 37.0f,
+              "links to explicit HTML anchors remember the previous position");
         const float b2 = lineTop(app, L"B2 heading");
         check(b2 >= 0 && app.scrollY <= landingFor(app, b2) + 0.5f &&
               landingFor(app, b2) - app.scrollY <= dpi(app, 24),
@@ -293,10 +357,12 @@ int runFileFragmentTests() {
     landed(app,"destination-heading");
     check(std::count_if(app.root->children.begin(), app.root->children.end(),
           [](const auto& e) { return e->type == qmd::ElementType::Table; }) == 1 && app.codeBlocks.size() == 1, "destination table and code remain intact");
+    check(app.navBack.size() == 1, "a different file with a fragment makes just one entry");
     navigateBack(app,app.hwnd);
     check(app.currentFile == source, "Back returns to source");
     navigateForward(app,app.hwnd);
     check(app.currentFile == target, "Forward returns to target");
+    sameFileHistory(app);
 
     for (int theme : {0,5}) for (int width : {650,1050}) {
         applyTheme(app,theme); app.width = width; updateTextFormats(app); app.layoutDirty = true;
@@ -373,6 +439,11 @@ int runFileFragmentTests() {
         check(editorCaretPoint(app,point) && point.y >= chromeTopHeight(app) && point.y < app.height,
               "source heading is visible with preview shown or hidden");
     }
+    const size_t history = app.navBack.size();
+    app.hoveredLink = "#destination-heading";
+    handleLinkClick(app);
+    check(app.navBack.size() == history && app.editorDirty && app.editorText == dirty,
+          "an editor preview jump leaves reader history and unsaved content alone");
     app.editorText = original; app.editorDirty = false;
     exitEditMode(app);
     pdfLinks(app);

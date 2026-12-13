@@ -20,9 +20,13 @@ shade, its edge and its cards can be judged against real content.
 
 | Page       | Groups                                 | Rows |
 |------------|----------------------------------------|-----:|
-| General    | Interface, Files and tabs, config files |    7 |
-| Appearance | Reading, Theme, Window                 |    8 |
-| Editor     | Editing, External tools                |    8 |
+| General    | Interface, Files and tabs, config files |   10 |
+| Appearance | Reading, Theme, Window                  |   10 |
+| Editor     | Editing, External tools                 |    9 |
+
+On a standalone install, **Check for updates** sits under **Exit with Esc**.
+Switch it off and reopen this file. It should stay off. The Microsoft Store
+build omits the switch, leaving nine rows in General.
 
 > The front matter page keeps its own layout for now; only the frame around
 > it, the title and the sections, is on the scale.
@@ -37,6 +41,7 @@ shade, its edge and its cards can be judged against real content.
 [Settings]
 headingRules=1
 showNotifications=1
+checkUpdates=0
 ```
 
 A [link](#what-to-look-at), ==marked words==, `inline code` and H~2~O with

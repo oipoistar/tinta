@@ -875,7 +875,9 @@ struct App {
 
     // Update-available chip (bottom right): non-blocking, once per
     // session, absent entirely for Store installs
+    bool updatesManagedByStore = false;
     bool updateCheckEnabled = true;
+    bool updateCheckRunning = false;
     bool updateAvailable = false;
     bool updateDismissed = false;   // this session
     std::string updateVersion;      // "X.Y.Z" offered by the chip

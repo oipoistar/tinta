@@ -2651,6 +2651,7 @@ std::vector<SettingsGroupSpec> settingsPage(App& app, int section) {
         SettingsRowSpec files;
         files.controlOnly = true;
         page.push_back({tr(app, "settings.group.interface"), {dropdown, dropdown, toggle}});
+        if (!app.updatesManagedByStore) page.back().rows.push_back(toggle);
         page.push_back({tr(app, "settings.group.files"), {toggle, toggle, toggle, toggle, toggle}});
         page.push_back({tr(app, "settings.config_files"), {files}});
     } else if (section == 1) {
@@ -3106,6 +3107,10 @@ void renderSettingsOverlay(App& app) {
         }
         toggleRow("settings.escape_exit", "settings.escape_exit.hint",
                   app.escapeToExit, SET_TOGGLE_ESCAPE_EXIT);
+        if (!app.updatesManagedByStore) {
+            toggleRow("settings.updates", "settings.updates.hint",
+                      app.updateCheckEnabled, SET_TOGGLE_UPDATES);
+        }
         toggleRow("settings.folder_search", "settings.folder_search.hint",
                   app.folderSearchEnabled, SET_TOGGLE_FOLDERSEARCH);
         toggleRow("settings.browse_focus_path", "settings.browse_focus_path.hint",

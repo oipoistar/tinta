@@ -21,6 +21,7 @@
 #include "search_panel.h"
 #include "d2d_init.h"
 #include "settings.h"
+#include "updates.h"
 #include "render.h"
 #include "overlays.h"
 #include "sidepanels.h"
@@ -944,6 +945,9 @@ static void settingsAction(App& app, HWND hwnd, int action) {
             // it from settings.ini (#323)
             app.reopenTabs = !app.reopenTabs;
             persistReopenTabs(app);
+            break;
+        case SET_TOGGLE_UPDATES:
+            setUpdateChecks(app, !app.updateCheckEnabled);
             break;
         case SET_TOGGLE_NOTIFICATIONS: {
             // Persisted now and left as on disk at exit, like openInTabs:
@@ -2850,9 +2854,10 @@ static std::wstring wikiLinkPath(const App& app, const std::string& target) {
 
 // Link jumps remember where they came from so mouse-back (XBUTTON1) can
 // return to the same document and position
-static void navRecordJump(App& app, const std::string& fromPath,
-                          float fromScroll) {
+void navRecordJump(App& app, const std::string& fromPath, float fromScroll) {
     if (fromPath.empty()) return;
+    // A link to the current position must not discard Forward (#338).
+    if (fromScroll == app.scrollY && _stricmp(fromPath.c_str(), app.currentFile.c_str()) == 0) return;
     app.navBack.push_back({fromPath, fromScroll});
     if (app.navBack.size() > 64) app.navBack.erase(app.navBack.begin());
     app.navForward.clear();
@@ -3028,13 +3033,13 @@ static bool openFileRefTarget(App& app, HWND hwnd, const std::string& url) {
     const float fromScroll = app.scrollY;
     tabOpenPath(app, hwnd, path, true);
     if (_stricmp(app.currentFile.c_str(), path.c_str()) != 0) return false;
-    if (_stricmp(fromPath.c_str(), path.c_str()) != 0) {
-        navRecordJump(app, fromPath, fromScroll);
-    }
+    const bool changedFile = _stricmp(fromPath.c_str(), path.c_str()) != 0;
+    bool jumped = false;
     if (target.hasFragment) {
         // An existing editor tab can contain headings that are not saved yet.
         if (app.editMode) editorReparse(app, true);
-        if (scrollToHeadingId(app, target.fragment) && app.editMode) {
+        jumped = scrollToHeadingId(app, target.fragment);
+        if (jumped && app.editMode) {
             size_t offset = 0;
             float headingY = 0;
             documentTargetY(app, target.fragment, headingY);
@@ -3045,6 +3050,9 @@ static bool openFileRefTarget(App& app, HWND hwnd, const std::string& url) {
             editorScrollToSourceOffset(app, offset);
         }
     }
+    // "this-file.md#heading" is the same jump as "#heading". A different
+    // file still counts once even if its fragment could not be found.
+    if (changedFile || (jumped && !app.editMode)) navRecordJump(app, fromPath, fromScroll);
     return true;
 }
 
@@ -3194,7 +3202,7 @@ void navigateBack(App& app, HWND hwnd) {
     while (!app.navBack.empty()) {
         App::NavEntry entry = app.navBack.back();
         app.navBack.pop_back();
-        App::NavEntry here{app.currentFile, app.scrollY};
+        App::NavEntry here{app.currentFile, readingPlace(app)};
         if (navOpenEntry(app, hwnd, entry)) {
             if (!here.path.empty()) app.navForward.push_back(here);
             return;
@@ -3207,7 +3215,7 @@ void navigateForward(App& app, HWND hwnd) {
     while (!app.navForward.empty()) {
         App::NavEntry entry = app.navForward.back();
         app.navForward.pop_back();
-        App::NavEntry here{app.currentFile, app.scrollY};
+        App::NavEntry here{app.currentFile, readingPlace(app)};
         if (navOpenEntry(app, hwnd, entry)) {
             if (!here.path.empty()) app.navBack.push_back(here);
             return;

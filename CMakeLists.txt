@@ -144,6 +144,7 @@ set(SOURCES
     src/markdown.cpp src/footnotes.cpp
     ${THEME_SOURCES}
     src/settings.cpp
+    src/updates.cpp
     src/keymap.cpp
     src/config_dir.cpp
     src/signals.cpp

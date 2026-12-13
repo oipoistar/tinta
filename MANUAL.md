@@ -34,8 +34,12 @@ or jump into a folded section opens it for you.
 
 Hover over a local Markdown link or wiki link to preview it. Plain paths such
 as `docs/plan.md` also work. A faded path points to a missing file. Click it
-to create the file. Use the mouse back and forward buttons or `Alt+←` and
-`Alt+→` to retrace your steps, including the scroll position.
+to create the file.
+
+After following a link in reading view, press the mouse **Back** button or
+`Alt+←` to return to the exact place you were reading. This works for a
+heading in the same file and for links between files. Use **Forward** or
+`Alt+→` to revisit the destination.
 
 ### Folders and tabs
 
@@ -276,6 +280,7 @@ settings to change in your existing file.
 | Whether tabs return on launch | General → Reopen tabs from last time | `reopenTabs=0` keeps only pinned tabs |
 | What happens when you close unsaved work | Editor → Close without asking | `closeKeepsDrafts=1` keeps drafts |
 | Whether an extra `Esc` quits | General → Exit with Esc | `escapeToExit=0` keeps the reader open |
+| Automatic update checks outside the Microsoft Store | General → Check for updates | `checkUpdates=0` turns them off |
 | How single newlines appear in prose | Appearance → Strict line breaks | `strictLineBreaks=0` shows each newline, including in HTML and Word |
 | Whether long code lines wrap | Appearance → Wrap long lines in code blocks | `wrapCode=0` keeps one row per line |
 | Whether sections start folded | Appearance → Fold sections | `foldSections=1` and `foldOnOpen=1` |
@@ -353,6 +358,15 @@ Tinta reads them at startup and skips any missing faces.
 **Settings → General** lets you choose the interface language or follow
 Windows. The choice also applies to notifications and error dialogs.
 Additional translations live in `languages.ini`.
+
+### Update notices
+
+The standalone app checks GitHub for a new release at most once a day.
+Turn off **Settings → General → Check for updates** to stop automatic checks
+and clear the current update notice. Other notifications keep their own
+setting. To skip just one release, close its notice with **×**.
+
+Microsoft Store installations leave updates to the Store and omit this switch.
 
 ### Settings files
 

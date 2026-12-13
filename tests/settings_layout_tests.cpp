@@ -4,6 +4,8 @@
 #include "overlays.h"
 #include "settings.h"
 #include "settings_preview.h"
+#include "signals.h"
+#include "updates.h"
 #include "ui_scale.h"
 
 #include <wrl/client.h>
@@ -265,11 +267,13 @@ int runSettingsLayoutTests(const char* fixture) {
     }
 
     // --- Every page, in every language, at two widths, light and dark ---
-    const std::vector<int> pages[3] = {{3, 5, 1}, {6, 2, 2}, {7, 2}};  // General, Appearance and Editor
+    const std::vector<int> pages[3] = {{4, 5, 1}, {6, 2, 2}, {7, 2}};  // General, Appearance and Editor
     const char* languages[] = {"en", "de", "fr", "it", "ru", "zh", "ja", "ko"};
     int trimmedWide = 0, trimmedNarrow = 0;
     for (const char* language : languages) {
         check(pickLanguage(app, language), std::string("the dropdown picks ") + language);
+        for (const char* key : {"settings.updates", "settings.updates.hint"})
+            check(languageTranslatesKey(app.currentLanguageIndex, key), std::string(language) + " has " + key);
         for (int theme : {0, 5}) {
             applyTheme(app, theme);
             for (int w : {1050, 650}) {
@@ -279,6 +283,11 @@ int runSettingsLayoutTests(const char* fixture) {
                                              std::to_string(w) + (theme ? " dark" : " light");
                     check(!draw(app).pixels.empty(), name + ": the dialog draws");
                     structure(app, name, pages[section], true);
+                    if (section == 0) {
+                        auto* toggle = hitOf(app, SET_TOGGLE_UPDATES);
+                        check(toggle && app.settingsRows.size() > 3 && inside(*toggle, app.settingsRows[3].row),
+                              name + ": the update switch sits below Exit with Esc");
+                    }
                     for (const auto& row : app.settingsRows) (w == 1050 ? trimmedWide : trimmedNarrow) += row.titleTrimmed;
                     if (theme == 0 || std::string(language) == "en") {
                         saveSettingsPreview(app, dir / "frames" /
@@ -457,6 +466,53 @@ int runSettingsLayoutTests(const char* fixture) {
             check(!app.escapeToExit, "Esc exit can be turned off");
             click(app, *exit);
         }
+    }
+
+    // Update checks (#353). Feed the same completion handler as the real
+    // worker, without starting a thread or making a network request.
+    {
+        app.updateCheckEnabled = loadSettings().checkUpdates;
+        check(!app.updateCheckEnabled && Settings{}.checkUpdates, "portable opt-out and default opt-in");
+        auto toggle = [&] {
+            open(app, 0, 650, 900);
+            draw(app);
+            auto* box = hitOf(app, SET_TOGGLE_UPDATES);
+            check(box != nullptr, "General exposes Check for updates");
+            if (box) click(app, *box);
+        };
+        toggle();
+        check(app.updateCheckEnabled && loadSettings().checkUpdates, "a click persists opt-in immediately");
+        check(beginUpdateCheck(app) && !beginUpdateCheck(app), "only one check can be in flight");
+        toggle();
+        check(!app.updateCheckEnabled && !loadSettings().checkUpdates, "opt-out persists without closing Tinta");
+        finishUpdateCheck(app, "999.0.0");
+        check(!app.updateCheckRunning && !app.updateAvailable && app.updateLastCheck.empty() &&
+              app.signalChips.empty() && !beginUpdateCheck(app), "late results and queued timers stay quiet");
+        toggle();
+        check(beginUpdateCheck(app), "re-enabling permits a check");
+        finishUpdateCheck(app, "");
+        check(app.updateLastCheck.empty() && beginUpdateCheck(app), "a failed response leaves the day open");
+        finishUpdateCheck(app, "999.0.0");
+        check(app.updateAvailable && app.signalChips.size() == 1 && !app.updateLastCheck.empty() &&
+              !beginUpdateCheck(app), "one notice for a newer version and no second check today");
+        signalPush(app, SIG_WARN, SIGI_WARNING, L"Keep this warning");
+        toggle();
+        check(!app.updateAvailable && app.updateVersion.empty() && app.updateDismissedVersion.empty() &&
+              app.signalChips.size() == 1 && app.signalChips.front().severity == SIG_WARN,
+              "turning off removes only the update notice without dismissing a version");
+        app.signalChips.clear();
+        app.updateCheckEnabled = true; // an older window has a stale preference
+        app.updateLastCheck.clear();
+        check(!beginUpdateCheck(app), "a second window respects the opt-out on disk");
+        app.updatesManagedByStore = true;
+        open(app, 0, 1050, 900);
+        draw(app);
+        structure(app, "Store", {3, 5, 1}, true);
+        check(!hitOf(app, SET_TOGGLE_UPDATES), "the Store page omits the switch and its row");
+        setUpdateChecks(app, true);
+        check(!loadSettings().checkUpdates && !beginUpdateCheck(app), "the Store leaves the setting alone");
+        app.updatesManagedByStore = false;
+        app.updateCheckEnabled = false;
     }
 
     // --- Narrow: sections across the top, a wide control under its label -
