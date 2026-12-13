@@ -55,20 +55,21 @@ jobs:
             - Portable: download `tinta.exe` below and run it (SmartScreen may ask: "More info", then "Run anyway")
             - Optionally run `tinta.exe /register` to register Markdown, Mermaid and PlantUML files
 
-            **Read without accidental edits, find files by name and keep list numbers when you copy.**
+            **Large tables open faster, long documents use less memory, and Contents lands on the heading you chose.**
 
             ### Added
-            - Open a document in its own read-only window with `tinta --read-only notes.md`. You can still search, copy and print. Suggested by @milnak (#346)
-            - Turn off **Exit with Esc** in Settings → General to keep reading after an extra Esc. Esc still dismisses panels. Suggested by @sungnix (#348)
-            - Press Ctrl+Shift+F and select **File names only** to find open tabs and Markdown files in the current folder by name. Suggested by @ldfheros (#349)
-            - Turn off **Strict line breaks** in Settings → Appearance to keep single newlines visible in reading view, print, HTML and Word. Suggested by @willtse (#351)
+            - Find shortcuts, settings and examples in the new [Tinta manual](https://github.com/oipoistar/tinta/blob/v4.2.1/MANUAL.md).
 
             ### Changed
-            - The start page and text-only documents appear sooner because Tinta can draw them while the graphics driver starts up. (#345)
+            - Large tables open faster. On one Windows PC, the first frame of a 4,000-row table appeared in 116 ms, down from 160 ms in v4.2.0 (median of 21 launches per build). [Table benchmarks](https://github.com/oipoistar/tinta/blob/v4.2.1/tests/reader-performance-validation.md)
+            - Long logs, lists, quotes and code blocks use less memory while opening. In a separate test on the same PC, the reader memory changes reduced peak memory for a 9,500-line log from 331 to 135 MiB (median of three launches per build). [Memory benchmarks](https://github.com/oipoistar/tinta/blob/v4.2.1/tests/reader-memory-validation.md)
+            - Scrolling through repeated text takes less work. Switching to a small note releases unused space from the previous document.
 
             ### Fixed
-            - Numbered lists keep their displayed numbers when you paste them as plain text, even if every item starts with `1.` in the Markdown. Reported by @a86022 (#350)
-            - HTML character references such as `&emsp;` and `&#8195;` now display correctly in Markdown and HTML. They stay as typed in code. Reported and fixed by @tferi99 (#352, #354)
+            - Click anywhere on the paper size and orientation buttons in Print / PDF, including the labels. Reported by @Ishmaeel (#355)
+            - After editing a search match, press Esc to close Find or Replace and keep typing where you left off. Requested by @a86022 (#356)
+            - Selecting a heading in Contents now jumps to the right place when the panel closes. Reported by @a86022 (#357)
+            - Nested Mermaid flowcharts keep group titles and link labels clear. Fit keeps the diagram visible in narrow windows, and dashed links print correctly on the first try. Reported by @ttttr885 (#358)
 
             ### What's included
             - Export as HTML, DOCX, or PDF, plus optional Pandoc formats
