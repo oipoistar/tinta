@@ -307,6 +307,71 @@ std::vector<uint8_t> replay(App& app, float yStart, float yEnd, float offsetY, U
     return pixels;
 }
 
+// The first drawing of a dashed link may be a print or export, before
+// the reader has painted a single frame (#358).
+void nestedFlowchart(App& app) {
+    const auto dir = std::filesystem::path(TINTA_PRINT_EXPORT_FIXTURE).parent_path();
+    const auto doc = app.parser.parse(read(dir / "mermaid-nested-links-358.md"));
+    check(doc.success && doc.root, "nested links fixture parses");
+    if (!doc.root) return;
+    app.root = doc.root;
+    layoutDocument(app);
+    check(app.layoutConnectors.size() == 7 && app.codeBlocks.size() == 1 && app.codeBlocks[0].isDiagram,
+          "nested subgraphs and all seven connectors reach the renderer");
+    const auto dashed = replay(app, 0, app.contentHeight, 0, 1050, 900);
+    int count = 0;
+    for (auto& link : app.layoutConnectors) {
+        if (link.dashed) ++count;
+        link.dashed = false;
+    }
+    const auto solid = replay(app, 0, app.contentHeight, 0, 1050, 900);
+    check(count == 2 && !dashed.empty() && dashed.size() == solid.size() && dashed != solid,
+          "both dotted routes retain their dash pattern on the first print");
+
+    // Fit used to discard the whole drawing on its final unsuccessful
+    // attempt. The surrounding text still appeared, hiding the loss.
+    const int originalWidth = app.width;
+    app.fitBlocks = {0x80000000u};
+    for (int w : {604, 420, 360}) {
+        app.width = w;
+        layoutDocument(app);
+        check(app.layoutConnectors.size() == 7 && app.docText.find(L"Gitea :3000") != std::wstring::npos,
+              "Fit keeps the nested diagram and its labels on screen");
+        check(!app.codeBlocks.empty() && app.codeBlocks.front().fitActive &&
+              app.codeBlocks.front().bounds.right <= app.layoutIndent + app.layoutMaxWidth + 1.0f,
+              "Fit fits the linked groups within the reading column");
+        check(app.contentWidth <= w + 1.0f, "Fit drops the trial drawing's horizontal scroll range");
+    }
+    // Several links skip a rank and take outside lanes. If the last
+    // attempt is still wide, keep it and let the reader scroll.
+    app.width = 300;
+    std::string outside = "~~~mermaid\nflowchart TB\nA --> B\nB --> C\n";
+    for (int i = 0; i < 10; ++i) outside += "A -->|outside link| C\n";
+    app.root = app.parser.parse(outside + "~~~\n").root;
+    layoutDocument(app);
+    check(app.layoutConnectors.size() == 12 && !app.layoutShapes.empty(),
+          "Fit keeps the last drawing even if outside links still overflow");
+    app.fitBlocks.clear();
+    app.width = originalWidth;
+
+    // When the very first node is nested, both group titles need space
+    // above it and below the preceding paragraph.
+    app.root = app.parser.parse("Above\n\n```mermaid\nflowchart TB\nsubgraph Outer\n"
+                                "subgraph Inner\nA --> B\nend\nend\n```\n").root;
+    layoutDocument(app);
+    check(!app.codeBlocks.empty() && !app.textRects.empty() &&
+          app.codeBlocks.front().bounds.top >= app.textRects.front().rect.bottom,
+          "the outer group stays below the preceding paragraph");
+    const int width = app.width;
+    app.width = 360;
+    app.root = app.parser.parse("```mermaid\nflowchart TB\nsubgraph S [Development and production services]\n"
+                                "A --> B\nend\nIn --> A\n```\n").root;
+    layoutDocument(app);
+    check(!app.codeBlocks.empty() && app.codeBlocks.front().bounds.left >= app.layoutIndent - 0.1f,
+          "wide group titles remain reachable in a narrow window");
+    app.width = width;
+}
+
 // A fenced block longer than the page is left runs over the break. The cut
 // falls between two rows, so the row above ends exactly where the next page
 // starts: it belongs to the page before only, and neither page draws into
@@ -588,6 +653,7 @@ int runPrintExportTests() {
     app.width = 1050;
     app.height = 900;
     updateTextFormats(app);
+    nestedFlowchart(app);
     listMarkerPagination(app);
     codeBlockPageBreak(app);
     boxEdgesAtPageBreak(app);

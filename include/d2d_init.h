@@ -7,6 +7,7 @@ bool initD2D(App& app);
 // Lazily loads d2d1.dll and creates app.d2dFactory when startup deferred D2D
 // in favor of the DirectWrite-to-GDI Frame-1 fast path.
 bool ensureD2D(App& app);
+ID2D1StrokeStyle* dashedConnectorStyle(App& app);
 // Lazily initializes STA COM and WIC so text-only cold starts skip ole32/windowscodecs.
 bool ensureCom(App& app);
 bool ensureWic(App& app);

@@ -136,6 +136,9 @@ struct Layout {
     std::vector<Rect> nodes;
     // Layer index per node, counted inside the layout the node is part of
     std::vector<size_t> ranks;
+    // Signed distance from each node's centre to the clear space
+    // between this rank's group boxes and the next rank's.
+    std::vector<float> rankBends;
     // A subgraph with a direction of its own and no edge across its border
     // is laid out on its own and set into its parent as one block (#326).
     // blocks: such subgraphs. scopes: per node, the layout it is part of,

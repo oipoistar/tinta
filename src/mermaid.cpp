@@ -1087,6 +1087,11 @@ Rect groupBox(const Diagram& diagram, size_t subgraph,
     box.top -= options.groupPad + options.groupTitle;
     box.right += options.groupPad;
     box.bottom += options.groupPad;
+    if (subgraph < options.groupTitles.size()) {
+        const float spare = std::max(0.0f, options.groupTitles[subgraph] - (box.right - box.left)) * 0.5f;
+        box.left -= spare;
+        box.right += spare;
+    }
     return box;
 }
 
@@ -1126,6 +1131,7 @@ float clearBend(float bend, const std::vector<RankBand>* bands, size_t fromRank,
 EdgeRoute routeEdge(const Diagram& diagram, size_t edgeIndex, Direction direction,
                     const std::vector<Rect>& nodes,
                     const std::vector<size_t>& ranks,
+                    const std::vector<float>& rankBends, const std::vector<Rect>& groups,
                     const LayoutOptions& options, EdgeLanes& lanes,
                     const std::vector<RankBand>* bands = nullptr) {
     const Edge& edge = diagram.edges[edgeIndex];
@@ -1162,6 +1168,8 @@ EdgeRoute routeEdge(const Diagram& diagram, size_t edgeIndex, Direction directio
                                         : fromRank - toRank) > 1;
     }
 
+    const float bend = edge.from < rankBends.size() && ranks[edge.from] + 1 == ranks[edge.to]
+        ? rankBends[edge.from] : 0.0f;
     if (isVertical(direction)) {
         bool topToBottom = direction == Direction::TopToBottom;
         bool forward = !selfLoop && !skipsRanks &&
@@ -1182,7 +1190,7 @@ EdgeRoute routeEdge(const Diagram& diagram, size_t edgeIndex, Direction directio
         } else if (forward) {
             Point start{fromCenterX, topToBottom ? from.bottom : from.top};
             Point end{toCenterX, topToBottom ? to.top : to.bottom};
-            float middleY = clearBend((start.y + end.y) * 0.5f, bands,
+            float middleY = bend ? fromCenterY + bend : clearBend((start.y + end.y) * 0.5f, bands,
                                       ranks[edge.from], ranks[edge.to],
                                       options.groupGap);
             route.points = {
@@ -1191,6 +1199,41 @@ EdgeRoute routeEdge(const Diagram& diagram, size_t edgeIndex, Direction directio
                 {end.x, middleY},
                 end,
             };
+            // The centre of a node may be right behind a group title.
+            // In that case enter from the nearer clear side instead of
+            // drawing a line through the text. In BT the line leaves there.
+            const Rect& node = topToBottom ? to : from;
+            auto titlesAt = [&](float x) {
+                Rect blocked = emptyRect();
+                for (size_t s = 0; s < groups.size() && s < options.groupTitles.size(); ++s) {
+                    const auto& box = groups[s];
+                    if (isEmpty(box) || box.top >= node.top ||
+                        box.top + options.groupTitle <= middleY) continue;
+                    const float cx = (box.left + box.right) * 0.5f;
+                    const float half = options.groupTitles[s] * 0.5f;
+                    if (std::abs(x - cx) < half)
+                        grow(blocked, {cx - half, box.top, cx + half, box.top + options.groupTitle});
+                }
+                return blocked;
+            };
+            const float entry = topToBottom ? end.x : start.x;
+            const Rect blocked = titlesAt(entry);
+            if (!isEmpty(blocked)) {
+                const float inset = std::max(options.arrow, options.groupPad);
+                const float left = std::min(node.left - inset, blocked.left) - options.groupGap * 0.5f;
+                const float right = std::max(node.right + inset, blocked.right) + options.groupGap * 0.5f;
+                // A parent title can also occupy the preferred side.
+                const bool preferLeft = (topToBottom ? start.x : end.x) <= entry;
+                const bool useLeft = preferLeft ? isEmpty(titlesAt(left)) : !isEmpty(titlesAt(right));
+                const float x = useLeft ? left : right;
+                const float y = (node.top + node.bottom) * 0.5f;
+                const Point side{useLeft ? leftSide(topToBottom ? edge.to : edge.from) : node.right, y};
+                if (topToBottom) {
+                    route.points = {start, {start.x, middleY}, {x, middleY}, {x, y}, side};
+                } else {
+                    route.points = {side, {x, y}, {x, middleY}, {end.x, middleY}, end};
+                }
+            }
         } else {
             float lane = nextLane();
             Point start{from.right, fromCenterY};
@@ -1223,7 +1266,7 @@ EdgeRoute routeEdge(const Diagram& diagram, size_t edgeIndex, Direction directio
         } else if (forward) {
             Point start{leftToRight ? from.right : leftSide(edge.from), fromCenterY};
             Point end{leftToRight ? leftSide(edge.to) : to.right, toCenterY};
-            float middleX = clearBend((start.x + end.x) * 0.5f, bands,
+            float middleX = bend ? fromCenterX + bend : clearBend((start.x + end.x) * 0.5f, bands,
                                       ranks[edge.from], ranks[edge.to],
                                       options.groupGap);
             route.points = {
@@ -1251,6 +1294,7 @@ EdgeRoute routeEdge(const Diagram& diagram, size_t edgeIndex, Direction directio
     if (label.width <= 0.0f && label.height <= 0.0f) return route;
 
     size_t middle = route.points.size() / 2;
+    if (!selfLoop && route.points.size() == 5 && direction == Direction::BottomToTop) ++middle;
     const Point& middleStart = route.points[middle - 1];
     const Point& middleEnd = route.points[middle];
     float centerX = (middleStart.x + middleEnd.x) * 0.5f;
@@ -1308,6 +1352,7 @@ public:
         findBlocks();
         result.nodes.assign(nodeCount, Rect{});
         result.ranks.assign(nodeCount, 0);
+        if (groupCount) result.rankBends.resize(nodeCount);
         result.directions.assign(nodeCount, diagram.direction);
         result.scopes.assign(nodeCount, 0);
         for (size_t node = 0; node < nodeCount; node++) {
@@ -1416,6 +1461,77 @@ private:
         groupScope.assign(groupCount, kNoGroup);
         for (size_t s = 0; s < groupCount; s++) {
             groupScope[s] = nearestBlock(parentOf[s]);
+        }
+    }
+
+    // Independent ranks can be nicely spaced yet put another group's
+    // last node inside a box that spans several ranks (#358). Pack each
+    // group as one interval across every rank it covers. Work from the
+    // inside out so an outer box sees where its children actually fit.
+    void separateGroups(std::vector<Rect>& rects, const std::vector<size_t>& rank,
+                        const std::vector<std::vector<int>>& chains, size_t rankCount,
+                        bool vertical, float& longest) const {
+        const size_t count = diagram.subgraphs.size();
+        if (!count || options.groupGap <= 0.0f) return;
+        struct Span {
+            size_t first, last;
+            float low, high;
+            float move = 0.0f;
+        };
+        // One slot per group, then its peers that are individual items.
+        std::vector<Span> spans(count + rects.size());
+        std::vector<std::vector<size_t>> children(count + 1);
+        for (size_t i = 0; i < rects.size(); ++i) {
+            const auto& chain = chains[i];
+            const auto& r = rects[i];
+            spans[count + i] = {rank[i], rank[i], vertical ? r.left : r.top,
+                                vertical ? r.right : r.bottom};
+            children[chain.empty() ? count : chain.front()].push_back(count + i);
+        }
+        // The extra parent at 'count' is the current layout itself.
+        for (size_t pass = count + 1; pass-- > 0;) {
+            const size_t parent = pass ? pass - 1 : count;
+            auto& row = children[parent];
+            if (row.empty()) continue;
+            // Direct items were appended before child groups.
+            const bool grouped = row.back() < count;
+            if (grouped) {
+                std::stable_sort(row.begin(), row.end(), [&](size_t a, size_t b) {
+                    return spans[a].low < spans[b].low;
+                });
+            }
+            std::vector<float> next(grouped ? rankCount : 0, -kNoBox);
+            Span box{SIZE_MAX, 0, kNoBox, -kNoBox};
+            for (size_t child : row) {
+                Span& item = spans[child];
+                if (grouped) {
+                    for (size_t r = item.first; r <= item.last; ++r)
+                        item.move = std::max(item.move, next[r] - item.low);
+                    for (size_t r = item.first; r <= item.last; ++r)
+                        next[r] = item.high + item.move + options.groupGap;
+                }
+                box.first = std::min(box.first, item.first);
+                box.last = std::max(box.last, item.last);
+                box.low = std::min(box.low, item.low + item.move);
+                box.high = std::max(box.high, item.high + item.move);
+            }
+            if (parent == count) break;
+            box.low -= options.groupPad + (vertical ? 0.0f : options.groupTitle);
+            box.high += options.groupPad;
+            if (vertical && parent < options.groupTitles.size()) {
+                float extra = std::max(0.0f, options.groupTitles[parent] - (box.high - box.low)) * 0.5f;
+                box.low -= extra;
+                box.high += extra;
+            }
+            spans[parent] = box;
+            int outer = parentOf[parent];
+            children[outer == kNoGroup || block[outer] ? count : (size_t)outer].push_back(parent);
+        }
+        for (size_t i = 0; i < rects.size(); ++i) {
+            float move = spans[count + i].move;
+            for (int group : chains[i]) move += spans[group].move;
+            shift(rects[i], vertical ? move : 0, vertical ? 0 : move);
+            longest = std::max(longest, vertical ? rects[i].right : rects[i].bottom);
         }
     }
 
@@ -1582,20 +1698,23 @@ private:
 
         // A rank gap is at least as long as the labels that sit in it
         float rankGap = options.rankGap;
+        std::vector<float> labelRoom(ranks.size(), options.groupGap);
         for (size_t e : scopeEdges) {
             if (e >= options.edgeLabels.size()) break;
             const Size& label = options.edgeLabels[e];
             if (label.width <= 0.0f && label.height <= 0.0f) continue;
             float extent = vertical ? label.height : label.width;
             rankGap = std::max(rankGap, extent + options.labelRankGap);
+            const auto& edge = diagram.edges[e];
+            size_t level = rank[itemOf[edge.from]];
+            if (rank[itemOf[edge.to]] == level + 1)
+                labelRoom[level] = std::max(labelRoom[level], extent + options.labelRankGap);
         }
 
         // Group boxes reach past their members by a pad, and by a title
         // strip above them. Two items a box border runs between are set
         // that much further apart, so the boxes of neighbours stay clear of
         // each other: nodeGap alone is less than a pad, a title and a pad.
-        // (Ranks are still centred one by one, so two groups whose members
-        // spread unevenly over the ranks can meet.)
         std::vector<std::vector<int>> chains(itemCount);
         std::vector<size_t> firstRank(groupCount, SIZE_MAX);
         std::vector<size_t> lastRank(groupCount, 0);
@@ -1634,6 +1753,7 @@ private:
 
         std::vector<std::vector<float>> gapAfter(ranks.size());
         std::vector<float> rankGapAfter(ranks.size(), rankGap);
+        std::vector<float> bend(ranks.size(), 0.0f);
         for (size_t level = 0; level < ranks.size(); level++) {
             const auto& row = ranks[level];
             gapAfter[level].assign(row.size(), nodeGap);
@@ -1664,10 +1784,11 @@ private:
                 starts = std::max(starts, count);
             }
             if (ends + starts == 0) continue;
-            rankGapAfter[level] = atLeast(
-                rankGap, static_cast<float>(ends) * acrossEnd +
-                             static_cast<float>(starts) * acrossStart +
-                             options.groupGap);
+            // Labels need clear space between the boxes in addition
+            // to the padding and titles on the way out and in (#358).
+            const float before = ends * acrossEnd, after = starts * acrossStart;
+            rankGapAfter[level] = atLeast(rankGap, before + after + labelRoom[level]);
+            bend[level] = (rankGapAfter[level] + before - after) * 0.5f;
         }
 
         // Ranks follow each other along the direction; the items of a rank
@@ -1717,6 +1838,7 @@ private:
             depth += rankDepth[level];
             if (level + 1 < ranks.size()) depth += rankGapAfter[level];
         }
+        separateGroups(rects, rank, chains, ranks.size(), vertical, longest);
         const float width = vertical ? longest : depth;
         const float height = vertical ? depth : longest;
 
@@ -1739,6 +1861,11 @@ private:
             if (!item.block) {
                 result.nodes[item.index] = rects[i];
                 result.ranks[item.index] = rank[i];
+                if (bend[rank[i]] > 0) {
+                    const bool reversed = direction == Direction::BottomToTop || direction == Direction::RightToLeft;
+                    result.rankBends[item.index] = (reversed ? -1 : 1) *
+                        (rankDepth[rank[i]] * 0.5f + bend[rank[i]]);
+                }
                 result.directions[item.index] = direction;
                 continue;
             }
@@ -1782,7 +1909,7 @@ private:
         EdgeLanes lanes;
         for (size_t e : scopeEdges) {
             EdgeRoute route = routeEdge(diagram, e, direction, result.nodes,
-                                        result.ranks, options, lanes);
+                                        result.ranks, result.rankBends, result.groups, options, lanes);
             for (const Point& point : route.points) {
                 grow(bounds, {point.x - options.arrow, point.y - options.arrow,
                               point.x + options.arrow, point.y + options.arrow});
@@ -1900,7 +2027,7 @@ Placement place(const Diagram& diagram, const Layout& layout,
         size_t scope = layout.scopes[edge.from];
         if (scope >= lanes.size()) continue;
         placed.edges[e] = routeEdge(diagram, e, layout.directions[edge.from],
-                                    placed.nodes, layout.ranks, options,
+                                    placed.nodes, layout.ranks, layout.rankBends, placed.groups, options,
                                     lanes[scope], &bands[scope]);
     }
     return placed;

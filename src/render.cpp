@@ -1979,6 +1979,20 @@ static bool layoutMermaidDiagram(App& app, const std::string& source,
 
     const auto& diagram = parsed.diagram;
     float scale = app.contentScale * app.zoomFactor * scaleMul;
+    // Fit shrinks the labels along with the boxes. At full font size
+    // they can force every successive layout past the column edge.
+    IDWriteTextFormat* format = app.textFormat;
+    Microsoft::WRL::ComPtr<IDWriteTextFormat> fitted;
+    if (scaleMul < 1.0f && format) {
+        const wchar_t* family = app.theme.fontFamily;
+        if (SUCCEEDED(app.dwriteFactory->CreateTextFormat(
+                fontfaces::name(family), fontfaces::collection(family),
+                DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                format->GetFontSize() * scaleMul, L"en-us", &fitted))) {
+            useDocumentFontFallback(app, fitted.Get());
+            format = fitted.Get();
+        }
+    }
     float maxLabelWidth = 280.0f * scale;
     float measureHeight = 10000.0f * scale;
     float paddingX = 18.0f * scale;
@@ -1996,7 +2010,7 @@ static bool layoutMermaidDiagram(App& app, const std::string& source,
     for (const auto& node : diagram.nodes) {
         std::wstring label = toWide(node.label.empty() ? node.id : node.label);
         LayoutInfo measured = createWrappedLayout(
-            app, label, app.textFormat, maxLabelWidth, measureHeight);
+            app, label, format, maxLabelWidth, measureHeight);
         float width = std::max(minimumWidth, measured.width + paddingX * 2.0f);
         float height = std::max(minimumHeight, measured.height + paddingY * 2.0f);
         if (measured.layout) measured.layout->Release();
@@ -2040,13 +2054,13 @@ static bool layoutMermaidDiagram(App& app, const std::string& source,
         // at /O2 made 0 of the nested form, and a label of no width has no
         // text (v4.1.3's first release run)
         const float labelNatural =
-            std::ceil(measureText(app, edgeLabel.text, app.textFormat)) + 1.0f + labelPaddingX * 2.0f;
+            std::ceil(measureText(app, edgeLabel.text, format)) + 1.0f + labelPaddingX * 2.0f;
         const float labelLeast = 60.0f * scale;
         const float labelMost = 180.0f * scale;
         edgeLabel.width = labelNatural < labelLeast ? labelLeast
                         : labelNatural > labelMost ? labelMost : labelNatural;
         LayoutInfo measured = createWrappedLayout(
-            app, edgeLabel.text, app.textFormat,
+            app, edgeLabel.text, format,
             edgeLabel.width - labelPaddingX * 2.0f, measureHeight);
         // A word longer than the cap widens the label, up to twice the
         // cap, rather than break in the middle
@@ -2058,7 +2072,7 @@ static bool layoutMermaidDiagram(App& app, const std::string& source,
                 edgeLabel.width = needed;
                 measured.layout->Release();
                 measured = createWrappedLayout(
-                    app, edgeLabel.text, app.textFormat,
+                    app, edgeLabel.text, format,
                     edgeLabel.width - labelPaddingX * 2.0f, measureHeight);
             }
         }
@@ -2073,7 +2087,7 @@ static bool layoutMermaidDiagram(App& app, const std::string& source,
     layoutOptions.groupTitles.reserve(diagram.subgraphs.size());
     for (const auto& subgraph : diagram.subgraphs) {
         float titleWidth =
-            std::ceil(measureText(app, toWide(subgraph.label), app.textFormat)) + 1.0f;
+            std::ceil(measureText(app, toWide(subgraph.label), format)) + 1.0f;
         layoutOptions.groupTitles.push_back(
             std::min(titleWidth, 360.0f * scale) + 16.0f * scale);
     }
@@ -2088,18 +2102,16 @@ static bool layoutMermaidDiagram(App& app, const std::string& source,
     }
     float baseY = y + 10.0f * scale;
     if (!diagram.subgraphs.empty()) {
-        // Group boxes extend above their topmost node by pad + title
-        // height; reserve that room so they stay inside the block
-        float reserve = 30.0f * scale;
-        // A subgraph laid out on its own (#326) has its box inside the
-        // layout, not above it: with such a subgraph, the room is what the
-        // boxes do reach above the layout
-        if (std::find(graphLayout.blocks.begin(), graphLayout.blocks.end(), true) !=
-            graphLayout.blocks.end()) {
-            reserve = 0.0f;
-            for (const auto& box : graphLayout.groups) {
-                if (!mermaid::isEmpty(box)) reserve = std::max(reserve, -box.top);
-            }
+        // A nested group can have several title strips above the first
+        // node. Keep all of them below the preceding paragraph (#358).
+        float reserve = 0.0f;
+        for (const auto& box : graphLayout.groups) {
+            if (mermaid::isEmpty(box)) continue;
+            reserve = std::max(reserve, -box.top);
+            // Leave room for a connector running beside a wide title,
+            // including its arrow. Horizontal scrolling only goes right.
+            const float lane = layoutOptions.groupGap * 0.5f + layoutOptions.arrow;
+            baseX = std::max(baseX, indent - box.left + lane);
         }
         baseY += reserve;
     }
@@ -2308,7 +2320,7 @@ static bool layoutMermaidDiagram(App& app, const std::string& source,
         // A pixel of slack, centred: a label boxed at its measured width and
         // laid out again at exactly that width could wrap its last word
         LayoutInfo textLayout = createWrappedLayout(
-            app, item.text, app.textFormat,
+            app, item.text, format,
             item.rect.right - item.rect.left + 1.0f,
             item.rect.bottom - item.rect.top);
         size_t docStart = app.docText.size();
@@ -2937,10 +2949,12 @@ static void layoutCodeBlock(App& app, const ElementPtr& elem, float& y, float in
         bool rendered = false;
         LayoutSnapshot preSnap = takeSnapshot(app);
         float preY = y;
+        const float preWidth = app.contentWidth;
         float scaleMul = 1.0f;
         // Label re-wrapping makes width nonlinear in scale, so fitting
         // shrinks iteratively from the measured bounds of each pass
-        for (int pass = 0; pass < 4; pass++) {
+        constexpr int maxPasses = 4;
+        for (int pass = 0; pass < maxPasses; pass++) {
             if (kind == mermaidext::Kind::Flowchart) {
                 rendered = layoutMermaidDiagram(
                     app, code, elem->sourceOffset, y, indent, maxWidth,
@@ -2954,11 +2968,13 @@ static void layoutCodeBlock(App& app, const ElementPtr& elem, float& y, float in
             float renderedW = renderedBounds.right - indent;
             if (renderedW > maxWidth + 1.0f) {
                 if (pass == 0) fitCandidate = true;
-                if (fitActive && scaleMul > 0.15f) {
+                // Only discard a drawing if another pass will replace it.
+                if (fitActive && scaleMul > 0.15f && pass + 1 < maxPasses) {
                     scaleMul = std::max(
                         0.15f, scaleMul * (maxWidth / renderedW) * 0.98f);
                     rollbackTo(app, preSnap);
                     y = preY;
+                    app.contentWidth = preWidth;
                     continue;
                 }
             }

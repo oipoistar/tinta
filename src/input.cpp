@@ -3396,6 +3396,28 @@ static void toggleFitBlock(App& app, HWND hwnd, unsigned key) {
     InvalidateRect(hwnd, nullptr, FALSE);
 }
 
+static void jumpFromContents(App& app, size_t index) {
+    // Closing Contents widens the page. Resolve the heading only after
+    // the paragraphs above it have wrapped at the final width (#357).
+    if (!app.tocPinned) {
+        app.showToc = false;
+        app.tocAnimation = 0;
+        app.tocFilter.clear();
+        const float width = documentViewportWidth(app);
+        if (width != app.lastViewportWidth) {
+            app.lastViewportWidth = width;
+            app.layoutDirty = true;
+        }
+    }
+    const float y = headingTargetY(app, index);
+    if (index >= app.headings.size()) return;
+    scrollToHeadingY(app, y);
+    // Keep even the last heading active when the page cannot scroll
+    // far enough to put it at the top. Scrolling hands back to the spy.
+    app.tocSpyOverride = (int)index;
+    app.tocSpyOverrideScroll = app.targetScrollY;
+}
+
 void handleMouseUp(App& app, HWND hwnd, WPARAM, LPARAM lParam) {
     if (app.appMenuPressed) {
         const bool click = GetCapture() == hwnd && appMenuAvailable(app) &&
@@ -3779,25 +3801,7 @@ void handleMouseUp(App& app, HWND hwnd, WPARAM, LPARAM lParam) {
                 app.tocAnimation = 0;
                 app.tocFilter.clear();
             } else if (hit >= 0 && hit < (int)app.headings.size()) {
-                // Scroll document to heading
-                ensureLayoutComplete(app);
-                if (hit >= (int)app.headings.size()) {
-                    InvalidateRect(hwnd, nullptr, FALSE);
-                    return;
-                }
-                scrollToHeadingY(app, headingTargetY(app, (size_t)hit));
-                // The clicked heading is the active one even when the
-                // scroll cannot physically reach it (short documents);
-                // the next real scroll hands back to the spy
-                app.tocSpyOverride = hit;
-                app.tocSpyOverrideScroll = app.targetScrollY;
-
-                // Close TOC - a pinned panel stays for the next jump
-                if (!app.tocPinned) {
-                    app.showToc = false;
-                    app.tocAnimation = 0;
-                    app.tocFilter.clear();
-                }
+                jumpFromContents(app, (size_t)hit);
             }
             InvalidateRect(hwnd, nullptr, FALSE);
             return;
@@ -4746,13 +4750,7 @@ bool handleKeyDown(App& app, HWND hwnd, WPARAM wParam) {
                     if (needle.empty() ||
                         toLower(heading.text).find(needle) !=
                             std::wstring::npos) {
-                        ensureLayoutComplete(app);
-                        scrollToHeadingY(app, headingTargetY(app, i));
-                        app.tocSpyOverride = (int)i;
-                        app.tocSpyOverrideScroll = app.targetScrollY;
-                        app.showToc = false;
-                        app.tocAnimation = 0;
-                        app.tocFilter.clear();
+                        jumpFromContents(app, i);
                         break;
                     }
                 }

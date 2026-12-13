@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cctype>
 #include <fstream>
+#include <filesystem>
 #include <iostream>
 #include <iterator>
 #include <string>
@@ -2270,6 +2271,111 @@ void testSubgraphDirectionFixture() {
     }
 }
 
+// External links keep the parent direction, even in nested groups. The
+// independently centred ranks used to put the NAS inside the server (#358).
+void testNestedLinks() {
+    const auto path = std::filesystem::path(TINTA_MERMAID_SUBGRAPH_DIRECTION_FIXTURE).parent_path() /
+                      "mermaid-nested-links-358.md";
+    std::ifstream file(path, std::ios::binary);
+    const std::string markdown((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    const auto fences = quotedMermaidFences(markdown);
+    check(fences.size() == 1, "nested links fixture has one flowchart");
+    if (fences.size() != 1) return;
+    for (const std::string direction : {"TB", "BT", "LR", "RL"}) {
+        auto source = fences.front();
+        const auto token = source.find("TB");
+        check(token != std::string::npos, "reported flowchart starts in TB");
+        if (token == std::string::npos) return;
+        source.replace(token, 2, direction);
+        const auto drawn = drawFlowchart(source);
+        const auto& d = drawn.parsed.diagram;
+        const auto& p = drawn.placed;
+        check(drawn.parsed.success && d.nodes.size() == 9 && p.groups.size() == 5 && p.edges.size() == 7,
+              "the two services, clients and NAS parse with both dotted links");
+        if (!drawn.parsed.success || p.groups.size() != 5 || p.edges.size() != 7) continue;
+        checkGroupBoxes(drawn, "nested links " + direction);
+        for (size_t s = 0; s < p.groups.size(); ++s) {
+            const auto& group = p.groups[s];
+            const float top = group.top + drawn.options.groupTitle + drawn.options.groupPad;
+            for (size_t node : d.subgraphs[s].nodes)
+                check(p.nodes[node].top >= top - 0.1f, "nodes leave room above for a title and padding");
+            for (size_t child = 0; child < p.groups.size(); ++child)
+                if (d.subgraphs[child].parent == s)
+                    check(p.groups[child].top >= top - 0.1f, "nested boxes stay below the parent title");
+        }
+        size_t labels = 0;
+        for (size_t i = 0; i < p.edges.size(); ++i) {
+            const auto& edge = p.edges[i];
+            if (!edge.hasLabel) continue;
+            ++labels;
+            const auto label = boxOf(edge.label);
+            const auto name = direction + " " + d.edges[i].label;
+            for (size_t j = 0; j < i; ++j)
+                check(!p.edges[j].hasLabel || !mermaidcheck::overlap(label, boxOf(p.edges[j].label)),
+                      (name + " stays clear of other labels").c_str());
+            for (const auto& node : p.nodes)
+                check(!mermaidcheck::overlap(label, boxOf(node)), (name + " stays clear of nodes").c_str());
+            bool onRoute = false;
+            for (size_t j = 1; j < edge.points.size(); ++j) {
+                const auto a = edge.points[j-1], b = edge.points[j];
+                if (mermaidcheck::pierces({{a.x, a.y}, {b.x, b.y}}, label)) onRoute = true;
+            }
+            check(onRoute, (name + " lies on its connector").c_str());
+            for (size_t s = 0; s < p.groups.size(); ++s) {
+                auto title = boxOf(p.groups[s]);
+                title.bottom = title.top + drawn.options.groupTitle + 2;
+                const float cx = (title.left + title.right) / 2;
+                const float half = drawn.options.groupTitles[s] / 2 - 8;
+                title.left = cx - half;
+                title.right = cx + half;
+                check(!mermaidcheck::overlap(label, title), (name + " clears title " + d.subgraphs[s].id).c_str());
+                for (size_t j = 1; j < edge.points.size(); ++j) {
+                    const auto a = edge.points[j-1], b = edge.points[j];
+                    check(!mermaidcheck::pierces({{a.x, a.y}, {b.x, b.y}}, title),
+                          (name + " avoids drawing over title " + d.subgraphs[s].id).c_str());
+                }
+            }
+        }
+        check(labels == 5, "all five labels are drawn");
+        check(d.edges[5].dashed && d.edges[6].dashed, "both links to Gitea are dotted");
+        if (p.edges[5].points.empty() || p.edges[6].points.empty()) continue;
+        const auto a = p.edges[5].points.back(), b = p.edges[6].points.back();
+        check(a.x != b.x || a.y != b.y, "the two routes to Gitea arrive separately");
+    }
+
+    // Two entries into the same group, whose title is wider than its node.
+    auto pair = drawFlowchart(
+        "flowchart TB\n  A\n  B\n  subgraph Server\n"
+        "    subgraph service [A longer development title]\n      D\n    end\n"
+        "    subgraph sibling\n      E\n    end\n  end\n"
+        "  A -->|18482| D\n  B -->|8080| D\n  B --> E\n");
+    check(pair.parsed.success && pair.placed.groups.size() == 3 && pair.placed.edges.size() == 3,
+          "two connections into a narrow group parse");
+    if (pair.placed.groups.size() != 3 || pair.placed.edges.size() != 3) return;
+    checkGroupBoxes(pair, "two incoming links");
+    const auto& group = pair.placed.groups[1];
+    check(group.right - group.left >= pair.options.groupTitles[1], "the linked group's title fits on one line");
+    const auto& a = pair.placed.edges[0];
+    const auto& b = pair.placed.edges[1];
+    auto title = boxOf(group);
+    title.top += 2;
+    title.bottom = title.top + pair.options.groupTitle;
+    title.left += 8;
+    title.right -= 8;
+    for (const auto* edge : {&a, &b}) {
+        for (size_t j = 1; j < edge->points.size(); ++j) {
+            const auto from = edge->points[j - 1], to = edge->points[j];
+            check(!mermaidcheck::pierces({{from.x, from.y}, {to.x, to.y}}, title),
+                  "incoming connectors go around the long title");
+        }
+    }
+    check(a.hasLabel && b.hasLabel && !mermaidcheck::overlap(boxOf(a.label), boxOf(b.label)),
+          "links with the same destination keep their labels apart");
+    check(!a.points.empty() && !b.points.empty() &&
+          (a.points.back().x != b.points.back().x || a.points.back().y != b.points.back().y),
+          "incoming links leave two distinct arrowheads at the service");
+}
+
 int main(int argc, char** argv) {
     testStyledFlowchart();
     testGraphAliasesAndChaining();
@@ -2301,6 +2407,7 @@ int main(int argc, char** argv) {
     testSubgraphDirectionLayout();
     testNeighbouringGroupBoxes();
     testSubgraphDirectionFixture();
+    testNestedLinks();
     testFiles(argc, argv);
 
     if (failures != 0) {

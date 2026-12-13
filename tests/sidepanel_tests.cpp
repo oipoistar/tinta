@@ -2,6 +2,7 @@
 #include "d2d_init.h"
 #include "file_utils.h"
 #include "input.h"
+#include "keystroke.h"
 #include "overlays.h"
 #include "print.h"
 #include "render.h"
@@ -584,6 +585,71 @@ void panelListScrollbars(App& app) {
     app.contentScale = 1;
 }
 
+// Closing Contents gives the document more room. Paragraphs above the
+// destination wrap differently, so the old y is no longer the heading's.
+void contentsLanding(App& app) {
+    const auto file = std::filesystem::path(TINTA_PANEL_FIXTURE).parent_path() / "contents-reflow-357.md";
+    const auto source = read(file);
+    Settings defaults;
+    defaults.keyProfile = "windows";
+    applyKeymap(app, defaults);
+    app.readingWidthPct = 100;
+    app.width = 940;
+    app.height = 480;
+    app.contentScale = app.zoomFactor = 1;
+    updateTextFormats(app);
+    app.tocWidth = 360;
+    app.browserWidth = 200;
+    app.showSearchPanel = false;
+    for (bool browser : {false, true}) for (bool pinned : {false, true}) for (bool enter : {false, true}) {
+        if (pinned && enter) continue;
+        app.showFolderBrowser = browser;
+        app.browserPinned = browser;
+        app.folderBrowserAnimation = 1;
+        app.tocOnLeft = !browser;
+        app.showToc = false;
+        app.tocPinned = pinned;
+        app.scrollY = app.targetScrollY = 0;
+        app.tocSpyOverride = -1;
+        layout(app, source);
+        if (app.headings.size() != 4) { check(false, "long Contents fixture has four headings"); return; }
+        const float wideY = app.headings[2].y;
+        keystroke(app, VK_TAB);
+        app.tocAnimation = 1;
+        app.lastViewportWidth = documentViewportWidth(app);
+        layoutDocumentViewportFirst(app);
+        ensureLayoutComplete(app);
+        renderPanels(app);
+        const float narrowY = app.headings[2].y;
+        check(app.showToc && narrowY > wideY + 100, "Contents rewraps the text before the heading");
+        app.pendingScrollRestore = 123;
+        if (enter) {
+            for (const char ch : std::string("CROSS")) keystroke(app, ch);
+            keystroke(app, VK_RETURN);
+        } else {
+            const auto r = tocListRect(app);
+            const int x = (int)r.left + 24;
+            int y = (int)r.top;
+            while (y < r.bottom && tocItemIndexAt(app, (float)x, (float)y) != 2) ++y;
+            check(y < r.bottom, "Crossing row is clickable");
+            handleMouseDown(app, app.hwnd, 0, MAKELPARAM(x, y + 4));
+            handleMouseUp(app, app.hwnd, 0, MAKELPARAM(x, y + 4));
+        }
+        check(app.showToc == pinned && app.showFolderBrowser == browser && app.tocSpyOverride == 2 &&
+              app.tocFilter.empty() && app.pendingScrollRestore < 0, "jump keeps pinned panels and clears a pending restore");
+        // The next paint must use this width and leave the destination in view.
+        const float expected = (pinned ? narrowY : wideY) - chromeTopHeight(app) - dpi(app, 14.0f);
+        if (!closeEnough(app.scrollY, expected))
+            std::cerr << "Contents " << (enter ? "Enter" : "click") << ": expected " << expected
+                      << " landed at " << app.scrollY << '\n';
+        check(closeEnough(app.scrollY, expected) && closeEnough(app.targetScrollY, expected) &&
+              closeEnough(app.tocSpyOverrideScroll, expected), "Contents lands at the heading at the final width");
+        check(app.layoutComplete && !app.layoutDirty && app.lastViewportWidth == documentViewportWidth(app) &&
+              closeEnough(app.headings[2].y, pinned ? narrowY : wideY), "paint can reuse the destination layout");
+    }
+    app.browserPinned = app.tocPinned = app.showToc = app.showFolderBrowser = false;
+}
+
 void longContents(App& app) {
     app.contentScale = 1;
     updateTextFormats(app);
@@ -681,6 +747,7 @@ int runSidePanelTests() {
     documentScrollbarTrack(app);
     panelListScrollbars(app);
     longContents(app);
+    contentsLanding(app);
 
     app.contentScale = app.zoomFactor = 1;
     app.width = 1050;

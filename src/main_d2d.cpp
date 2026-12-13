@@ -373,25 +373,6 @@ render_document:
         }
     }
 
-    // Dashed stroke is a factory object: create once, reuse every frame
-    if (!app.dashedStrokeStyle &&
-        std::any_of(
-            app.layoutConnectors.begin(), app.layoutConnectors.end(),
-            [](const App::LayoutConnector& connector) { return connector.dashed; })) {
-        D2D1_STROKE_STYLE_PROPERTIES properties = {
-            D2D1_CAP_STYLE_FLAT,
-            D2D1_CAP_STYLE_FLAT,
-            D2D1_CAP_STYLE_FLAT,
-            D2D1_LINE_JOIN_MITER,
-            10.0f,
-            D2D1_DASH_STYLE_DASH,
-            0.0f,
-        };
-        app.d2dFactory->CreateStrokeStyle(
-            properties, nullptr, 0, &app.dashedStrokeStyle);
-    }
-    ID2D1StrokeStyle* dashedStrokeStyle = app.dashedStrokeStyle;
-
     for (const auto& connector : app.layoutConnectors) {
         if (connector.bounds.bottom < viewportTop - cullMargin ||
             connector.bounds.top > viewportBottom + cullMargin ||
@@ -402,6 +383,7 @@ render_document:
         }
 
         app.brush->SetColor(connector.color);
+        auto* strokeStyle = connector.dashed ? dashedConnectorStyle(app) : nullptr;
         for (size_t i = 1; i < connector.points.size(); i++) {
             const auto& from = connector.points[i - 1];
             const auto& to = connector.points[i];
@@ -409,7 +391,7 @@ render_document:
                 D2D1::Point2F(from.x - app.scrollX, from.y - app.scrollY),
                 D2D1::Point2F(to.x - app.scrollX, to.y - app.scrollY),
                 app.brush, connector.stroke,
-                connector.dashed ? dashedStrokeStyle : nullptr);
+                strokeStyle);
             app.drawCalls++;
         }
 

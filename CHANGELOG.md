@@ -9,6 +9,8 @@
 ### Fixed
 - In Print / PDF, the paper size and orientation buttons now respond across the whole button, including the label. Reported by @Ishmaeel (#355)
 - After you click a search match and edit it, Esc closes Find or Replace and leaves you at the edit. Requested by @a86022 (#356)
+- Choosing a heading in Contents now lands on that heading after the panel closes and the text rewraps. Reported by @a86022 (#357)
+- Nested Mermaid flowcharts keep neighbouring groups apart and leave room for connector labels and group titles. Fit keeps the diagram visible in narrow windows. Dashed links also print correctly on the first print. Reported by @ttttr885 (#358)
 
 ## [v4.2.0] - 2026-12-12
 

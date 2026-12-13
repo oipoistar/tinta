@@ -98,6 +98,17 @@ bool ensureD2D(App& app) {
     return SUCCEEDED(hr) && app.d2dFactory != nullptr;
 }
 
+// Printing may be the first drawing of a diagram. Create the factory
+// resource on demand in either path, then reuse it across frames (#358).
+ID2D1StrokeStyle* dashedConnectorStyle(App& app) {
+    if (!app.dashedStrokeStyle && app.d2dFactory) {
+        auto props = D2D1::StrokeStyleProperties();
+        props.dashStyle = D2D1_DASH_STYLE_DASH;
+        app.d2dFactory->CreateStrokeStyle(props, nullptr, 0, &app.dashedStrokeStyle);
+    }
+    return app.dashedStrokeStyle;
+}
+
 bool ensureCom(App& app) {
     if (app.comInitialized) return true;
     HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
