@@ -4,6 +4,7 @@
 #include "editor.h"
 #include "input.h"
 #include "tableedit.h"
+#include "touch.h"
 #include "utils.h"
 #include <algorithm>
 #include <cwctype>
@@ -335,7 +336,7 @@ void searchInputChar(App& app, HWND hwnd, wchar_t ch) {
         InvalidateRect(hwnd, nullptr, FALSE);
     }
 }
-bool searchInputMouseDown(App& app, HWND hwnd, float x, float y) {
+bool searchInputMouseDown(App& app, HWND hwnd, float x, float y, bool fromTouch) {
     if (app.editMode) editorSearchRefresh(app);
     if (!app.showSearch) return false;
     if (app.editMode && app.searchReplaceMode) {
@@ -357,6 +358,10 @@ bool searchInputMouseDown(App& app, HWND hwnd, float x, float y) {
         app.searchSelectingField = field;
         SetCapture(hwnd);
         InvalidateRect(hwnd, nullptr, FALSE);
+        if (fromTouch) {
+            editorPositionImeWindow(app, hwnd);
+            requestTouchKeyboard(hwnd);
+        }
         return true;
     }
     return false;

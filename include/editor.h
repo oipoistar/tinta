@@ -61,7 +61,7 @@ bool editorCompletionMouseMove(App& app, HWND hwnd, int x, int y);
 void editorCite(App& app, HWND hwnd);
 void editorCiteAnswer(App& app, HWND hwnd, WPARAM request, LPARAM answer);
 void editorPositionImeWindow(App& app, HWND hwnd);
-void handleEditorMouseDown(App& app, HWND hwnd, int x, int y);
+void handleEditorMouseDown(App& app, HWND hwnd, int x, int y, bool touchTap = false);
 void handleEditorMouseUp(App& app, HWND hwnd, int x, int y);
 void handleEditorMouseMove(App& app, HWND hwnd, int x, int y);
 // A held finger extends the original word, without arming a text drag.

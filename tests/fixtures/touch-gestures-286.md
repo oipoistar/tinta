@@ -69,6 +69,27 @@ words, keeping that word if it slides back, and the menu opens over the
 words where it lifts. While that menu is up, a finger works it as the
 mouse does, and the page under it stays still.
 
+On a Windows touch device with the hardware keyboard detached, enter
+split editing and tap the source text once, then repeat in **Live**: the caret should move and
+Windows should be asked to show its touch keyboard. Type English and
+Chinese, then try panning and holding text: neither gesture should reopen
+a dismissed keyboard. Mouse clicks must retain their normal behavior.
+Windows may decline the request depending on hardware and system policy;
+the taskbar's touch-keyboard button remains a manual fallback.
+
+Open Find in the viewer and touch its text field after dismissing the
+keyboard: it should be requested again. In split editing, open Replace
+and try both fields at normal and narrow widths; text must go into the
+chosen field without changing the source. Dismiss the keyboard, then use
+Replace / Replace all, search navigation and results controls: those
+buttons must not request it. Repeat field clicks with a mouse and pen;
+neither should request the keyboard. Check IME input and caret placement.
+
+In **Source**, turn word wrap off and swipe left and right across the long code line below.
+The source pane should pan horizontally without changing the caret, preview, or text.
+Check a horizontal flick and the bottom scrollbar separately; with wrap on,
+there should be no horizontal panning. Vertical gestures should still scroll independently.
+
 | Bed 1 | Bed 2 | Bed 3 | Bed 4 | Bed 5 | Bed 6 | Bed 7 | Bed 8 | Bed 9 | Bed 10 | Bed 11 | Bed 12 | Bed 13 | Bed 14 | Bed 15 | Bed 16 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `12` cm | `24` cm | `36` cm | **Chard** | `60` cm | `72` cm | `84` cm | **Beans** | `108` cm | `120` cm | `132` cm | **Chard** | `156` cm | `168` cm | `180` cm | **Beans** |

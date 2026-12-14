@@ -9,7 +9,7 @@
 void handleMouseWheel(App& app, HWND hwnd, WPARAM wParam, LPARAM lParam);
 void handleMouseHWheel(App& app, HWND hwnd, WPARAM wParam, LPARAM lParam);
 void handleMouseMove(App& app, HWND hwnd, LPARAM lParam);
-void handleMouseDown(App& app, HWND hwnd, WPARAM wParam, LPARAM lParam);
+void handleMouseDown(App& app, HWND hwnd, WPARAM wParam, LPARAM lParam, bool touchTap = false);
 void handleMouseUp(App& app, HWND hwnd, WPARAM wParam, LPARAM lParam);
 void cancelDocumentScrollbarDrag(App& app, HWND hwnd);
 // The document's scrollbars below the tab strip, for a page that takes the

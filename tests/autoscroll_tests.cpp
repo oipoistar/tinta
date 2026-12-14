@@ -457,9 +457,12 @@ void editorScenario(App& app, const std::wstring& path) {
 
     check(middleClick(app, text) && app.autoScroll.target == TouchTarget::Editor && !app.autoScroll.across,
           "a middle click on the editor's text starts it there");
-    autoScrollPointer(app, app.hwnd, below(app, text, 100));
+    app.editorScrollX = 20.5f;
+    autoScrollPointer(app, app.hwnd, POINT{rightOf(app, text, 100).x, below(app, text, 100).y});
     run(app, 125);
     check(about(app.editorScrollY, 650, 2.0f), "the text scrolls as the page does: " + num(app.editorScrollY));
+    check(app.editorScrollX == 20.5f, "middle-click scrolling does not move or round the source's horizontal offset");
+    app.editorScrollX = 0;
     check(app.editorText == source && !app.editorHasSelection, "nothing is typed or selected by it");
     autoScrollPointer(app, app.hwnd, POINT{text.x, -20000});
     run(app, 400);

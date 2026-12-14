@@ -21,6 +21,7 @@
 #include "input.h"
 #include "sidepanels.h"
 #include "source_style.h"
+#include "touch.h"
 
 #include "export.h"
 #include "sheet_ui.h"
@@ -4594,7 +4595,7 @@ static bool overEditorScrollbarH(const App& app, float x, float y) {
            x <= bar.trackStart + bar.trackLength;
 }
 
-void handleEditorMouseDown(App& app, HWND hwnd, int x, int y) {
+void handleEditorMouseDown(App& app, HWND hwnd, int x, int y, bool touchTap) {
     float editorWidth = editorPaneWidth(app);
 
     // The insert menu resolves its rows first (design t9)
@@ -4739,6 +4740,10 @@ void handleEditorMouseDown(App& app, HWND hwnd, int x, int y) {
 
     app.editorDesiredCol = -1;
     InvalidateRect(hwnd, nullptr, FALSE);
+    if (touchTap && !shift && app.clickCount == 1) {
+        editorPositionImeWindow(app, hwnd);
+        requestTouchKeyboard(hwnd);
+    }
 }
 
 void handleEditorMouseUp(App& app, HWND hwnd, int x, int y) {

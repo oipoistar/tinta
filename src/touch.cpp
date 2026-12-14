@@ -1,5 +1,10 @@
 // Touch (#286): a finger pans instead of selecting, taps click, and a held
 // press selects. Suggested by @SHM-white. See touch.h.
+// Include WinRT before app.h imports qmd names (including Color).
+#include <inputpaneinterop.h>
+#include <windows.ui.viewmanagement.h>
+#include <wrl/client.h>
+#include <wrl/wrappers/corewrappers.h>
 #include "touch.h"
 
 #include "editor.h"
@@ -97,7 +102,7 @@ void scrollOf(const App& app, TouchTarget target, PanelList list, float& x, floa
     x = y = 0;
     switch (target) {
         case TouchTarget::Document: x = app.scrollX; y = app.scrollY; break;
-        case TouchTarget::Editor: y = app.editorScrollY; break;
+        case TouchTarget::Editor: x = app.editorScrollX; y = app.editorScrollY; break;
         case TouchTarget::Sheet:
             // A sheet's camera, in pixels so a finger's travel moves it
             if (SheetDoc* doc = activeSheet(const_cast<App&>(app))) {
@@ -126,8 +131,7 @@ void scrollRange(const App& app, TouchTarget target, PanelList list, float& maxX
             maxY = std::max(0.0f, app.contentHeight - static_cast<float>(app.height));
             break;
         case TouchTarget::Editor:
-            // Unwrapped lines have no right end to stop at; the editor
-            // pans down and up only
+            maxX = editorScrollbarH(app).maxScroll;
             maxY = std::max(0.0f, app.editorContentHeight - static_cast<float>(app.height));
             break;
         case TouchTarget::Sheet:
@@ -162,7 +166,7 @@ bool scrollTo(App& app, TouchTarget target, PanelList list, float& x, float& y) 
             // as for a drag on the preview's scrollbar (#280)
             if (app.editMode) editorFollowPreview(app);
             break;
-        case TouchTarget::Editor: app.editorScrollY = y; break;
+        case TouchTarget::Editor: app.editorScrollX = x; app.editorScrollY = y; break;
         case TouchTarget::Help: app.helpScroll = y; break;
         case TouchTarget::List: setPanelListScroll(app, list, y); break;
         case TouchTarget::Sheet:
@@ -182,6 +186,7 @@ bool scrollTo(App& app, TouchTarget target, PanelList list, float& x, float& y) 
 
 bool pansAcross(const App& app, TouchTarget target) {
     if (target == TouchTarget::Sheet) return true;
+    if (target == TouchTarget::Editor) return editorScrollbarH(app).maxScroll > 0;
     return target == TouchTarget::Document && app.contentWidth > documentViewportWidth(app);
 }
 
@@ -225,10 +230,10 @@ void previewHoldSelection(App& app, POINT pt, bool begin) {
 
 // A tap is a click at the point, through the mouse handlers, so links,
 // rows, buttons, check boxes and the editor's caret all take it
-void click(App& app, HWND hwnd, POINT at) {
+void click(App& app, HWND hwnd, POINT at, bool touchTap) {
     const LPARAM point = MAKELPARAM(at.x, at.y);
     handleMouseMove(app, hwnd, point);
-    handleMouseDown(app, hwnd, MK_LBUTTON, point);
+    handleMouseDown(app, hwnd, MK_LBUTTON, point, touchTap);
     handleMouseUp(app, hwnd, 0, point);
     pointerAway(app, hwnd);
 }
@@ -250,7 +255,7 @@ void tap(App& app, HWND hwnd, POINT pt, double ms, TouchTarget target) {
     t.tapPoint = at;
     t.tapMs = doubles ? ms : 0;
     t.tapTarget = target;
-    click(app, hwnd, at);
+    click(app, hwnd, at, !again);
 }
 
 // The finger's speed over its last moves before it lifted at `ms`, in
@@ -327,6 +332,26 @@ bool touchScrollTo(App& app, TouchTarget target, PanelList list, float& x, float
     return scrollTo(app, target, list, x, y);
 }
 
+bool requestTouchKeyboard(HWND hwnd) {
+    if (!hwnd || !IsWindow(hwnd) || !IsWindowVisible(hwnd) ||
+        GetForegroundWindow() != GetAncestor(hwnd, GA_ROOT)) return false;
+    // Tinta draws its own editor, so Windows has no native EDIT control
+    // to detect. Use the documented desktop InputPane interop instead.
+    Microsoft::WRL::Wrappers::RoInitializeWrapper runtime(RO_INIT_SINGLETHREADED);
+    if (FAILED(runtime)) return false;
+    Microsoft::WRL::ComPtr<IInputPaneInterop> factory;
+    HRESULT hr = RoGetActivationFactory(
+        Microsoft::WRL::Wrappers::HStringReference(RuntimeClass_Windows_UI_ViewManagement_InputPane).Get(),
+        IID_PPV_ARGS(&factory));
+    if (FAILED(hr)) return false;
+    Microsoft::WRL::ComPtr<ABI::Windows::UI::ViewManagement::IInputPane2> pane;
+    hr = factory->GetForWindow(GetAncestor(hwnd, GA_ROOT), IID_PPV_ARGS(&pane));
+    if (FAILED(hr)) return false;
+    SetFocus(hwnd);
+    boolean accepted = false;
+    return SUCCEEDED(pane->TryShow(&accepted)) && accepted;
+}
+
 TouchTarget touchTargetAt(const App& app, POINT pt, PanelList& list) {
     list = PanelList::None;
     const float x = static_cast<float>(pt.x), y = static_cast<float>(pt.y);
@@ -355,6 +380,10 @@ TouchTarget touchTargetAt(const App& app, POINT pt, PanelList& list) {
     if (sheetActive(app) && x >= left) return TouchTarget::Sheet;
     if (app.editMode && x < left) {
         // The editor's text, short of the rail, its scrollbar and the seam
+        const ScrollbarGeometry across = editorScrollbarH(app);
+        if (across.maxScroll > 0 && y >= app.height - dpi(app, 14.0f) &&
+            x >= across.trackStart && x <= across.trackStart + across.trackLength)
+            return TouchTarget::None;
         return x >= editRailWidth(app) && x < editorPaneWidth(app) - dpi(app, 16.0f)
                    ? TouchTarget::Editor
                    : TouchTarget::None;

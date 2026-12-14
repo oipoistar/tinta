@@ -20,7 +20,7 @@ float livePageHeight(const App& app);
 bool liveKeyDown(App& app, HWND hwnd, WPARAM key, bool& consumed);
 bool liveAltArrow(App& app, HWND hwnd, WPARAM key);
 void liveCharInput(App& app, HWND hwnd, wchar_t ch);
-bool liveMouseDown(App& app, HWND hwnd, int x, int y);
+bool liveMouseDown(App& app, HWND hwnd, int x, int y, bool touchTap = false);
 bool liveMouseMove(App& app, HWND hwnd, int x, int y);
 bool liveMouseUp(App& app, HWND hwnd, int x, int y);
 // The mouse went elsewhere mid-drag (WM_CAPTURECHANGED, WM_CANCELMODE)

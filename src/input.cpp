@@ -2306,7 +2306,7 @@ static void toggleApplicationMenu(App& app, HWND hwnd, bool keyboard = false) {
     InvalidateRect(hwnd, nullptr, FALSE);
 }
 
-void handleMouseDown(App& app, HWND hwnd, WPARAM, LPARAM lParam) {
+void handleMouseDown(App& app, HWND hwnd, WPARAM, LPARAM lParam, bool touchTap) {
     // A fresh press is a new gesture, even if a cancelled drag released elsewhere.
     app.swallowNextMouseUp = false;
     // Preview controls act on release. No hidden tab may take the press (#355).
@@ -2531,8 +2531,12 @@ void handleMouseDown(App& app, HWND hwnd, WPARAM, LPARAM lParam) {
     // The search bar's results button and the results panel (#246)
     if (searchPanelMouseDown(app, hwnd, static_cast<float>(GET_X_LPARAM(lParam)),
                              static_cast<float>(GET_Y_LPARAM(lParam)))) return;
+    // Search fields retain Windows' mouse promotion. Read its device source
+    // before focus/capture changes; mouse, pen and unknown input stay unchanged.
+    INPUT_MESSAGE_SOURCE source{};
+    const bool fromTouch = GetCurrentInputMessageSource(&source) && source.deviceType == IMDT_TOUCH;
     if (searchInputMouseDown(app, hwnd, static_cast<float>(GET_X_LPARAM(lParam)),
-                             static_cast<float>(GET_Y_LPARAM(lParam)))) return;
+                             static_cast<float>(GET_Y_LPARAM(lParam)), fromTouch)) return;
 
     if (sidePanelResizeBegin(app, hwnd, static_cast<float>(GET_X_LPARAM(lParam)),
                             static_cast<float>(GET_Y_LPARAM(lParam)))) return;
@@ -2562,13 +2566,13 @@ void handleMouseDown(App& app, HWND hwnd, WPARAM, LPARAM lParam) {
         // Everything left of the preview edge — pane and seam — belongs
         // to the editor handler (the seam is the split handle)
         if ((float)x < documentViewportX(app)) {
-            handleEditorMouseDown(app, hwnd, x, y);
+            handleEditorMouseDown(app, hwnd, x, y, touchTap);
             return;
         }
         // The rail's export flyout hangs over the page: its rows come first
         if (app.editCtxOpen && editorLiveOn(app) && editCtxMouseDown(app, hwnd, x, y)) return;
         // Live: a press on the page puts the caret there
-        if (liveMouseDown(app, hwnd, x, y)) return;
+        if (liveMouseDown(app, hwnd, x, y, touchTap)) return;
         // Quick-note empty state: the Open button in the preview pane
         if (quickNoteEmptyStateActive(app) && app.editorShowPreview &&
             (float)x >= app.quickNoteButtonRect.left &&

@@ -23,6 +23,7 @@
 #include "search.h"
 #include "settings.h"
 #include "signals.h"
+#include "touch.h"
 #include "ui_paint.h"
 #include "utils.h"
 
@@ -1054,7 +1055,7 @@ void liveTypeCitation(App& app, HWND hwnd) {
 
 // --- The pointer -------------------------------------------------------------------
 
-bool liveMouseDown(App& app, HWND hwnd, int x, int y) {
+bool liveMouseDown(App& app, HWND hwnd, int x, int y, bool touchTap) {
     float vx = documentViewportX(app);
     if (!editorLiveOn(app) || (float)x < vx || (float)y < chromeTopHeight(app) || onQuickNoteButton(app, x, y)) return false;
     // The scrollbars at the page's edge drag as the reader's (#307)
@@ -1116,6 +1117,10 @@ bool liveMouseDown(App& app, HWND hwnd, int x, int y) {
     L.dragging = true;
     SetCapture(hwnd);
     finish(app, hwnd, L);
+    if (touchTap && !shift && L.e.clickCount == 1) {
+        editorPositionImeWindow(app, hwnd);
+        requestTouchKeyboard(hwnd);
+    }
     return true;
 }
 

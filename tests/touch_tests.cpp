@@ -451,6 +451,35 @@ void scenario(App& app, const char* path, int width, float scale) {
     check(touchTargetAt(app, inEditor, list) == TouchTarget::Editor, "a finger on the editor's text drives the editor" + where);
     check(touchTargetAt(app, POINT{(LONG)(editorPaneWidth(app) - dpi(app, 6)), app.height / 2}, list) == TouchTarget::None,
           "the editor's scrollbar and seam keep the mouse emulation" + where);
+    const auto savedCaret = app.editorCursorPos;
+    const auto savedText = app.editorText;
+    const float savedPreviewX = app.scrollX;
+    const auto hBar = editorScrollbarH(app);
+    check(hBar.maxScroll > 0, "an unwrapped fixture line overflows the source pane" + where);
+    const POINT scrollbar{(LONG)(hBar.trackStart + hBar.trackLength / 2), app.height - 3};
+    check(touchTargetAt(app, scrollbar, list) == TouchTarget::None,
+          "the horizontal thumb keeps native mouse promotion" + where);
+    swipe(app, 86, inEditor, -24, 0, 4, 16, 200);
+    check(std::fabs(app.editorScrollX - std::min(96.0f, hBar.maxScroll)) < 1 &&
+          app.editorScrollY == 0 && app.scrollX == savedPreviewX &&
+          app.editorCursorPos == savedCaret && app.editorText == savedText,
+          "a horizontal swipe pans only the source viewport" + where);
+    swipe(app, 87, inEditor, 24, 0, 5, 16, 200);
+    check(app.editorScrollX == 0, "horizontal panning stops at the left edge" + where);
+    swipe(app, 88, inEditor, -16, 0, 3, 16, 5);
+    const float beforeFling = app.editorScrollX;
+    check(app.touch.flinging, "an unwrapped horizontal flick starts inertia" + where);
+    touchFlingStep(app, app.hwnd, ms + 16);
+    check(app.editorScrollX > beforeFling, "horizontal inertia pans source" + where);
+    touchStopFling(app, app.hwnd);
+    app.editorScrollX = 0;
+    app.editorWordWrap = true;
+    editFrame(app);
+    swipe(app, 89, inEditor, -20, 0, 4, 16, 200);
+    check(app.editorScrollX == 0 && !app.touch.flinging,
+          "wrapped source does not pan horizontally" + where);
+    app.editorWordWrap = false;
+    editFrame(app);
     swipe(app, 17, inEditor, 0, -20, 15, 16, 200);
     check(std::fabs(app.editorScrollY - 300) < 1, "the editor's text moves with the finger" + where);
     const size_t caret = app.editorCursorPos;
@@ -556,6 +585,8 @@ int runTouchTests(const char* path) {
     app.hwnd = CreateWindowExW(0, L"STATIC", L"Touch tests", WS_POPUP, 0, 0, 1050, 800,
                                nullptr, nullptr, nullptr, nullptr);
     if (!app.hwnd || !initD2D(app) || !createRenderTarget(app)) return 2;
+    check(!requestTouchKeyboard(nullptr), "a missing window never requests the system keyboard");
+    check(!requestTouchKeyboard(app.hwnd), "a hidden test window cannot take over the system keyboard");
     Settings settings;
     settings.keyProfile = "windows";
     applyKeymap(app, settings);
