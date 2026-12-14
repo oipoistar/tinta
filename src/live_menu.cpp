@@ -12,6 +12,7 @@
 #include "editor.h"
 #include "i18n.h"
 #include "signals.h"
+#include "touch.h"
 #include "ui_paint.h"
 #include "utils.h"
 
@@ -274,6 +275,10 @@ void layout(App& app, LiveText& e) {
             if (x + w > b.right - edge) x = M.x - w - gap;
             y = M.bottom + gap;
             if (y + h > b.bottom - edge) y = M.top - h - gap;
+            if (app.touch.handles != TouchTarget::None && e.hasSelection()) {
+                placeTouchMenu(app, w, h, x, y);
+                if (editorLiveOn(app)) x -= documentViewportX(app);
+            }
         } else {
             const Panel& parent = M.panels[k - 1];
             x = parent.box.right - gap;
@@ -438,6 +443,7 @@ void drawTip(App& app, const Menu& M, const paint::Surface& s) {
 
 void openMenu(App& app, LiveText& e, float x, float top, float bottom, size_t at, const D2D1_RECT_F& bounds, const Host& host,
               bool byKeys) {
+    app.touch.compactMenu = false;
     closePopup(e);
     Menu& M = e.menu;
     M = LiveText::MenuState{};
@@ -474,6 +480,7 @@ void closeMenu(LiveText& e) {
 void drawMenu(App& app, LiveText& e) {
     Menu& M = e.menu;
     if (!M.open || M.panels.empty()) return;
+    if (renderTouchMenu(app)) return;
     layout(app, e);
     paint::Surface s = paint::surface(app);
     IDWriteTextFormat* labelFormat = paint::textFormat(app, paint::uiFace(), dpi(app, 13.0f), DWRITE_FONT_WEIGHT_NORMAL, false);
@@ -548,6 +555,7 @@ void drawMenu(App& app, LiveText& e) {
 }
 
 bool menuHover(App& app, LiveText& e, float x, float y) {
+    if (app.touch.compactMenu) return false;
     Menu& M = e.menu;
     if (!M.open || M.panels.empty()) return false;
     layout(app, e);
@@ -628,6 +636,14 @@ bool menuHover(App& app, LiveText& e, float x, float y) {
 MenuResult menuPress(App& app, HWND hwnd, LiveText& e, float x, float y, const Host& host) {
     Menu& M = e.menu;
     if (!M.open || M.panels.empty()) return MenuResult::None;
+    if (app.touch.compactMenu) {
+        app.touch.compactMenu = false;
+        const int id = touchMenuActionAt(app, x, y);
+        if (id == TOUCH_MORE) return MenuResult::Kept;
+        if (id < 0) { closeMenu(e); return MenuResult::Closed; }
+        menuCommand(app, hwnd, e, id, host);
+        return MenuResult::Ran;
+    }
     layout(app, e);
     const int k = panelAt(M, x, y);
     if (k < 0) {

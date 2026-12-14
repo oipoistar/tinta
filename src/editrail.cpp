@@ -13,6 +13,7 @@
 #include "pandoc.h"
 #include "startpage.h"
 #include "tabs.h"
+#include "touch.h"
 
 #include <algorithm>
 #include <iterator>
@@ -464,6 +465,7 @@ static const EDiagItem kEDiag[] = {
 };
 
 void openEditCtxMenu(App& app, HWND hwnd, float x, float y, bool preserveSelection) {
+    app.touch.compactMenu = false;
     if (!preserveSelection) editorPrepareContextMenuAt(app, (int)x, (int)y);
     app.editCtxOpen = true;
     app.editCtxRailOnly = false;
@@ -480,6 +482,7 @@ void openEditCtxMenu(App& app, HWND hwnd, float x, float y, bool preserveSelecti
 // The rail's table / diagram buttons open the insert menu's submenu
 // standalone, anchored beside the button; the insert lands at the caret
 void openEditRailFlyout(App& app, HWND hwnd, int sub) {
+    app.touch.compactMenu = false;
     if (app.editCtxOpen && app.editCtxRailOnly && app.editCtxSub == sub) {
         closeEditCtxMenu(app);  // same button again toggles it away
         return;
@@ -506,6 +509,7 @@ void openEditRailFlyout(App& app, HWND hwnd, int sub) {
 
 void closeEditCtxMenu(App& app) {
     if (!app.editCtxOpen) return;
+    app.touch.compactMenu = false;
     app.editCtxOpen = false;
     app.editCtxRailOnly = false;
     app.editCtxSub = 0;
@@ -516,6 +520,10 @@ void renderEditCtxMenu(App& app) {
     app.editCtxHits.clear();
     app.editCtxSubHits.clear();
     if (!app.editCtxOpen || !app.renderTarget || !app.dwriteFactory) return;
+    if (renderTouchMenu(app)) {
+        app.editCtxHits = app.touch.menuHits;
+        return;
+    }
 
     const D2DTheme& th = app.theme;
     D2D1_COLOR_F text = themeUiText(th);
@@ -548,6 +556,7 @@ void renderEditCtxMenu(App& app) {
         my = std::min(app.editCtxY,
                       (float)app.height - totalH - dpi(app, 8.0f));
         my = std::max(my, chromeTopHeight(app) + dpi(app, 4.0f));
+        if (app.touch.handles == TouchTarget::Editor) placeTouchMenu(app, w, totalH, mx, my);
     }
     float subAnchorY = my;
 
@@ -831,6 +840,11 @@ bool editCtxMouseDown(App& app, HWND hwnd, int x, int y) {
             continue;
         }
         switch (hit.second) {
+            case TOUCH_MORE:
+                app.touch.compactMenu = false;
+                app.editCtxHits.clear();
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return true;
             case 100: editorClipboardCut(app, hwnd); break;
             case 101: editorClipboardCopy(app, hwnd); break;
             case 102: editorClipboardPaste(app, hwnd); break;

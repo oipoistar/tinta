@@ -166,6 +166,7 @@ set(SOURCES
     src/context_menu.cpp
     src/input.cpp
     src/touch.cpp
+    src/touch_selection.cpp
     src/autoscroll.cpp
     src/editor.cpp
     src/mermaid.cpp
@@ -231,7 +232,7 @@ if(MSVC)
         src/tableedit.cpp src/search.cpp src/search_input.cpp src/search_panel.cpp
         src/image_loader.cpp src/file_utils.cpp src/overlays.cpp
         src/frontmatter_ui.cpp src/sidepanels.cpp src/context_menu.cpp
-        src/input.cpp src/touch.cpp src/autoscroll.cpp
+        src/input.cpp src/touch.cpp src/touch_selection.cpp src/autoscroll.cpp
         src/mermaid.cpp src/mermaid_ext.cpp src/mermaid_seq.cpp src/mermaid_pie.cpp
         src/mermaid_uml.cpp src/mermaid_git.cpp src/mermaid_gantt.cpp
         src/mermaid_charts.cpp src/mermaid_narrative.cpp src/mermaid_grid.cpp

@@ -121,7 +121,7 @@ void frame(App& app, const fs::path& path) {
         doc->zoomChangedMs = 0;
         renderCardBitmaps(app, *doc, 400);
     }
-    check(saveFramePreview(app, path, [&] { renderSheet(app); renderTabStrip(app); }),
+    check(saveFramePreview(app, path, [&] { renderSheet(app); renderTouchHandles(app); renderTabStrip(app); }),
           "frame saved: " + path.filename().string());
 }
 
@@ -569,6 +569,7 @@ void touch(App& app, SheetDoc& doc) {
     }
     check(doc.model.nodes.size() == nodes + 1 && doc.editing == SheetDoc::Edit::Card,
           "a double tap on open ground makes a note to type in");
+    const auto first = doc.editId;
     keystroke(app, VK_ESCAPE);
     // A finger's second tap lands a few pixels from its first, and the
     // sheet still sees the double-click (only list rows keep taps apart)
@@ -580,6 +581,7 @@ void touch(App& app, SheetDoc& doc) {
     touchUp(app, app.hwnd, 10, POINT{ground.x + 7, ground.y + 6}, ms += 40, false);
     check(doc.model.nodes.size() == nodes + 1 && doc.editing == SheetDoc::Edit::Card,
           "a double tap a few pixels apart still makes a note");
+    const auto second = doc.editId;
     keystroke(app, VK_ESCAPE);
     // A held finger opens the sheet's menu where it lifts, as a right-click
     // does: a touchscreen has no other way to it
@@ -592,6 +594,60 @@ void touch(App& app, SheetDoc& doc) {
           "while the sheet's menu is up a finger works it as the mouse does");
     keystroke(app, VK_ESCAPE);
     check(!doc.menuOpen, "Esc puts the held finger's menu away");
+
+    const int i = nodeIndex(doc.model, first), j = nodeIndex(doc.model, second);
+    if (i < 0 || j < 0) { check(false, "the two touch notes remain"); return; }
+    auto point = [](D2D1_POINT_2F p) { return POINT{LONG(std::lround(p.x)), LONG(std::lround(p.y))}; };
+    auto dragNote = [&](POINT start, POINT end, bool cancel = false, bool hold = false) {
+        paint(app);
+        check(touchDown(app, app.hwnd, 40, start, ms += 1000), "the sheet takes the drag");
+        if (hold) touchHold(app, app.hwnd);
+        touchMove(app, app.hwnd, 40, end, ms += 100);
+        touchUp(app, app.hwnd, 40, end, ms += 150, cancel);
+        check(!doc.pressed && doc.gesture == SheetDoc::Gesture::None && !app.touch.flinging,
+              "an object drag never flings or leaves a pending press");
+    };
+    const float ox = doc.model.nodes[i].x, oy = doc.model.nodes[i].y;
+    flyTo(doc, ox + 80, oy + 200, 1.0f, 0);
+    doc.selected.clear();
+    paint(app);
+    const auto center = point(centreOf(app, doc, first));
+    touchDown(app, app.hwnd, 39, center, ms += 1000);
+    touchUp(app, app.hwnd, 39, center, ms += 40, false);
+    check(isSelected(doc, first) && doc.touchTools, "one tap exposes larger connection dots and a corner");
+    dragNote(center, {center.x + 60, center.y - 40}, true);
+    check(doc.model.nodes[i].x == ox && doc.model.nodes[i].y == oy, "cancellation restores a moved note");
+    dragNote(center, {center.x + 60, center.y - 40});
+    check(doc.model.nodes[i].x == ox + 60 && doc.model.nodes[i].y == oy - 40,
+          "one finger moves a selected card without moving the canvas");
+    auto box = screenRect(app, doc, boxOf(doc.model.nodes[i]));
+    const float width = doc.model.nodes[i].width;
+    dragNote({LONG(box.right - 12), LONG(box.bottom - 12)}, {LONG(box.right + 28), LONG(box.bottom + 8)});
+    check(doc.model.nodes[i].width == width + 40, "the expanded corner resizes the selected card");
+    box = screenRect(app, doc, boxOf(doc.model.nodes[i]));
+    const auto edges = doc.model.edges.size();
+    dragNote({LONG(box.left + 10), LONG((box.top + box.bottom) / 2)}, point(centreOf(app, doc, second)));
+    check(doc.model.edges.size() == edges + 1 && doc.model.nodes.size() == nodes + 1,
+          "dragging a side dot to another card makes one connection");
+    dragNote({LONG(v.left + 45), LONG(v.top + 55)}, {LONG(v.right - 150), LONG(v.bottom - 120)}, false, true);
+    check(isSelected(doc, first) && isSelected(doc, second) && !doc.menuOpen,
+          "hold and drag on open ground selects both notes");
+    frame(app, "frames/touch-cards.png");
+
+    const float savedX = doc.model.nodes[i].x;
+    const auto a = point(centreOf(app, doc, first));
+    const POINT b{a.x + 100, a.y};
+    const auto anchor = toSheet(app, doc, a.x + 50.0f, float(a.y));
+    touchDown(app, app.hwnd, 41, a, ms += 800);
+    touchDown(app, app.hwnd, 42, b, ms += 10);
+    touchMove(app, app.hwnd, 42, {a.x + 150, a.y}, ms += 20);
+    const auto zoomed = toSheet(app, doc, a.x + 75.0f, float(a.y));
+    check(std::abs(doc.zoom - 1.5f) < 0.001f && std::hypot(anchor.x - zoomed.x, anchor.y - zoomed.y) < 0.01f,
+          "pinching keeps the same sheet point under the moving midpoint");
+    touchUp(app, app.hwnd, 42, {a.x + 150, a.y}, ms += 20, false);
+    touchUp(app, app.hwnd, 41, {a.x - 60, a.y}, ms += 180, false);
+    check(doc.model.nodes[i].x == savedX && doc.editing == SheetDoc::Edit::None && !app.touch.flinging,
+          "the remaining finger pans even when it rests on a selected card");
 }
 
 void saving(App& app, const fs::path& sheetPath) {
@@ -1107,6 +1163,15 @@ void tenMore(App& app, const fs::path& dir, const fs::path& out) {
               "lifting it opens the text's menu over the words");
         check(touchTargetAt(app, betaAt, plist) == TouchTarget::None && !touchDown(app, app.hwnd, 21, betaAt, tms += 500),
               "while the text's menu is up a finger works it as the mouse does");
+        const auto ends = touchSelectionHandles(app);
+        check(ends.start.visible && ends.end.visible, "two handles appear on text in a card");
+        if (ends.end.visible) {
+            POINT grip{LONG(ends.end.center.x), LONG(ends.end.center.y)};
+            touchDown(app, app.hwnd, 22, grip, tms += 600);
+            touchUp(app, app.hwnd, 22, {grip.x + gammaAt.x - betaAt.x, grip.y}, tms += 80, false);
+            check(selection().size() > 10 && doc.edit.menu.open && doc.edit.text == L"alpha beta gamma delta",
+                  "the card handle adjusts text and reopens the menu without changing the note");
+        }
         keystroke(app, VK_ESCAPE);
         // The mouse's double-click drawn back keeps its word in a card too
         pauseClicks();

@@ -555,17 +555,21 @@ static void commitFolderBrowserNaming(App& app) {
 // Ctrl+wheel zoom. The scroll anchor scales immediately, but text format
 // recreation (~47 COM objects) + full relayout is applied on the leading
 // tick and then coalesced via TIMER_ZOOM_APPLY while the wheel keeps spinning.
-static void applyZoomDelta(App& app, float delta) {
-    float oldZoom = app.zoomFactor;
-    app.zoomFactor = std::max(0.5f, std::min(3.0f, app.zoomFactor + delta * 0.1f));
-    float zoomRatio = app.zoomFactor / oldZoom;
-    app.scrollY *= zoomRatio;
-    app.targetScrollY *= zoomRatio;
+void setDocumentZoom(App& app, float zoom) {
+    app.zoomFactor = std::clamp(zoom, 0.5f, 3.0f);
     if (!app.zoomApplyPending) {
         updateTextFormats(app);
         app.zoomApplyPending = true;
         SetTimer(app.hwnd, TIMER_ZOOM_APPLY, 80, nullptr);
     }
+}
+
+static void applyZoomDelta(App& app, float delta) {
+    const float oldZoom = app.zoomFactor;
+    setDocumentZoom(app, oldZoom + delta * 0.1f);
+    const float zoomRatio = app.zoomFactor / oldZoom;
+    app.scrollY *= zoomRatio;
+    app.targetScrollY *= zoomRatio;
 }
 
 // --- Theme editor helpers ---
@@ -2360,7 +2364,14 @@ void handleMouseDown(App& app, HWND hwnd, WPARAM, LPARAM lParam, bool touchTap) 
     if (app.showContextMenu) {
         int clickX = GET_X_LPARAM(lParam);
         int clickY = GET_Y_LPARAM(lParam);
-        int item = contextMenuItemAt(app, (float)clickX, (float)clickY);
+        int item = app.touch.compactMenu ? touchMenuActionAt(app, float(clickX), float(clickY))
+                                         : contextMenuItemAt(app, float(clickX), float(clickY));
+        if (item == TOUCH_MORE) {
+            app.touch.compactMenu = false;
+            app.swallowNextMouseUp = true;
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return;
+        }
         closeContextMenu(app);
         app.swallowNextMouseUp = true;
         if (item >= 0 && contextMenuItemEnabled(app, item)) {
@@ -2619,6 +2630,10 @@ void handleMouseDown(App& app, HWND hwnd, WPARAM, LPARAM lParam, bool touchTap) 
             app.hoveredTable = oldHover;
             if (tableEditMouseDown(app, hwnd, docX, docY)) {
                 app.swallowNextMouseUp = true;
+                if (touchTap && app.tableEditActive) {
+                    editorPositionImeWindow(app, hwnd);
+                    requestTouchKeyboard(hwnd);
+                }
                 return;
             }
             if (app.tableEditActive) {

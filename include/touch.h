@@ -7,9 +7,9 @@
 // text, a side panel's list - and a flick carries on, slowing to a stop.
 // A tap clicks; a second tap selects the word, as a double-click does. A
 // press held still selects the word and extends it word by word as the
-// finger moves; where it lifts, the context menu opens. Touches on the tab
-// strip, menus, dialogs, overlays and scrollbars keep Windows' own mouse
-// emulation, and the mouse and the pen are unchanged.
+// finger moves. The selection can then be adjusted by either handle.
+// Two fingers on a page, editor, image or sheet pan and zoom together.
+// The tab strip, menus, sliders and scrollbars keep native mouse promotion.
 
 // WM_POINTERDOWN, UPDATE, UP and CAPTURECHANGED: true when the touch is
 // taken here, and DefWindowProc must not turn it into mouse input
@@ -29,6 +29,26 @@ bool touchFlingStep(App& app, HWND hwnd, double ms);
 void touchStopFling(App& app, HWND hwnd);
 // Lost pointer capture: the gesture ends without acting
 void touchCancel(App& app, HWND hwnd);
+
+// The handle's stem follows the actual text edge. Its disc is the target
+// for a finger. Coordinates are client pixels, also in split mode.
+struct TouchHandle {
+    bool visible = false;
+    size_t offset = 0;
+    D2D1_POINT_2F center{};
+    float x = 0, top = 0, bottom = 0;
+};
+struct TouchHandles { TouchHandle start, end; };
+TouchHandles touchSelectionHandles(App& app);
+void renderTouchHandles(App& app);
+bool touchHandlePress(App& app, POINT pt);
+void touchHandleMove(App& app, POINT pt);
+void touchSelectionScroll(App& app, HWND hwnd);
+void placeTouchMenu(App& app, float width, float height, float& x, float& y);
+constexpr int TOUCH_MORE = -2;
+bool renderTouchMenu(App& app);
+int touchMenuActionAt(const App& app, float x, float y);
+bool touchViewUnchanged(const App& app);
 
 // What a finger landing at this point would drive
 TouchTarget touchTargetAt(const App& app, POINT pt, PanelList& list);

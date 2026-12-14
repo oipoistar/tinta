@@ -413,7 +413,8 @@ const Laid* layoutOf(App& app, const LiveText& e, size_t from, size_t to, float 
 // That line for e: the caret's, or a selection's anchor's
 size_t caretLineOf(const LiveText& e, size_t from, size_t to);
 // Where text position `at` is in a layout of text from `from`
-bool caretPoint(const Laid* laid, size_t from, size_t at, float& x, float& y, float& height);
+bool caretPoint(const Laid* laid, size_t from, size_t at, float& x, float& y, float& height,
+                bool trailing = false);
 // The text position at a layout point
 size_t positionAt(const Laid* laid, size_t from, size_t to, float x, float y);
 // Draws the backgrounds, the selection, the text, the caret (when on) and

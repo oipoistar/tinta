@@ -610,8 +610,7 @@ static void editorMoveCursorVertical(App& app, bool down) {
 }
 
 // Screen-space origin of a caret at pos (the primary one or an extra)
-static bool editorCaretPointAt(App& app, size_t pos, bool upstream,
-                               D2D1_POINT_2F& point) {
+bool editorCaretPointAt(App& app, size_t pos, bool upstream, D2D1_POINT_2F& point) {
     if (!app.editMode || !app.editorTextFormat || app.editorLineStarts.empty() ||
         pos > app.editorText.size()) {
         return false;
@@ -3689,6 +3688,15 @@ void editorTouchSelection(App& app, int x, int y, bool begin) {
     app.editorCaretUpstreamPos = std::wstring::npos;
     app.editorDesiredCol = -1;
     InvalidateRect(app.hwnd, nullptr, FALSE);
+}
+
+void editorMoveTouchHandle(App& app, size_t fixed, int x, int y) {
+    const size_t at = editorPosFromClick(app, x, y);
+    if (at == fixed || fixed > app.editorText.size()) return;
+    app.editorSelStart = fixed;
+    app.editorSelEnd = app.editorCursorPos = at;
+    app.editorHasSelection = true;
+    app.editorDesiredCol = -1;
 }
 
 void editorPrepareContextMenuAt(App& app, int x, int y) {

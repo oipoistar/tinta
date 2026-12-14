@@ -15,6 +15,7 @@
 #include "settings.h"
 #include "signals.h"
 #include "tabs.h"
+#include "touch.h"
 #include "utils.h"
 
 #include <commdlg.h>
@@ -1185,6 +1186,7 @@ bool hintsShown() {
 // --- Leaving, timers, images ---------------------------------------------
 
 void sheetLeave(App& app) {
+    if (app.touch.active && app.touch.target == TouchTarget::Sheet) touchCancel(app, app.hwnd);
     for (auto& entry : app.sheetDocs) {
         SheetDoc& doc = *entry.second;
         if (doc.editing != SheetDoc::Edit::None) commitEdit(app, doc);

@@ -207,7 +207,8 @@ void renderFrontmatterSettings(App& app,const D2D1_RECT_F& area) {
     text(app,tr(app,"fm.format"),{formatX,y,x+w,y+headerH},11*s,muted,true);
     app.frontmatterListRect={x,y+headerH,x+w,listBottom};
     float visible=listBottom-y-headerH;
-    app.frontmatterScroll=std::clamp(app.frontmatterScroll,0.f,std::max(0.f,rowH*(float)app.frontmatter.rules.size()-visible));
+    app.frontmatterScrollMax=std::max(0.f,rowH*(float)app.frontmatter.rules.size()-visible);
+    app.frontmatterScroll=std::clamp(app.frontmatterScroll,0.f,app.frontmatterScrollMax);
     app.frontmatterRows.assign(app.frontmatter.rules.size(),{});
     app.renderTarget->PushAxisAlignedClip(app.frontmatterListRect,D2D1_ANTIALIAS_MODE_ALIASED);
     for(size_t i=0;i<app.frontmatter.rules.size();++i) {

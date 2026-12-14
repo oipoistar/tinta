@@ -8,6 +8,8 @@
 
 void handleMouseWheel(App& app, HWND hwnd, WPARAM wParam, LPARAM lParam);
 void handleMouseHWheel(App& app, HWND hwnd, WPARAM wParam, LPARAM lParam);
+// Wheel and pinch share the zoom limits and coalesced layout timer.
+void setDocumentZoom(App& app, float zoom);
 void handleMouseMove(App& app, HWND hwnd, LPARAM lParam);
 void handleMouseDown(App& app, HWND hwnd, WPARAM wParam, LPARAM lParam, bool touchTap = false);
 void handleMouseUp(App& app, HWND hwnd, WPARAM wParam, LPARAM lParam);

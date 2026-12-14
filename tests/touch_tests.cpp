@@ -6,6 +6,7 @@
 #include "d2d_init.h"
 #include "editor.h"
 #include "editrail.h"
+#include "frame_preview.h"
 #include "input.h"
 #include "keystroke.h"
 #include "overlays.h"
@@ -50,6 +51,58 @@ std::wstring selected(const App& app) {
 }
 
 POINT shifted(POINT p, int dx, int dy) { return POINT{p.x + dx, p.y + dy}; }
+
+POINT grip(const TouchHandle& h) {
+    return {LONG(std::lround(h.center.x)), LONG(std::lround(h.center.y))};
+}
+
+POINT gripOver(const TouchHandle& h, POINT word) {
+    return shifted(grip(h), int(std::lround(word.x - h.x)), int(std::lround(word.y - (h.top + h.bottom) * 0.5f)));
+}
+
+void handleScenario(App& app, POINT before, POINT after, const std::string& where) {
+    const auto pair = touchSelectionHandles(app);
+    check(pair.start.visible && pair.end.visible, "both ends have handles" + where);
+    if (!pair.start.visible || !pair.end.visible) return;
+    check(app.touch.compactMenu && app.touch.menuHits.size() >= 3,
+          "a held selection gets compact actions" + where);
+    for (const auto& [box, action] : app.touch.menuHits) {
+        const int x = int((box.left + box.right) / 2), y = int((box.top + box.bottom) / 2);
+        check(touchMenuActionAt(app, float(x), float(y)) == action &&
+              (box.bottom < std::min(pair.start.center.y, pair.end.center.y) ||
+               box.top > std::max(pair.start.center.y, pair.end.center.y)),
+              "the painted toolbar routes actions and clears both grips" + where);
+        if (action == TOUCH_MORE) {
+            handleMouseDown(app, app.hwnd, MK_LBUTTON, MAKELPARAM(x, y));
+            handleMouseUp(app, app.hwnd, 0, MAKELPARAM(x, y));
+            check(app.showContextMenu && !app.touch.compactMenu && app.hasSelection,
+                  "the ellipsis opens the full menu without clearing the selection" + where);
+        }
+    }
+    const float y = app.scrollY;
+    const size_t fixed = pair.end.offset;
+    check(touchDown(app, app.hwnd, 110, grip(pair.start), ms += 1000) &&
+          app.touch.phase == App::TouchGesture::Adjusting && !app.showContextMenu,
+          "the start handle takes the press through the menu" + where);
+    touchMove(app, app.hwnd, 110, gripOver(pair.start, before), ms += 60);
+    check(app.selAnchor == fixed && app.selFocus < pair.start.offset && app.hasSelection,
+          "only the grabbed end moves across lines" + where);
+    const POINT crossed = gripOver(pair.start, after);
+    touchMove(app, app.hwnd, 110, crossed, ms += 60);
+    check(app.selAnchor == fixed && app.selFocus > fixed && app.hasSelection,
+          "the moving handle can cross its anchor without losing the selection" + where);
+    touchUp(app, app.hwnd, 110, crossed, ms += 50, false);
+    check(app.showContextMenu && contextMenuItemEnabled(app, CTX_COPY) && !app.touch.flinging &&
+          app.scrollY == y && !app.selecting, "adjusting opens Copy and never pans or follows a link" + where);
+    auto next = touchSelectionHandles(app);
+    check(next.end.visible && next.end.offset == app.selFocus, "the crossed end is now the trailing handle" + where);
+    touchDown(app, app.hwnd, 111, grip(next.end), ms += 900);
+    touchMove(app, app.hwnd, 111, gripOver(next.end, before), ms += 60);
+    const auto kept = selected(app);
+    touchUp(app, app.hwnd, 111, grip(next.end), ms += 60, true);
+    check(!kept.empty() && kept == selected(app) && !app.showContextMenu && !app.touch.active,
+          "cancel keeps the adjusted range without a click" + where);
+}
 
 // A finger from a point along a straight line: steps of (dx, dy) every
 // `every` ms, then a rest of `rest` ms before it lifts
@@ -149,6 +202,17 @@ void editorHoldScenario(App& app) {
     touchUp(app, app.hwnd, 50, chinese, ms += 50, false);
     check(app.editCtxOpen && selection() == grown && !app.editorSelecting,
           "editor lift opens its menu and preserves the expanded selection");
+    auto handles = touchSelectionHandles(app);
+    check(handles.start.visible && handles.end.visible, "source selection exposes both handles");
+    if (handles.end.visible) {
+        const auto fixed = handles.start.offset;
+        const POINT at = gripOver(handles.end, gamma);
+        touchDown(app, app.hwnd, 113, grip(handles.end), ms += 600);
+        touchUp(app, app.hwnd, 113, at, ms += 100, false);
+        check(app.editCtxOpen && app.editorSelStart == fixed && app.editorSelEnd < handles.end.offset &&
+              app.editorSelEnd > fixed && !app.editorTextDrag.armed && app.editorText == original,
+              "the source handle shrinks the range without dragging text");
+    }
     closeEditCtxMenu(app);
     check(touchDown(app, app.hwnd, 51, beta, ms += 1000), "a hold on selected source is taken");
     touchHold(app, app.hwnd);
@@ -191,6 +255,17 @@ void scenario(App& app, const char* path, int width, float scale) {
     // A pan: within the slop nothing moves, then the page follows the
     // finger and nothing is selected; resting before lifting, no fling
     const POINT low{app.width / 2, app.height * 3 / 4};
+    touchDown(app, app.hwnd, 103, low, ms += 800);
+    touchUp(app, app.hwnd, 103, shifted(low, 0, -85), ms += 200, false);
+    check(app.scrollY == 85 && !app.hasSelection && !app.touch.flinging,
+          "a swipe with no intermediate message still pans" + where);
+    app.scrollY = app.targetScrollY = 0;
+    touchDown(app, app.hwnd, 102, low, ms += 800);
+    check(handlePointerMessage(app, app.hwnd, WM_POINTERUPDATE,
+          MAKEWPARAM(102, POINTER_MESSAGE_FLAG_CANCELED), 0) && !app.touch.active && !app.touch.flinging,
+          "a cancelled pointer update ends a pending hold before its timer" + where);
+    touchHold(app, app.hwnd);
+    check(!app.selecting && !app.showContextMenu, "no hold after system cancellation" + where);
     check(touchDown(app, app.hwnd, 1, low, ms += 500), "the pan's finger is taken" + where);
     touchMove(app, app.hwnd, 1, shifted(low, 0, -(int)dpi(app, 6)), ms += 16);
     check(app.scrollY == 0 && !app.selecting && !app.hasSelection, "a finger within a few pixels moves nothing" + where);
@@ -267,6 +342,9 @@ void scenario(App& app, const char* path, int width, float scale) {
     check(touchDown(app, app.hwnd, 8, shifted(marigold, 6, 5), ms += 150), "the second tap is taken");
     touchUp(app, app.hwnd, 8, shifted(marigold, 6, 5), ms += 60, false);
     check(selected(app) == L"marigold", "a double tap selects the word" + where);
+    const auto wordHandles = touchSelectionHandles(app);
+    check(wordHandles.start.visible && wordHandles.end.visible && wordHandles.start.x < wordHandles.end.x,
+          "a double tap shows two distinct word handles" + where);
     check(touchDown(app, app.hwnd, 20, shifted(marigold, -4, 3), ms += 150), "the third tap is taken");
     touchUp(app, app.hwnd, 20, shifted(marigold, -4, 3), ms += 60, false);
     const std::wstring line = selected(app);
@@ -292,6 +370,18 @@ void scenario(App& app, const char* path, int width, float scale) {
     touchUp(app, app.hwnd, 10, rosemary, ms += 50, false);
     check(app.showContextMenu && !app.selecting && selected(app) == grown,
           "the context menu opens where the finger lifts, over the selection" + where);
+    const std::string shot = "touch-" + std::to_string(width) + "-" +
+        std::to_string(int(scale * 100)) + (app.theme.isDark ? "-dark.png" : "-light.png");
+    app.contextMenuAnimation = 1;
+    check(saveFramePreview(app, shot, [&] {
+        std::vector<D2D1_RECT_F> bars;
+        selectionHighlightRects(app, app.selAnchor, app.selFocus, 0, float(app.height), bars);
+        app.brush->SetColor(themeSelectionColor(app.theme, D2D1::ColorF(0.2f, 0.4f, 0.9f, 0.35f)));
+        for (auto r : bars) app.renderTarget->FillRectangle(selectionBarOnScreen(r, app.scrollX, app.scrollY), app.brush);
+        renderTouchHandles(app);
+        renderContextMenu(app);
+    }), "touch handles and their menu paint" + where);
+    handleScenario(app, marigold, wordPoint(app, L"between"), where);
     closeContextMenu(app);
     // Lost capture mid-hold keeps the word without the menu
     check(touchDown(app, app.hwnd, 11, marigold, ms += 1000), "another held finger is taken");
@@ -310,6 +400,20 @@ void scenario(App& app, const char* path, int width, float scale) {
     touchUp(app, app.hwnd, 13, shifted(link, 0, 120), ms += 40, false);
     touchUp(app, app.hwnd, 12, link, ms += 10, false);
     check(app.scrollY == 0, "with a second finger down, the first one's tap does not follow the link" + where);
+
+    const float zoom = app.zoomFactor;
+    touchDown(app, app.hwnd, 104, shifted(middle, -80, 0), ms += 700);
+    touchDown(app, app.hwnd, 105, shifted(middle, 80, 0), ms += 10);
+    touchMove(app, app.hwnd, 105, shifted(middle, 120, 0), ms += 20);
+    check(std::fabs(app.zoomFactor - zoom * 1.25f) < 0.001f, "spreading two fingers zooms the page" + where);
+    touchMove(app, app.hwnd, 105, shifted(middle, 80, 0), ms += 30);
+    touchUp(app, app.hwnd, 104, shifted(middle, -80, 0), ms += 10, false);
+    touchUp(app, app.hwnd, 105, shifted(middle, 80, 0), ms += 10, false);
+    check(!app.touch.active && !app.touch.flinging && !app.hasSelection &&
+          std::fabs(app.zoomFactor - zoom) < 0.001f, "the first finger can lift before the second" + where);
+    updateTextFormats(app);
+    ensureLayoutComplete(app);
+    app.scrollY = app.targetScrollY = app.scrollX = app.targetScrollX = 0;
 
     // Sideways: the wide table and code line pan across, held to that way
     const float across = app.contentWidth - documentViewportWidth(app);
@@ -530,6 +634,9 @@ void scenario(App& app, const char* path, int width, float scale) {
           "preview lift opens its copy menu and keeps the selection");
     check(contextMenuItemEnabled(app, CTX_COPY) && app.editorText == sourceBeforeHold,
           "preview copy is enabled without modifying source");
+    auto previewHandles = touchSelectionHandles(app);
+    check(previewHandles.start.visible && previewHandles.end.visible &&
+          previewHandles.start.center.x >= documentViewportX(app), "both preview grips use pane coordinates");
     closeContextMenu(app);
     check(!app.tableCellRects.empty(), "preview hold fixture contains table cells");
     if (!app.tableCellRects.empty()) {

@@ -1,5 +1,40 @@
 # Touch follow-ups from SHM-white (#295 to #303)
 
+## Selection handles and sheet gestures on 2026-12-14
+
+Based on upstream `757bc79`. Built `tinta` and `input_tests` for
+Windows x64 Release with Visual Studio 2026. A separate portable copy
+of `tinta.exe` opened the touch fixture, entered its window message loop
+and closed on WM_CLOSE.
+
+All five native fixture runs passed.
+
+- `search_input_focus` checked caret placement and typing in Find and Replace.
+- `middle_click_scroll` checked that vertical autoscroll kept the horizontal
+  position of an unwrapped Source line.
+
+- `touch_gestures` exercised the mixed Markdown document at 650 and 1050
+  DIP, at 100% and 150% in two themes. It covers the final motion on UP,
+  cancellation on UPDATE, a pinch with either lift order across the runs,
+  two handles, changing the fixed side by crossing it, cancelled adjustment,
+  expanding the compact menu, and selection in Source and the split preview.
+  In the narrow and wide reader frames, the menu and both handles are
+  visible without covering each other.
+- `live_editor` adjusted a selection in Live tour.md with the end handle.
+  The frame shows the edit commands and the adjusted selection.
+- `sheet_canvas` used a copy of Launch plan.smd. It moved and resized a
+  selected card, cancelled a move, connected two cards, selected them with
+  a rectangle ending over the minimap, zoomed around a moving midpoint
+  and adjusted selected text in a card. The sheet frame shows both selected
+  cards and their connection dots.
+
+The native harnesses call the gesture handlers and draw Direct2D frames
+under the ignored build directory. Physical touch, Windows keyboard
+appearance, hardware-specific pointer promotion and pen interaction were
+not verified. These changes affect on-screen input and overlays only.
+
+## Original follow-ups
+
 Validated on Windows with the Release build on 2026-11-01, on the nine pull
 requests merged onto master after sheets and Live (4.0.0 development).
 

@@ -16,6 +16,7 @@ void renderThemeChooser(App& app);
 int themeChooserRows();
 // The wheel over the theme chooser: scrolls its columns by a card
 bool themeChooserWheel(App& app, float notches);
+void themeChooserScrollTo(App& app, float y);
 void themeChooserCell(int themeIndex, int& col, int& row);
 void renderHelpOverlay(App& app);
 D2D1_RECT_F helpPanelRect(const App& app);
@@ -90,6 +91,7 @@ D2D1_RECT_F settingsCloseButtonRect(const App& app);
 // The wheel over the dialog: scrolls a page taller than its room. False on
 // the front matter page, which scrolls its own list.
 bool settingsWheel(App& app, float notches);
+void settingsScrollTo(App& app, float y);
 
 // Theme editor ("+ New" in settings). Font-list entries encode their
 // absolute family index as TE_FONT_BASE + i; everything else stays < 100.

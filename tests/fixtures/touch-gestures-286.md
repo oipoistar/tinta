@@ -69,6 +69,26 @@ words, keeping that word if it slides back, and the menu opens over the
 words where it lifts. While that menu is up, a finger works it as the
 mouse does, and the page under it stays still.
 
+## Adjust the two selection handles
+
+Double tap **marigold** or hold *lavender*. Drag the two round handles
+separately, first a few letters and then across a line break. Move the
+start past the other end and back. The fixed end stays put. Lift over
+the [jump link](#the-end) without following it. Copy and Select All
+stay clear of both handles. Tap **…** for the full menu. Hold a handle at the
+top or bottom of the pane to keep scrolling. Repeat in Source, Live and
+the split preview, including the Chinese line and the wide table below.
+
+Spread two fingers over the page or an image. Lift either finger,
+then continue scrolling with the other. Swipe a long Settings page
+and the font list without changing a setting.
+
+Open `sheets/Launch plan.smd`. Tap a card, drag it, resize it by the
+corner, and draw a connection from its side dot. Hold empty ground
+then drag around two cards to select them. Pinch over a card to zoom
+the view without moving the card. In a note, adjust the text selection
+using the same handles as in Live.
+
 On a Windows touch device with the hardware keyboard detached, enter
 split editing and tap the source text once, then repeat in **Live**: the caret should move and
 Windows should be asked to show its touch keyboard. Type English and

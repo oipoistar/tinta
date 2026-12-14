@@ -66,6 +66,7 @@ void handleEditorMouseUp(App& app, HWND hwnd, int x, int y);
 void handleEditorMouseMove(App& app, HWND hwnd, int x, int y);
 // A held finger extends the original word, without arming a text drag.
 void editorTouchSelection(App& app, int x, int y, bool begin);
+void editorMoveTouchHandle(App& app, size_t fixed, int x, int y);
 void handleEditorMouseWheel(App& app, HWND hwnd, float delta);
 // Pans long unwrapped lines by dx, as far as the widest reaches (#314):
 // the horizontal wheel and Shift+wheel. False with nothing to pan.
@@ -80,6 +81,7 @@ void editorTextDragCancel(App& app, HWND hwnd);
 void renderEditor(App& app, float editorWidth);
 // Screen-space caret origin shared by rendering and IME anchoring.
 bool editorCaretPoint(App& app, D2D1_POINT_2F& point);
+bool editorCaretPointAt(App& app, size_t pos, bool upstream, D2D1_POINT_2F& point);
 
 // Re-enter edit mode from a parked tab buffer (tabs.cpp), restoring the
 // dirty flag, scroll, and caret the switch-away captured; bom when the

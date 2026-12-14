@@ -257,11 +257,16 @@ recents and tabs bring it back.
   whole sheet.
 - A card's text is edited as Markdown shown live (the caret's line as
   typed); images and diagrams show again once you leave the card.
-- On a touchscreen a finger pans the sheet (a flick carries on), a tap
-  selects, a double tap writes a note or opens a card, and a held press opens
-  the menu. In a card being typed in, a held press selects the word, grows by
-  words as the finger slides, and opens the text's menu where it lifts; while
-  a menu is up, a finger works it as the mouse does. Pinch zoom works on a
-  touchpad, not yet on a screen, and moving cards takes a mouse or a pen.
+- On a touchscreen, swipe over open ground or an unselected card to pan.
+  Pinch to zoom around the point between your fingers. Lift either finger
+  and keep panning with the other.
+- Tap a card to select it. Drag its body to move it, its corner to resize
+  it or a side dot to connect it. Dropping a connection on open ground
+  creates a linked note. Hold and drag a card to move it in one gesture.
+  Hold and drag empty space to select several cards, then drag one to move
+  the group. A stationary hold opens the menu.
+- Double tap empty space to write a note or double tap a card to open it.
+  While typing, hold a word and slide to select whole words. Drag either
+  round handle for a finer adjustment. Tap **…** for the full text menu.
 - Sheets add about 450 KB to `tinta.exe`, most of it the sheet code and its
   strings in eight languages.

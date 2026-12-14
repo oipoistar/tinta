@@ -100,6 +100,7 @@ struct SheetDoc {
     enum class Gesture { None, Pending, Pan, Marquee, Move, Resize, Connect, Minimap, TrayDrag, EditSelect };
     Gesture gesture = Gesture::None;
     bool pressed = false;               // the press under way began on the sheet
+    bool touchTools = false;            // larger dots and corner on a touch selection
     int pressX = 0, pressY = 0;         // client pixels
     float pressSX = 0, pressSY = 0;     // sheet units
     float lastSX = 0, lastSY = 0;
@@ -263,6 +264,8 @@ void sheetCaptureLost(App& app, HWND hwnd);
 // selection by words until it lifts. False elsewhere: there the hold is a
 // press, and its lift opens the sheet's menu
 bool sheetTouchHold(App& app, HWND hwnd, int x, int y);
+bool sheetTouchControlAt(App& app, POINT pt);
+bool sheetBeginTouchDrag(App& app, POINT from, bool held);
 void sheetTimer(App& app, HWND hwnd);
 void sheetImagesArrived(App& app);   // a remote or PlantUML image landed: notes redraw
 void sheetLeave(App& app);           // the tab is switching away: commit and save
