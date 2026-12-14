@@ -2,6 +2,7 @@
 #include "frontmatter_ui.h"
 #include "overlays.h"
 #include "sidepanels.h"
+#include "tabs.h"
 #include "utils.h"
 #include "d2d_init.h"
 #include "editor.h"
@@ -899,12 +900,65 @@ float tocHeadingIndent(const App& app, int level) {
     return std::clamp(level - 1, 0, 5) * step;
 }
 
-float tocListContentHeight(const App& app) {
+// Contents has its own hierarchy. A document fold never hides a row here,
+// and filtering searches through collapsed branches without changing them.
+bool tocGroupAt(const App& app, size_t i) {
+    return i + 1 < app.headings.size() && app.headings[i + 1].level > app.headings[i].level;
+}
+
+static bool tocCollapsed(const App& app, size_t i) {
+    if (app.activeTab < 0 || app.activeTab >= (int)app.tabs.size()) return false;
+    const auto& groups = app.tabs[app.activeTab].tocCollapsed;
+    return !groups.empty() && groups.count(app.headings[i].id) != 0;
+}
+
+static float tocArrowX(const App& app, size_t index) {
+    return tocListRect(app).left + dpi(app, 14) + tocHeadingIndent(app, app.headings[index].level);
+}
+
+// The draw list, scrollbar and hit test must count exactly the same rows.
+template<class Visit>
+static void visitTocRows(const App& app, Visit visit) {
     const auto needle = toLower(app.tocFilter);
+    int hiddenBelow = 0;
+    for (size_t i = 0; i < app.headings.size(); ++i) {
+        const auto& h = app.headings[i];
+        if (!needle.empty()) {
+            if (toLower(h.text).find(needle) == std::wstring::npos) continue;
+        } else {
+            if (hiddenBelow && h.level > hiddenBelow) continue;
+            hiddenBelow = tocGroupAt(app, i) && tocCollapsed(app, i) ? h.level : 0;
+        }
+        if (!visit((int)i)) break;
+    }
+}
+
+float tocListContentHeight(const App& app) {
     size_t count = 0;
-    for (const auto& heading : app.headings)
-        if (needle.empty() || toLower(heading.text).find(needle) != std::wstring::npos) ++count;
+    visitTocRows(app, [&](int) { ++count; return true; });
     return count * dpi(app, uiscale::rowList);
+}
+
+bool tocToggleAt(App& app, int index, float x) {
+    if (index < 0 || !app.tocFilter.empty() || !tocGroupAt(app, index) ||
+        std::fabs(x - tocArrowX(app, index)) > dpi(app, 10)) return false;
+    tabsInit(app);
+    auto& groups = app.tabs[app.activeTab].tocCollapsed;
+    const auto& id = app.headings[index].id;
+    if (!groups.erase(id)) groups.insert(id);
+    app.tocScroll = std::min(app.tocScroll, tocMaxScroll(app));
+    return true;
+}
+
+void tocSetAll(App& app, bool collapse) {
+    tabsInit(app);
+    auto& groups = app.tabs[app.activeTab].tocCollapsed;
+    groups.clear();
+    if (collapse) {
+        for (size_t i = 0; i < app.headings.size(); ++i)
+            if (tocGroupAt(app, i)) groups.insert(app.headings[i].id);
+    }
+    app.tocScroll = 0;
 }
 
 float tocMaxScroll(const App& app) {
@@ -922,16 +976,13 @@ int tocItemIndexAt(App& app, float x, float y) {
         return -1;
     int row = (int)((y - rect.top + app.tocScroll) / itemHeight);
     if (row < 0) return -1;
-    std::wstring needle = toLower(app.tocFilter);
-    int visIdx = -1;
-    for (size_t i = 0; i < app.headings.size(); i++) {
-        if (!needle.empty() &&
-            toLower(app.headings[i].text).find(needle) == std::wstring::npos) {
-            continue;
-        }
-        if (++visIdx == row) return (int)i;
-    }
-    return -1;
+    int index = -1;
+    visitTocRows(app, [&](int i) {
+        if (row-- > 0) return true;
+        index = i;
+        return false;
+    });
+    return index;
 }
 
 void renderToc(App& app) {
@@ -960,6 +1011,7 @@ void renderToc(App& app) {
 
     app.tocCloseRect = D2D1_RECT_F{};
     app.tocPinRect = D2D1_RECT_F{};
+    app.tocExpandRect = app.tocCollapseRect = D2D1_RECT_F{};
     IDWriteTextFormat* tocBold = app.tocFormatBold;
     IDWriteTextFormat* tocNormal = app.tocFormat;
     if (tocBold && tocNormal) {
@@ -1059,6 +1111,7 @@ void renderToc(App& app) {
         float listBottom = listRect.bottom;
         float listHeight = listBottom - listStartY;
 
+        bool showGroups = false;
         if (app.headings.empty()) {
             // "No headings" message
             D2D1_COLOR_F dimColor = themeUiText(app.theme);
@@ -1075,14 +1128,12 @@ void renderToc(App& app) {
             // stays highlighted and in view (scroll-spy)
             std::vector<int> visible;
             visible.reserve(app.headings.size());
-            std::wstring needle = toLower(app.tocFilter);
-            for (size_t i = 0; i < app.headings.size(); i++) {
-                if (needle.empty() ||
-                    toLower(app.headings[i].text).find(needle) !=
-                        std::wstring::npos) {
-                    visible.push_back((int)i);
-                }
-            }
+            visitTocRows(app, [&](int i) {
+                visible.push_back(i);
+                if (tocGroupAt(app, i)) showGroups = true;
+                return true;
+            });
+            showGroups = showGroups && app.tocFilter.empty();
 
             // A clicked heading stays active until the user scrolls: the
             // spy line cannot reach bottom sections in short documents
@@ -1102,6 +1153,11 @@ void renderToc(App& app) {
                 if (currentIdx < 0 && !app.headings.empty()) currentIdx = 0;
             }
 
+            // A hidden current heading highlights its closest visible ancestor.
+            if (showGroups && currentIdx >= 0) {
+                const auto after = std::upper_bound(visible.begin(), visible.end(), currentIdx);
+                if (after != visible.begin()) currentIdx = *(after - 1);
+            }
             float totalItemsHeight = visible.size() * itemHeight;
             float maxScroll = std::max(0.0f, totalItemsHeight - listHeight);
 
@@ -1151,7 +1207,7 @@ void renderToc(App& app) {
 
                 const auto& heading = app.headings[visible[row]];
                 float indent = tocHeadingIndent(app, heading.level);
-                float itemX = rowLeft + dpi(app, 10.0f) + indent;
+                float itemX = rowLeft + dpi(app, showGroups ? 26.0f : 10.0f) + indent;
                 bool isCurrent = visible[row] == currentIdx;
 
                 // Check hover (use full item width for hit area)
@@ -1192,6 +1248,22 @@ void renderToc(App& app) {
                         app.brush);
                 }
 
+                if (showGroups && tocGroupAt(app, visible[row])) {
+                    float cx = tocArrowX(app, visible[row]), cy = itemY + itemHeight * .5f;
+                    float r = dpi(app, 3.5f);
+                    auto point = [&](float dx, float dy) {
+                        return D2D1::Point2F(cx + dx*r, cy + dy*r);
+                    };
+                    bool closed = tocCollapsed(app, visible[row]);
+                    auto ink = isHovered ? themeUiAccent(app.theme) : themeUiText(app.theme);
+                    ink.a = (isHovered ? 1.f : .72f) * anim;
+                    app.brush->SetColor(ink);
+                    auto tip = closed ? point(.6f, 0) : point(0, .6f);
+                    app.renderTarget->DrawLine(closed ? point(-.5f, -1) : point(-1, -.5f),
+                                               tip, app.brush, dpi(app, 1.5f));
+                    app.renderTarget->DrawLine(tip, closed ? point(-.5f, 1) : point(1, -.5f),
+                                               app.brush, dpi(app, 1.5f));
+                }
                 // H1 stays bold; deeper levels remain legible at compact widths.
                 IDWriteTextFormat* fmt =
                     (heading.level == 1 || isCurrent) ? tocBold : tocNormal;
@@ -1238,7 +1310,41 @@ void renderToc(App& app) {
             D2D1::RectF(cardLeft + padding, footTop, cardRight - padding,
                         footTop + 1.0f),
             app.brush);
-        if (app.signalSmallFormat) {
+        if (app.signalSmallFormat && showGroups) {
+            const float middle = (listRect.left + listRect.right) * .5f;
+            app.tocExpandRect = {listRect.left, footTop, middle, cardBottom};
+            app.tocCollapseRect = {middle, footTop, listRect.right, cardBottom};
+            auto drawAction = [&](const D2D1_RECT_F& box, const char* key) {
+                const auto* label = tr(app, key);
+                const float w = box.right - box.left;
+                if (w <= 1) return;
+                const bool hover = app.mouseX >= box.left && app.mouseX < box.right &&
+                                   app.mouseY >= box.top && app.mouseY < box.bottom;
+                auto ink = themeUiAccent(app.theme);
+                if (hover) {
+                    ink.a = .1f * anim;
+                    app.brush->SetColor(ink);
+                    app.renderTarget->FillRoundedRectangle(D2D1::RoundedRect(box, 4, 4), app.brush);
+                }
+                ink.a = anim;
+                app.brush->SetColor(ink);
+                const auto length = (UINT32)wcslen(label);
+                IDWriteTextLayout* layout = nullptr;
+                if (SUCCEEDED(app.dwriteFactory->CreateTextLayout(label, length, app.signalSmallFormat,
+                        w, box.bottom - box.top, &layout))) {
+                    layout->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+                    layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+                    layout->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                    const float need = measureText(app, label, app.signalSmallFormat);
+                    if (need > w - 4 && w > 4)
+                        layout->SetFontSize(app.signalSmallFormat->GetFontSize() * (w - 4) / need, {0, length});
+                    app.renderTarget->DrawTextLayout({box.left, box.top}, layout, app.brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                    layout->Release();
+                }
+            };
+            drawAction(app.tocExpandRect, "toc.expand_all");
+            drawAction(app.tocCollapseRect, "toc.collapse_all");
+        } else if (app.signalSmallFormat) {
             const wchar_t* hint = tr(app, "toc.hint");
             const std::wstring shortcut = keyLabel(app.keymap[KA_TOC]);
             const float keyWidth = promptKeycap(app, shortcut.c_str(), cardRight - padding,
@@ -2662,7 +2768,7 @@ std::vector<SettingsGroupSpec> settingsPage(App& app, int section) {
         const SettingsRowSpec themes{settingsChipsWidth(
             app, {tr(app, "settings.browse"), tr(app, "settings.edit"), tr(app, "settings.import"),
                   tr(app, "settings.new")})};
-        page.push_back({tr(app, "settings.group.reading"), {slider, slider, toggle, toggle, toggle, folding}});
+        page.push_back({tr(app, "settings.group.reading"), {slider, slider, toggle, toggle, toggle, toggle, folding}});
         page.push_back({tr(app, "settings.group.theme"), {toggle, themes}});
         page.push_back({tr(app, "settings.group.window"), {side, toggle}});
     } else if (section == 2) {
@@ -3140,6 +3246,8 @@ void renderSettingsOverlay(App& app) {
         toggleRow("settings.wrap_code", "settings.wrap_code.hint", app.wrapCode, SET_TOGGLE_WRAPCODE);
         toggleRow("settings.strict_breaks", "settings.strict_breaks.hint",
                   app.strictLineBreaks, SET_TOGGLE_STRICT_BREAKS);
+        toggleRow("settings.relaxed_emphasis", "settings.relaxed_emphasis.hint",
+                  app.parser.relaxedEmphasis(), SET_TOGGLE_RELAXED_EMPHASIS);
         {
             // Folding sections (#316): Off, On (arrows beside headings), or
             // Folded (documents open with every section folded). Each

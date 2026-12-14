@@ -17,6 +17,7 @@
 #include <memory>
 #include <vector>
 #include <unordered_map>
+#include <unordered_set>
 #include <map>
 #include <chrono>
 #include <utility>
@@ -446,6 +447,7 @@ struct Settings {
     // Long lines in code blocks wrap at the block's edge (#324): off, the
     // block grows as wide as its longest line and the page scrolls sideways
     bool wrapCode = true;
+    bool relaxedEmphasis = false;  // opt-in punctuation-adjacent closing stars (#360)
     bool strictLineBreaks = true;  // join soft breaks in prose (#351)
     bool escapeToExit = true;      // only the final Escape in reading view (#348)
     bool middleClickScroll = true;  // a middle click scrolls the view towards the pointer (#331)
@@ -828,6 +830,7 @@ struct App {
         float editorScrollY = 0.0f;
         size_t editorCursor = 0;
         bool wordWrap = true;
+        std::unordered_set<std::string> tocCollapsed;
     };
     std::vector<DocTab> tabs;
     int activeTab = 0;
@@ -1811,6 +1814,7 @@ struct App {
     // Close cross and pin on the floating Contents card (t13/#156)
     D2D1_RECT_F tocCloseRect{};
     D2D1_RECT_F tocPinRect{};
+    D2D1_RECT_F tocExpandRect{}, tocCollapseRect{};
     D2D1_RECT_F folderPinRect{};  // pin button on the browser card
     // Breadcrumb segments on the browser card: rect -> number of path
     // components the click keeps (refreshed by renderFolderBrowser)
@@ -2056,7 +2060,7 @@ struct App {
     std::vector<std::pair<D2D1_RECT_F, int>> searchReplaceHits;
 
     std::unordered_map<std::string, std::string> frontmatterFirstSeen;
-    float frontmatterScroll = 0, frontmatterUiScale = 1;
+    float frontmatterScroll = 0, frontmatterUiScale = 1, frontmatterPreviewMax = 0;
     D2D1_RECT_F frontmatterListRect{}, frontmatterMenuRect{};
     std::vector<D2D1_RECT_F> frontmatterRows;
     int frontmatterDrag = -1, frontmatterDrop = -1, frontmatterMenu = -1;

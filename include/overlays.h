@@ -38,7 +38,7 @@ enum SettingsAction {
     SET_OPEN_INI, SET_OPEN_THEMES_INI,
     SET_TOC_LEFT, SET_TOC_RIGHT,
     SET_FOLD_OFF, SET_FOLD_ON, SET_FOLD_FOLDED,  // folding sections (#316)
-    SET_TOGGLE_ESCAPE_EXIT, SET_TOGGLE_UPDATES, SET_TOGGLE_STRICT_BREAKS,
+    SET_TOGGLE_ESCAPE_EXIT, SET_TOGGLE_UPDATES, SET_TOGGLE_STRICT_BREAKS, SET_TOGGLE_RELAXED_EMPHASIS,
     SET_OPEN_READING, SET_OPEN_LIVE, SET_OPEN_SOURCE,  // the view files open in (#322)
     SET_LANG_DROPDOWN, SET_OPEN_LANGS_INI,
     SET_KEYS_DROPDOWN, SET_EDIT_KEYS,
@@ -55,6 +55,9 @@ enum SettingsAction {
 float tocPanelX(const App& app, float panelWidth);
 // Heading index under a point in the floating Contents card, or -1 -
 // clicks hit-test their own coordinates (#114 pattern)
+bool tocGroupAt(const App& app, size_t index);
+bool tocToggleAt(App& app, int index, float x);
+void tocSetAll(App& app, bool collapse);
 int tocItemIndexAt(App& app, float x, float y);
 // The row viewport and indentation are shared with wheel handling and tests.
 D2D1_RECT_F tocListRect(const App& app);

@@ -70,6 +70,7 @@ void syncActiveTab(App& app) {
         app.activeTab = 0;
     }
     App::DocTab& tab = app.tabs[app.activeTab];
+    if (tab.path != app.currentFile) tab.tocCollapsed.clear();
     tab.path = app.currentFile;
     if (app.keepDeletedTabs && !app.currentFile.empty() && !app.editMode) {
         tab.viewerSource = app.sourceText;

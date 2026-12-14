@@ -2217,6 +2217,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
     app.wrapCode = savedSettings.wrapCode;
     app.searchNamesOnly = savedSettings.searchNamesOnly;
     app.escapeToExit = savedSettings.escapeToExit;
+    app.parser.setRelaxedEmphasis(savedSettings.relaxedEmphasis);
     app.strictLineBreaks = savedSettings.strictLineBreaks;
     app.middleClickScroll = savedSettings.middleClickScroll;
     app.foldSections = savedSettings.foldSections;

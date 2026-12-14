@@ -84,9 +84,63 @@ std::wstring frontmatterValue(int language,const fm::Property& p,fm::Format form
     return toWide(p.text);
 }
 
+// Draw the same cells in the Settings preview and the retained reader
+// layout. Each row takes the taller of its two wrapped text layouts.
+static float layoutPropertyTable(App& app, const std::vector<fm::Property>& properties,
+                                 float x, float y, float width, float scale, bool preview) {
+    if (properties.empty()) return y;
+    const float top = y, pad = 8 * scale, gap = 6 * scale;
+    const float split = x + std::min(width * .36f, 190 * scale);
+    const auto border = color(app.theme.text, .24f);
+    auto line = [&](float x1, float y1, float x2, float y2) {
+        if (preview) {
+            app.brush->SetColor(border);
+            app.renderTarget->DrawLine({x1, y1}, {x2, y2}, app.brush, scale);
+        } else app.layoutLines.push_back({{x1, y1}, {x2, y2}, border, scale});
+    };
+    line(x, y, x + width, y);
+    for (const auto& property : properties) {
+        const auto key = toWide(property.key);
+        const auto value = property.kind == fm::Kind::Structured ? toWide(property.tableText)
+            : frontmatterValue(app.currentLanguageIndex, property, fm::Format::Plain, {});
+        float height = 16 * scale;
+        auto cell = [&](const std::wstring& content, float left, float right, bool bold) {
+            if (content.empty()) return;
+            IDWriteTextLayout* layout = nullptr;
+            const float w = std::max(1.f, right - left - 2 * pad);
+            const auto length = (UINT32)content.size();
+            if (FAILED(app.dwriteFactory->CreateTextLayout(content.c_str(), length,
+                       app.textFormat, w, 1.e7f, &layout))) return;
+            layout->SetFontSize(13 * scale, {0, length});
+            layout->SetFontWeight(bold ? DWRITE_FONT_WEIGHT_BOLD : DWRITE_FONT_WEIGHT_NORMAL, {0, length});
+            layout->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+            DWRITE_TEXT_METRICS m{};
+            layout->GetMetrics(&m);
+            height = std::max(height, m.height);
+            D2D1_POINT_2F pos{left + pad, y + gap};
+            const auto ink = bold ? app.theme.heading : app.theme.text;
+            if (preview) {
+                app.brush->SetColor(ink);
+                app.renderTarget->DrawTextLayout(pos, layout, app.brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                layout->Release();
+            } else {
+                D2D1_RECT_F bounds{pos.x, pos.y, pos.x + w, pos.y + m.height};
+                app.layoutTextRuns.push_back({layout, pos, bounds, ink, 0, 0, false});
+            }
+        };
+        cell(key, x, split, true);
+        cell(value, split, x + width, false);
+        y += height + 2 * gap;
+        line(x, y, x + width, y);
+    }
+    for (float column : {x, split, x + width}) line(column, top, column, y);
+    return y + 18 * scale;
+}
+
 float layoutFrontmatterStrip(App& app,const std::vector<fm::Property>& properties,
                              float x,float y,float width,float scale,bool preview) {
     if(!app.frontmatter.shown||width<=0)return y;
+    if (app.frontmatter.table) return layoutPropertyTable(app, properties, x, y, width, scale, preview);
     struct Part {App::LayoutTextRun run;bool chip=false;std::wstring overflow;};std::vector<Part> parts;
     auto now=fm::utcNow();float top=y,gap=7*scale,rowGap=5*scale;
     bool twoColumns=width>=520*scale;
@@ -188,11 +242,38 @@ void renderFrontmatterSettings(App& app,const D2D1_RECT_F& area) {
     auto normal=themeUiText(app.theme),muted=color(normal,uiscale::inkSecondary),accent=themeUiAccent(app.theme);
     auto card=color(normal,themeUiDark(app.theme)?.045f:.028f);
     fill(app,{x,y,x+w,y+58*s},card,6*s);
-    text(app,tr(app,"fm.title"),{x+12*s,y+5*s,x+w-140*s,y+29*s},13*s,normal,true);
-    text(app,tr(app,"fm.strip_hint"),{x+12*s,y+29*s,x+w-10*s,y+51*s},11*s,muted);
-    button(app,{x+w-136*s,y+8*s,x+w-72*s,y+32*s},tr(app,"fm.hidden"),FM_HIDDEN,!app.frontmatter.shown);
-    button(app,{x+w-71*s,y+8*s,x+w-8*s,y+32*s},tr(app,"fm.shown"),FM_SHOWN,app.frontmatter.shown);
+    text(app,tr(app,"fm.title"),{x+12*s,y+5*s,x+w-208*s,y+29*s},13*s,normal,true);
+    text(app,tr(app,app.frontmatter.table?"fm.table_hint":"fm.strip_hint"),
+         {x+12*s,y+29*s,x+w-10*s,y+51*s},11*s,muted);
+    button(app,{x+w-204*s,y+6*s,x+w-138*s,y+30*s},tr(app,"fm.hidden"),FM_HIDDEN,!app.frontmatter.shown);
+    button(app,{x+w-136*s,y+6*s,x+w-72*s,y+30*s},tr(app,"fm.strip"),FM_SHOWN,
+           app.frontmatter.shown && !app.frontmatter.table);
+    button(app,{x+w-70*s,y+6*s,x+w-6*s,y+30*s},tr(app,"fm.table"),FM_TABLE,
+           app.frontmatter.shown && app.frontmatter.table);
     y+=66*s;
+    if (app.frontmatter.shown && app.frontmatter.table) {
+        app.frontmatterRows.clear();
+        app.frontmatterListRect = {};
+        text(app,tr(app,"fm.preview"),{x,y,x+w,y+20*s},11*s,muted,true);
+        const D2D1_RECT_F preview{x,y+24*s,x+w,area.bottom-8*s};
+        fill(app,preview,card,5*s);
+        app.renderTarget->PushAxisAlignedClip(preview,D2D1_ANTIALIAS_MODE_ALIASED);
+        float top = preview.top + 10*s - app.frontmatterScroll;
+        float end = layoutFrontmatterStrip(app,previewProperties(app),x+12*s,top,w-24*s,s,true);
+        app.renderTarget->PopAxisAlignedClip();
+        const float visible = preview.bottom - preview.top;
+        app.frontmatterPreviewMax = std::max(0.f, end - top - visible);
+        if (app.frontmatterScroll > app.frontmatterPreviewMax) {
+            app.frontmatterScroll = app.frontmatterPreviewMax;
+            InvalidateRect(app.hwnd, nullptr, FALSE);
+        }
+        if (app.frontmatterPreviewMax > 0) {
+            float thumb = std::max(15*s, visible*visible/(visible + app.frontmatterPreviewMax));
+            float ty = preview.top + app.frontmatterScroll / app.frontmatterPreviewMax * (visible-thumb);
+            fill(app,{x+w-3*s,ty,x+w,ty+thumb},color(normal,.22f),s);
+        }
+        return;
+    }
     text(app,tr(app,"fm.save_hint"),{x,y,x+w,y+22*s},11*s,muted);
     y+=27*s;
     float previewH=98*s,footer=44*s;
@@ -291,7 +372,13 @@ void renderFrontmatterSettings(App& app,const D2D1_RECT_F& area) {
 bool frontmatterAction(App& app,int action) {
     if(action<FM_HIDDEN)return false;
     bool changed=false;
-    if(action==FM_HIDDEN||action==FM_SHOWN){app.frontmatter.shown=action==FM_SHOWN;changed=true;app.frontmatterMenu=-1;}
+    if (action == FM_HIDDEN || action == FM_SHOWN || action == FM_TABLE) {
+        app.frontmatter.shown = action != FM_HIDDEN;
+        if (app.frontmatter.table != (action == FM_TABLE)) app.frontmatterScroll = 0;
+        app.frontmatter.table = action == FM_TABLE;
+        app.frontmatterMenu = -1;
+        changed = true;
+    }
     else if(action==FM_OTHER){app.frontmatter.showOther=!app.frontmatter.showOther;changed=true;}
     else if(action>=FM_PICK&&action<=FM_LIMIT_UP&&app.frontmatterMenu>=0) {
         auto&r=app.frontmatter.rules[app.frontmatterMenu];
@@ -344,6 +431,7 @@ bool frontmatterMouseUp(App& app,float x,float y) {
 void frontmatterScroll(App& app,float delta) {
     if(app.settingsSection!=3)return;
     app.frontmatterMenu=-1;app.frontmatterScroll=std::max(0.f,app.frontmatterScroll-delta*app.frontmatterUiScale*65);
+    if (app.frontmatter.table) app.frontmatterScroll = std::min(app.frontmatterScroll, app.frontmatterPreviewMax);
     InvalidateRect(app.hwnd,nullptr,FALSE);
 }
 void renderFrontmatterOverflow(App& app) {

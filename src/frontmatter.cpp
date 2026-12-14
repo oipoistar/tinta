@@ -142,7 +142,8 @@ Document parse(const std::string& source) {
             p.writable=false;
         } else if(!p.writable)p.kind=Kind::Structured;
         // A nested mapping or block scalar stays opaque. Never rewrite it as a date.
-        size_t next=row+1;std::vector<std::string> items;bool children=false,allItems=true;
+        const size_t firstChild = row + 1;
+        size_t next=firstChild;std::vector<std::string> items;bool children=false,allItems=true;
         while(next<lines.size()) {
             auto v=source.substr(lines[next].start,lines[next].end-lines[next].start);auto t=trim(v);
             if(t.empty()||t[0]=='#'){++next;continue;}
@@ -159,7 +160,36 @@ Document parse(const std::string& source) {
             row=next-1;
         }
         if(p.kind==Kind::Text)infer(p);
-        if(p.kind==Kind::Structured)p.text="(structured value)";
+        if (p.kind == Kind::Structured) {
+            // Keep the strip and date writer conservative. A table can show
+            // the actual indented contents without treating them as editable.
+            const bool literal = !value.empty() && value.front() == '|';
+            const bool folded = !value.empty() && value.front() == '>';
+            const bool continuation = !value.empty() && !literal && !folded;
+            if (continuation) p.tableText = value;
+            size_t indent = std::string::npos;
+            int blank = 0;
+            bool previousIndented = false;
+            for (size_t j = firstChild; j < next; ++j) {
+                const auto& line = lines[j];
+                std::string part = source.substr(line.start, line.end - line.start);
+                const auto first = part.find_first_not_of(" \t");
+                if (first == std::string::npos) { ++blank; continue; }
+                if (!first || (part[first] == '#' && !literal && !folded)) continue;
+                if (indent == std::string::npos) indent = first;
+                bool indented = first > indent;
+                if (!p.tableText.empty()) {
+                    if ((folded || continuation) && !indented && !previousIndented) {
+                        if (!blank) p.tableText += ' ';
+                    } else p.tableText += '\n';
+                }
+                p.tableText.append(blank, '\n');
+                blank = 0;
+                p.tableText += part.substr(std::min(first, indent));
+                previousIndented = indented;
+            }
+            p.text = "(structured value)";
+        }
         doc.properties.push_back(std::move(p));
     }
     return doc;

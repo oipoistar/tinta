@@ -2171,7 +2171,7 @@ static RawSyntaxHints scanRawSyntaxHints(const std::string& markdown) {
 }
 
 static ParseResult parseCore(const std::string& markdown, FootnoteData* notes,
-                             const CitationFinder& citations) {
+                             const CitationFinder& citations, bool relaxedEmphasis) {
     ParseResult result;
 
     auto startTime = std::chrono::high_resolution_clock::now();
@@ -2185,6 +2185,7 @@ static ParseResult parseCore(const std::string& markdown, FootnoteData* notes,
     MD_PARSER parser = {
         0, // abi_version
         static_cast<unsigned>(
+            (relaxedEmphasis ? MD_FLAG_TINTA_RELAXED_EMPHASIS : 0) |
             MD_FLAG_TABLES |
             // Strikethrough is handled in the extension post-pass: md4c's
             // implementation also consumes single ~tilde~ pairs, which we
@@ -2247,12 +2248,12 @@ ParseResult MarkdownParser::parse(const std::string& markdown) {
     // Fast path: when no "[^" sequence appears anywhere in the document, skip
     // copying the full source string and per-line footnote scanning completely.
     if (markdown.find("[^") == std::string::npos) {
-        return parseCore(markdown, nullptr, m_citations);
+        return parseCore(markdown, nullptr, m_citations, m_relaxedEmphasis);
     }
     auto notes = extractFootnotes(markdown);
-    auto result = parseCore(notes.source, &notes, m_citations);
+    auto result = parseCore(notes.source, &notes, m_citations, m_relaxedEmphasis);
     if (result.success) appendFootnotes(result.root, notes, [&](const std::string& body) {
-        auto sub = parseCore(body, nullptr, m_citations); // Nested footnote references stay literal.
+        auto sub = parseCore(body, nullptr, m_citations, m_relaxedEmphasis); // Nested footnote references stay literal.
         if (sub.success && sub.root && result.root) result.root->docFlags |= sub.root->docFlags;
         return sub;
     });

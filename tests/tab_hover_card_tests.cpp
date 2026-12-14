@@ -150,7 +150,9 @@ void wheel(App& app, short delta, bool ctrl = false) {
     memcpy(pressed, original, sizeof pressed);
     pressed[VK_CONTROL] = ctrl ? 0x80 : 0;
     SetKeyboardState(pressed);
-    handleMouseWheel(app, app.hwnd, MAKEWPARAM(0, delta), 0);
+    POINT cursor{app.mouseX, app.mouseY};
+    ClientToScreen(app.hwnd, &cursor);
+    handleMouseWheel(app, app.hwnd, MAKEWPARAM(0, delta), MAKELPARAM(cursor.x, cursor.y));
     SetKeyboardState(original);
 }
 
@@ -178,6 +180,21 @@ void wheelSwitchesTabs(App& app) {
         wheel(app, WHEEL_DELTA);
         check(app.activeTab == count - 2, "a notch up activates the previous tab");
     }
+    // The empty caption sends no client mouse move (#361). Use the
+    // actual screen point and then verify the reverse stale-hover case.
+    tabActivate(app, app.hwnd, 0);
+    app.mouseX = app.mouseY = -1;
+    POINT blank{(LONG)(captionIslandLeft(app) - dpi(app, 12)), (LONG)(chromeTopHeight(app) / 2)};
+    POINT screen = blank;
+    ClientToScreen(app.hwnd, &screen);
+    handleMouseWheel(app, app.hwnd, MAKEWPARAM(0, -WHEEL_DELTA), MAKELPARAM(screen.x, screen.y));
+    check(app.activeTab == 1, "wheel on the empty caption switches even after client mouse leave");
+    app.mouseX = blank.x;
+    app.mouseY = blank.y;
+    POINT body{300, 240};
+    ClientToScreen(app.hwnd, &body);
+    handleMouseWheel(app, app.hwnd, MAKEWPARAM(0, -WHEEL_DELTA), MAKELPARAM(body.x, body.y));
+    check(app.activeTab == 1, "a stale tab hover cannot intercept the document wheel");
     // A touchpad's quarter notches add up to one tab
     tabActivate(app, app.hwnd, 0);
     app.tabWheelLast = {};

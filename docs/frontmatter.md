@@ -1,6 +1,18 @@
 # Frontmatter properties
 
-Settings → Frontmatter controls the property strip above a Markdown document.
+Choose how YAML appears above a Markdown document in **Settings → Frontmatter**.
+
+- **Strip** is the default. Choose which properties to show and how to format them.
+- **Table** shows all top-level fields in file order. Keys are bold. Long values
+  wrap, literal blocks keep their lines and folded blocks read as paragraphs.
+  You can scroll the preview for a long document. Your strip choices are saved.
+- **Hidden** hides the properties and turns off automatic dates.
+
+Table mode keeps the date rules you chose in Strip. Seeing a date in the table
+does not by itself enable changes on save.
+
+## Customize the strip
+
 An ordered table lists keys Tinta has encountered. Drag a row's handle to change
 its order, select its left/right group, and choose whether to show its label.
 The preview uses the current document, or sample properties when none exist.
@@ -28,8 +40,8 @@ start unchecked.
 
 ## Dates and saving
 
-**Showing `created` or `updated` also enables its save behavior.** The master
-Hidden switch disables the strip and automatic date maintenance together.
+Select **Show** for `created` or `updated` in Strip to enable automatic dates.
+These choices apply in both Strip and Table. Choose Hidden to disable both.
 
 - `updated` refreshes on every explicit editor save, including a clean buffer
   and editor Save As.
@@ -53,12 +65,13 @@ multiline values are not automatically rewritten. Existing non-scalar date
 values are also left alone. Common top-level scalars and inline/block lists are
 supported for display; this is not a complete YAML processor.
 
-The strip is part of native viewing and printing. HTML and DOCX keep the previous
-behavior of exporting the document body without its frontmatter strip. Markdown
-headings remain independent of a large title property.
+The strip and table appear in the reader and in print. HTML and DOCX export
+the document body without frontmatter. Markdown headings remain independent
+of a large title property.
 
 ## Samples
 
+- [Table with multiline values and nested metadata](../tests/fixtures/reader-options-360-365.md)
 - [Display controls and mixed Markdown](../tests/fixtures/frontmatter-settings.md)
 - [Missing dates on first save](../tests/fixtures/frontmatter-first-save.md)
 - [Dates and counts in each language](../tests/fixtures/frontmatter-dates-localized.md)
