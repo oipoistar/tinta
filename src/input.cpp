@@ -177,6 +177,8 @@ static void setTocCursor(App& app, float x, float y) {
     // controls get the hand as well
     if (cursorPointInRect(x, y, app.tocPinRect) ||
         cursorPointInRect(x, y, app.tocCloseRect) ||
+        cursorPointInRect(x, y, app.tocExpandRect) ||
+        cursorPointInRect(x, y, app.tocCollapseRect) ||
         tocItemIndexAt(app, x, y) >= 0) {
         SetCursor(cursorHand);
         return;
@@ -1118,7 +1120,7 @@ static void settingsAction(App& app, HWND hwnd, int action) {
     InvalidateRect(hwnd, nullptr, FALSE);
 }
 
-void handleMouseWheel(App& app, HWND hwnd, WPARAM wParam, LPARAM) {
+void handleMouseWheel(App& app, HWND hwnd, WPARAM wParam, LPARAM lParam) {
     tabHoverCardDismiss(app, hwnd);
     // Lightbox: the wheel zooms the image
     if (app.showLightbox) {
@@ -1192,10 +1194,13 @@ void handleMouseWheel(App& app, HWND hwnd, WPARAM wParam, LPARAM) {
     // ends, as a turn down moves right (#272). Ctrl+wheel still zooms. A
     // touchpad's small deltas add up to a notch per tab, and a pause or a
     // change of direction starts the count afresh.
+    // Empty strip space is HTCAPTION for dragging. The last client
+    // mouse move can be elsewhere, or cleared by WM_MOUSELEAVE (#361).
+    POINT wheel{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
     if (!ctrl && !app.showTabSwitcher && !app.showHelp && app.tabs.size() > 1 &&
-        tabStripVisible(app) && app.mouseY >= 0 && (float)app.mouseY < chromeTopHeight(app) &&
-        (float)app.mouseX >= appMenuButtonRect(app).right &&
-        (float)app.mouseX < captionIslandLeft(app)) {
+        tabStripVisible(app) && ScreenToClient(hwnd, &wheel) &&
+        wheel.y >= 0 && wheel.y < chromeTopHeight(app) &&
+        wheel.x >= appMenuButtonRect(app).right && wheel.x < captionIslandLeft(app)) {
         if (!menuWasOpen) {
             const auto now = std::chrono::steady_clock::now();
             if (now - app.tabWheelLast > std::chrono::milliseconds(400) ||
@@ -3827,7 +3832,11 @@ void handleMouseUp(App& app, HWND hwnd, WPARAM, LPARAM lParam) {
                 app.showToc = false;
                 app.tocAnimation = 0;
                 app.tocFilter.clear();
-            } else if (hit >= 0 && hit < (int)app.headings.size()) {
+            } else if (cursorPointInRect((float)clickX, (float)clickY, app.tocExpandRect)) {
+                tocSetAll(app, false);
+            } else if (cursorPointInRect((float)clickX, (float)clickY, app.tocCollapseRect)) {
+                tocSetAll(app, true);
+            } else if (hit >= 0 && !tocToggleAt(app, hit, (float)clickX)) {
                 jumpFromContents(app, (size_t)hit);
             }
             InvalidateRect(hwnd, nullptr, FALSE);

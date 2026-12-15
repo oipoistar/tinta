@@ -17,6 +17,7 @@
 #include <memory>
 #include <vector>
 #include <unordered_map>
+#include <unordered_set>
 #include <map>
 #include <chrono>
 #include <utility>
@@ -831,6 +832,7 @@ struct App {
         float editorScrollY = 0.0f;
         size_t editorCursor = 0;
         bool wordWrap = true;
+        std::unordered_set<std::string> tocCollapsed;
     };
     std::vector<DocTab> tabs;
     int activeTab = 0;
@@ -1826,6 +1828,7 @@ struct App {
     // Close cross and pin on the floating Contents card (t13/#156)
     D2D1_RECT_F tocCloseRect{};
     D2D1_RECT_F tocPinRect{};
+    D2D1_RECT_F tocExpandRect{}, tocCollapseRect{};
     D2D1_RECT_F folderPinRect{};  // pin button on the browser card
     // Breadcrumb segments on the browser card: rect -> number of path
     // components the click keeps (refreshed by renderFolderBrowser)
@@ -2071,6 +2074,7 @@ struct App {
     std::vector<std::pair<D2D1_RECT_F, int>> searchReplaceHits;
 
     std::unordered_map<std::string, std::string> frontmatterFirstSeen;
+    // Strip rules and the Table preview share the active scroll bounds.
     float frontmatterScroll = 0, frontmatterScrollMax = 0, frontmatterUiScale = 1;
     D2D1_RECT_F frontmatterListRect{}, frontmatterMenuRect{};
     std::vector<D2D1_RECT_F> frontmatterRows;

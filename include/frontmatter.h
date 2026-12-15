@@ -12,6 +12,7 @@ struct Property {
     Kind kind = Kind::Text;
     size_t valueStart = 0, valueEnd = 0;
     bool writable = false, nullValue = false;
+    std::string tableText;  // display only for opaque YAML, never used for writes
 };
 struct Document {
     bool present = false, safeToWrite = true;
@@ -27,7 +28,7 @@ struct Rule {
     Kind hint = Kind::Text;
 };
 struct Settings {
-    bool shown = true, showOther = false;
+    bool shown = true, showOther = false, table = false;
     std::vector<Rule> rules = {
         {"title",true,false,false,Format::Large,5,Kind::Text},
         {"author",false,false,true,Format::Plain,5,Kind::Text},

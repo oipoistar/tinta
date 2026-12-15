@@ -272,7 +272,8 @@ int runSettingsLayoutTests(const char* fixture) {
     int trimmedWide = 0, trimmedNarrow = 0;
     for (const char* language : languages) {
         check(pickLanguage(app, language), std::string("the dropdown picks ") + language);
-        for (const char* key : {"settings.updates", "settings.updates.hint"})
+        for (const char* key : {"settings.updates", "settings.updates.hint", "fm.table", "fm.table_hint",
+                                "toc.expand_all", "toc.collapse_all"})
             check(languageTranslatesKey(app.currentLanguageIndex, key), std::string(language) + " has " + key);
         for (int theme : {0, 5}) {
             applyTheme(app, theme);
@@ -492,9 +493,13 @@ int runSettingsLayoutTests(const char* fixture) {
         check(beginUpdateCheck(app), "re-enabling permits a check");
         finishUpdateCheck(app, "");
         check(app.updateLastCheck.empty() && beginUpdateCheck(app), "a failed response leaves the day open");
+        signalSetNotifications(app, false);
+        signalPush(app, SIG_INFO, SIGI_WARNING, L"Routine information");
+        check(app.signalChips.empty(), "muting notifications suppresses routine information");
         finishUpdateCheck(app, "999.0.0");
         check(app.updateAvailable && app.signalChips.size() == 1 && !app.updateLastCheck.empty() &&
-              !beginUpdateCheck(app), "one notice for a newer version and no second check today");
+              !beginUpdateCheck(app), "one update alert even with general notifications muted, and no second check today");
+        signalSetNotifications(app, true);
         signalPush(app, SIG_WARN, SIGI_WARNING, L"Keep this warning");
         toggle();
         check(!app.updateAvailable && app.updateVersion.empty() && app.updateDismissedVersion.empty() &&

@@ -5,6 +5,13 @@
 ### Added
 - In reading view, use the mouse Back and Forward buttons or Alt+Left and Alt+Right after following a link within the same document. Suggested by @suhail-enosis ([discussion #338](https://github.com/oipoistar/tinta/discussions/338))
 - Turn off **Check for updates** in Settings → General to stop GitHub checks and clear the update notice. Microsoft Store installations keep using Store updates. Suggested by @triplem-adamknight ([discussion #353](https://github.com/oipoistar/tinta/discussions/353))
+- Bold and italic now work next to Chinese, Japanese and Korean text and punctuation without extra spaces, as in `これは**「重要」**です` and `**说明（重要）**正文`. Suggested by @megayu (#360)
+- Choose **Table** in Settings → Frontmatter to see all YAML properties with bold keys, wrapping values and multiline text. Suggested by @megayu (#362)
+- Collapse heading groups in Contents or expand and collapse the whole outline without folding the page. Suggested by @megayu (#363)
+
+### Fixed
+- The mouse wheel switches tabs over empty space in the tab strip. You can still drag the window there. Reported by @megayu (#361)
+- The portable executable now appears as **Tinta** in Task Manager. Reported by @megayu (#365)
 
 ## [v4.2.1] - 2026-12-13
 

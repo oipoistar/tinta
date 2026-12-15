@@ -30,6 +30,7 @@ D2D1_RECT_F clickNotificationsSwitch(App& app) {
     app.showSettings = true;
     app.settingsSection = 1;
     app.settingsAnimation = 1.0f;
+    app.settingsScroll = 10000;
     app.renderTarget->BeginDraw();
     renderSettingsOverlay(app);
     check(SUCCEEDED(app.renderTarget->EndDraw()), "the Appearance settings draw");
@@ -78,6 +79,9 @@ int runNotificationSettingTests() {
             app.showSettings = true;
             app.settingsSection = 1;
             app.settingsAnimation = 1.0f;
+            // The final row is now below the fold on shorter screens.
+            // Go to the bottom and check it against the fixed footer.
+            app.settingsScroll = 10000;
             check(saveSettingsPreview(app, dir / ("appearance-" + std::to_string(theme) + "-" +
                                                   std::to_string(width) + ".png")),
                   "the Appearance section renders to a preview");

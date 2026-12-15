@@ -28,7 +28,12 @@ Open **Contents** with `Tab`. The active heading follows your reading position.
 Type to filter the list, then click a heading or press `Enter` for the first match.
 Pin the panel to keep it beside the document. With Contents pinned, shortcuts act on the page.
 
-Use the arrow beside a heading to fold its section. Right-click the page to
+In Contents, click the arrow beside a heading to hide or show its subheadings.
+Use **Collapse all** for a short outline or **Expand all** for the full list.
+Each tab remembers its own groups. Filtering looks inside closed groups.
+Clear the filter to return to the same outline.
+
+On the page, use the arrow beside a heading to fold its section. Right-click the page to
 **Fold all sections**. Folded headings stay in Contents. A link, search result
 or jump into a folded section opens it for you.
 
@@ -46,6 +51,7 @@ heading in the same file and for links between files. Use **Forward** or
 Press `B` to browse files. Click the path at the top to paste a folder path,
 then press `Enter`. Use `Ctrl+click` on a file to open it in a new tab.
 
+- **Switch tabs.** Roll the wheel anywhere along the tab strip, including the empty space. Drag the empty space to move the window.
 - **Organize tabs.** Drag a tab to reorder it. Pull it out for a new window or drop it on another Tinta window. Right-click to pin it or close a group of tabs.
 - **Find a file on disk.** Right-click a tab or the document and choose **Copy file path** or **Reveal in Explorer**. The tab menu acts on the tab you clicked. Save an untitled note first.
 - **Recover a tab.** Press `Ctrl+Shift+T` to bring back the last closed tab with its position and unsaved text. Repeat to go further back. The tab menu lists recent closures.
@@ -130,6 +136,16 @@ are disabled. This overrides `--edit` and your usual opening mode without
 changing file permissions.
 
 ## Work with documents
+
+### Emphasis in Chinese, Japanese and Korean
+
+Tinta recognizes asterisks next to Chinese, Japanese and Korean text and
+punctuation without extra spaces. For example, `これは**「重要」**です` makes
+`「重要」` bold, and `*说明：*正文` italicizes `说明：`.
+
+This works in every interface language. Only the characters beside the
+asterisks matter. In the same paragraph, `**Note:**text` and `*[0-9]*report.csv`
+keep their literal stars. Underscores follow the usual Markdown rules.
 
 ### Tables and diagrams
 
@@ -291,6 +307,8 @@ settings to change in your existing file.
 | What happens when you close unsaved work | Editor → Close without asking | `closeKeepsDrafts=1` keeps drafts |
 | Whether an extra `Esc` quits | General → Exit with Esc | `escapeToExit=0` keeps the reader open |
 | Automatic update checks outside the Microsoft Store | General → Check for updates | `checkUpdates=0` turns them off |
+| Routine messages | Appearance → Show notifications | `showNotifications=0` mutes confirmations. Update alerts still appear when checks are on |
+| YAML above the document | Frontmatter → Hidden, Strip or Table | `frontmatterShown=1` with `frontmatterTable=1` shows all fields in a table |
 | How single newlines appear in prose | Appearance → Strict line breaks | `strictLineBreaks=0` shows each newline, including in HTML and Word |
 | Whether long code lines wrap | Appearance → Wrap long lines in code blocks | `wrapCode=0` keeps one row per line |
 | Whether sections start folded | Appearance → Fold sections | `foldSections=1` and `foldOnOpen=1` |

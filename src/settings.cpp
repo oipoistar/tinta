@@ -126,6 +126,7 @@ void saveSettings(const Settings& settings) {
 
     // Remappable keys ("custom" profile), written with every save so the
     // section documents itself: change a value, restart Tinta
+    file << "frontmatterTable=" << settings.frontmatter.table << "\n";
     file << "frontmatterShown=" << settings.frontmatter.shown << "\n";
     file << "frontmatterOther=" << settings.frontmatter.showOther << "\n";
     for (const auto& rule : settings.frontmatter.rules)
@@ -437,6 +438,8 @@ Settings loadSettings() {
 
         if (key == "frontmatterShown") {
             settings.frontmatter.shown = value == "1";
+        } else if (key == "frontmatterTable") {
+            settings.frontmatter.table = value == "1";
         } else if (key == "frontmatterOther") {
             settings.frontmatter.showOther = value == "1";
         } else if (key == "frontmatterRule") {

@@ -56,6 +56,9 @@ enum SettingsAction {
 float tocPanelX(const App& app, float panelWidth);
 // Heading index under a point in the floating Contents card, or -1 -
 // clicks hit-test their own coordinates (#114 pattern)
+bool tocGroupAt(const App& app, size_t index);
+bool tocToggleAt(App& app, int index, float x);
+void tocSetAll(App& app, bool collapse);
 int tocItemIndexAt(App& app, float x, float y);
 // The row viewport and indentation are shared with wheel handling and tests.
 D2D1_RECT_F tocListRect(const App& app);

@@ -2,7 +2,7 @@
 #include "app.h"
 
 enum FrontmatterAction {
-    FM_HIDDEN=3000, FM_SHOWN, FM_OTHER,
+    FM_HIDDEN=3000, FM_SHOWN, FM_OTHER, FM_TABLE,
     FM_PICK=7000, FM_LIMIT_DOWN=7100, FM_LIMIT_UP,
     FM_ROW=10000 // row * 8 + drag, show, left, right, label, format
 };
