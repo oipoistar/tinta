@@ -60,7 +60,7 @@ if(MSVC)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 
-# MD4C markdown parser: fetched, then built here from a copy with one rule
+# MD4C markdown parser: fetched, then built here from a copy with two rules
 # changed (below). Its own CMakeLists is left out: no CMakeLists in the
 # subdirectory named means fetched and not added.
 include(FetchContent)
@@ -87,15 +87,22 @@ endif()
 string(REPLACE "${MD4C_CLOSER}"
     "if(tmp < line->end  &&  !ISUNICODEWHITESPACE(tmp)  &&  !ISUNICODEPUNCT(tmp)  &&  (ISDIGIT(tmp)  ||  off == line->beg  ||  ISUNICODEWHITESPACEBEFORE(off)))"
     MD4C_SOURCE "${MD4C_SOURCE}")
-# Optional punctuation-adjacent emphasis (#360). Extend the existing
-# delimiter analysis without rewriting input or changing source offsets.
+# Optional CJK-aware emphasis (#360). Keep md4c's normal pairing and
+# whitespace rules. Only ambiguous asterisk runs need the extra check.
+set(MD4C_MARKS "static int\nmd_collect_marks(")
 set(MD4C_EMPH_CLOSE "if(left_level > 0  &&  left_level >= right_level)")
+string(FIND "${MD4C_SOURCE}" "${MD4C_MARKS}" MD4C_MARKS_AT)
 string(FIND "${MD4C_SOURCE}" "${MD4C_EMPH_CLOSE}" MD4C_EMPH_AT)
-if(MD4C_EMPH_AT EQUAL -1)
-    message(FATAL_ERROR "md4c emphasis closing rule changed")
+if(MD4C_MARKS_AT EQUAL -1 OR MD4C_EMPH_AT EQUAL -1)
+    message(FATAL_ERROR "md4c emphasis delimiter analysis changed")
 endif()
-string(REPLACE "${MD4C_EMPH_CLOSE}"
-    "if((left_level > 0 && left_level >= right_level) || (left_level == 1 && right_level == 2 && ch == _T('*') && (ctx->parser.flags & MD_FLAG_TINTA_RELAXED_EMPHASIS)))"
+string(REPLACE "${MD4C_MARKS}" "#include \"md4c_emphasis.h\"\n\n${MD4C_MARKS}"
+    MD4C_SOURCE "${MD4C_SOURCE}")
+set(MD4C_EMPH_EXTRA [=[if((ctx->parser.flags & MD_FLAG_TINTA_RELAXED_EMPHASIS) &&
+                       ch == _T('*') && left_level && right_level && left_level != right_level &&
+                       tinta_relax_stars(ctx, line->beg, off, tmp, line->end, left_level == 1))
+                        left_level = right_level = 2;]=])
+string(REPLACE "${MD4C_EMPH_CLOSE}" "${MD4C_EMPH_EXTRA}\n                    ${MD4C_EMPH_CLOSE}"
     MD4C_SOURCE "${MD4C_SOURCE}")
 set(MD4C_COPY "${CMAKE_CURRENT_BINARY_DIR}/md4c-tinta/md4c.c")
 set(MD4C_WRITTEN "")
@@ -108,7 +115,7 @@ endif()
 # entity.c is md4c's HTML5 table of named character references (&emsp;
 # &copy; &rarr; ...), which markdown.cpp decodes with (#352)
 add_library(md4c STATIC "${MD4C_COPY}" "${md4c_SOURCE_DIR}/src/entity.c")
-target_include_directories(md4c PUBLIC "${md4c_SOURCE_DIR}/src")
+target_include_directories(md4c PRIVATE src PUBLIC "${md4c_SOURCE_DIR}/src")
 target_compile_definitions(md4c PRIVATE MD4C_USE_UTF8 PUBLIC MD_FLAG_TINTA_RELAXED_EMPHASIS=0x10000)
 # The warning level md4c builds itself at, plus aggressive Release inlining
 target_compile_options(md4c PRIVATE

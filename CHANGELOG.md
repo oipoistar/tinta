@@ -5,7 +5,7 @@
 ### Added
 - In reading view, use the mouse Back and Forward buttons or Alt+Left and Alt+Right after following a link within the same document. Suggested by @suhail-enosis ([discussion #338](https://github.com/oipoistar/tinta/discussions/338))
 - Turn off **Check for updates** in Settings → General to stop GitHub checks and clear the update notice. Microsoft Store installations keep using Store updates. Suggested by @triplem-adamknight ([discussion #353](https://github.com/oipoistar/tinta/discussions/353))
-- Turn on **Relaxed emphasis** in Settings → Appearance to read bold and italic text followed immediately by another word, as in `**说明（重要）**正文`. Suggested by @megayu (#360)
+- With Chinese, Japanese or Korean menus or text, Settings → Appearance offers **Relaxed emphasis**. Turn it on to read bold and italic next to punctuation, as in `これは**「重要」**です` and `**说明（重要）**正文`. Suggested by @megayu (#360)
 - Choose **Table** in Settings → Frontmatter to see all YAML properties with bold keys, wrapping values and multiline text. Suggested by @megayu (#362)
 - Collapse heading groups in Contents or expand and collapse the whole outline without folding the page. Suggested by @megayu (#363)
 

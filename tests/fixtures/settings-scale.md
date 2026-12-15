@@ -21,10 +21,12 @@ shade, its edge and its cards can be judged against real content.
 | Page       | Groups                                 | Rows |
 |------------|----------------------------------------|-----:|
 | General    | Interface, Files and tabs, config files |   10 |
-| Appearance | Reading, Theme, Window                  |   11 |
+| Appearance | Reading, Theme, Window                  | 10–11 |
 | Editor     | Editing, External tools                 |    9 |
 
-Turn on **Relaxed emphasis** in Appearance. In **Note:**continued the stars should disappear immediately.
+With English menus this page has ten Appearance rows. Choose Chinese, Japanese
+or Korean, or open [the mixed example](relaxed-emphasis.md), for the eleventh
+row, **Relaxed emphasis**.
 
 On a standalone install, **Check for updates** sits under **Exit with Esc**.
 Switch it off and reopen this file. It should stay off. The Microsoft Store

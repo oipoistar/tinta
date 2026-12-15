@@ -774,22 +774,24 @@ void settingsRow(App& app) {
             const D2D1_RECT_F* breaks = hitOf(app, SET_TOGGLE_STRICT_BREAKS);
             const D2D1_RECT_F* relaxed = hitOf(app, SET_TOGGLE_RELAXED_EMPHASIS);
             const D2D1_RECT_F* folding = hitOf(app, SET_FOLD_ON);
-            check(toggle && rules && breaks && relaxed && folding, where + ": the row's toggle is on the page");
-            if (!toggle || !rules || !breaks || !relaxed || !folding) continue;
+            const bool cjk = std::string(lang) == "zh" || std::string(lang) == "ja" || std::string(lang) == "ko";
+            check((relaxed != nullptr) == cjk, where + ": emphasis follows interface language on this page");
+            check(toggle && rules && breaks && folding, where + ": the row's toggle is on the page");
+            if (!toggle || !rules || !breaks || !folding) continue;
             const App::SettingsRowBox* row = rowOf(app, *toggle);
             const App::SettingsRowBox* above = rowOf(app, *rules);
             const App::SettingsRowBox* below = rowOf(app, *breaks);
-            const auto* emphasis = rowOf(app, *relaxed);
+            const auto* emphasis = relaxed ? rowOf(app, *relaxed) : nullptr;
             const App::SettingsRowBox* lastRow = rowOf(app, *folding);
-            check(row && above && below && emphasis && lastRow, where + ": each control is in a row");
-            if (!row || !above || !below || !emphasis || !lastRow) continue;
+            check(row && above && below && (!relaxed || emphasis) && lastRow, where + ": each control is in a row");
+            if (!row || !above || !below || (relaxed && !emphasis) || !lastRow) continue;
             check(row->group == above->group && row->group == below->group &&
-                      row->group == emphasis->group && row->group == lastRow->group,
+                      (!emphasis || row->group == emphasis->group) && row->group == lastRow->group,
                   where + ": in the reading group");
             check(uiframe::about(above->row.bottom, row->row.top) && uiframe::about(row->row.bottom, below->row.top) &&
-                      uiframe::about(below->row.bottom, emphasis->row.top) &&
-                      uiframe::about(emphasis->row.bottom, lastRow->row.top),
-                  where + ": Heading separators, Wrap code, Strict line breaks, Relaxed emphasis, Fold sections in order");
+                      uiframe::about(below->row.bottom, (emphasis ? emphasis : lastRow)->row.top) &&
+                      (!emphasis || uiframe::about(emphasis->row.bottom, lastRow->row.top)),
+                  where + ": reading rows stay adjacent with or without Relaxed emphasis");
             check(inside(row->row, panel) && inside(*toggle, row->row) && uiframe::overlap(*toggle, row->control),
                   where + ": inside the dialog, the toggle in the row's control");
             check(uiframe::about(uiframe::width(*toggle), uiframe::width(*rules)) &&

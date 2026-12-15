@@ -288,11 +288,18 @@ settings to change in your existing file.
 | Whether an extra `Esc` quits | General → Exit with Esc | `escapeToExit=0` keeps the reader open |
 | Automatic update checks outside the Microsoft Store | General → Check for updates | `checkUpdates=0` turns them off |
 | Routine messages | Appearance → Show notifications | `showNotifications=0` mutes confirmations. Update alerts still appear when checks are on |
-| Emphasis next to punctuation | Appearance → Relaxed emphasis | `relaxedEmphasis=1` allows `**Note:**text` and `*说明：*正文`. Off by default |
+| Emphasis next to punctuation | Appearance → Relaxed emphasis | Show bold and italic in `これは**「重要」**です`, `*说明：*正文` and `**Note:**text`. Off by default |
 | YAML above the document | Frontmatter → Hidden, Strip or Table | `frontmatterShown=1` with `frontmatterTable=1` shows all fields in a table |
 | How single newlines appear in prose | Appearance → Strict line breaks | `strictLineBreaks=0` shows each newline, including in HTML and Word |
 | Whether long code lines wrap | Appearance → Wrap long lines in code blocks | `wrapCode=0` keeps one row per line |
 | Whether sections start folded | Appearance → Fold sections | `foldSections=1` and `foldOnOpen=1` |
+
+**Relaxed emphasis** appears when the interface uses Chinese, Japanese or Korean, or
+when the current document contains those scripts or fullwidth punctuation. Tinta also
+checks unsaved text. The choice applies to all documents, even when the switch is
+hidden. You can always set `relaxedEmphasis=1` in `settings.ini`, or use `0` to
+restore CommonMark. Only asterisks change. Underscores and code keep their usual
+meaning.
 
 Use `browserFocusPath=1` to select the path box as soon as the folder
 browser opens. Then `B`, paste and `Enter` take you straight to a folder.

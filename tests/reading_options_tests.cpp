@@ -136,10 +136,26 @@ void checkEmphasis() {
         check(relaxed.success && occurrences(relaxed.root, ElementType::Strong) == (stars >= 2) &&
               occurrences(relaxed.root, ElementType::Emphasis) == (stars != 2), example);
     }
-    for (const char* sample : {"`**Note:**code`", "__Note:__text", "**end **text", "\\*no:*text"}) {
+    // Opening and closing boundaries, CJK next to ASCII, supplementary
+    // characters and variation selectors. Use UTF-8 bytes for the invisible
+    // U+E0100, U+FE00, U+FE0E and (negative case) emoji U+FE0F selectors.
+    for (const char* sample : {"これは**「重要」**です", "文**(ABC)**文", "a**（word）**b",
+                               "한**(예)**글", "가**(a)**", "𰻞**(word)**", "葛\xF3\xA0\x84\x80**(base)**文",
+                               "大塚\xEF\xB8\x80**(word)**", "〽\xEF\xB8\x8E**(mark)**文", "文**[link](local.md)**文"}) {
+        parser.setRelaxedEmphasis(false);
+        check(!occurrences(parser.parse(sample).root, ElementType::Strong), "default stays strict");
+        parser.setRelaxedEmphasis(true);
+        check(occurrences(parser.parse(sample).root, ElementType::Strong) == 1, sample);
+    }
+    check(occurrences(parser.parse("語*「引用」*語").root, ElementType::Emphasis) == 1, "CJK italic");
+    check(occurrences(parser.parse("*(*foo*)*").root, ElementType::Emphasis) == 2,
+          "nested stars next to an opening bracket keep their original partners");
+    for (const char* sample : {"`**Note:**code`", "__Note:__text", "**end **text", "\\*no:*text",
+                               "*$*alpha.", "*(*foo)", "**(**foo)", "a**“x”**b", "語__「強調」__語",
+                               "a**😀。**b", "語** 強調**語", "a**（word） **b", "〽\xEF\xB8\x8F**(emoji)**b"}) {
         auto result = parser.parse(sample);
         check(result.success && !occurrences(result.root, ElementType::Strong) &&
-              !occurrences(result.root, ElementType::Emphasis), "code, underscores, whitespace and escapes");
+              !occurrences(result.root, ElementType::Emphasis), sample);
     }
     check(occurrences(parser.parse("Intro[^a]\n\n[^a]: **Note:**continued").root, ElementType::Strong) == 1,
           "footnotes use the same emphasis option");
@@ -361,6 +377,27 @@ int runReadingOptionsTests(const char* fixture) {
     }
     check(bytes(file) == bytes(fixture), "the source is unchanged");
     checkReaderOptions(app, fs::path(fixture).parent_path() / "reader-options-360-365.md");
+    app.parser.setRelaxedEmphasis(true);
+    app.tocAnimation = 0;
+    const auto mixed = fs::path(fixture).parent_path() / "relaxed-emphasis.md";
+    fs::copy_file(mixed, "mixed.md", fs::copy_options::overwrite_existing);
+    check(openDocumentInViewer(app, fs::absolute("mixed.md").wstring()), "opens CJK fixture");
+    for (int theme : {0, 5}) {
+        applyTheme(app, theme);
+        for (int width : {1000, 360}) {
+            app.width = width;
+            app.layoutDirty = true;
+            layoutDocument(app);
+            auto stem = "cjk-" + std::to_string(theme) + "-" + std::to_string(width);
+            check(saveFramePreview(app, stem + ".png"), "mixed CJK preview");
+        }
+    }
+    check(exportHtmlFile(app, L"mixed.html"), "exports mixed emphasis");
+    const auto page = bytes("mixed.html");
+    check(page.find("これは<strong>「重要」</strong>です") != page.npos &&
+          page.find("語<em>「引用」</em>語") != page.npos &&
+          page.find("**「コード」**") != page.npos, "CJK emphasis, italic and verbatim code");
+    check(bytes("mixed.md") == bytes(mixed), "CJK source unchanged");
     checkReadOnlySheet(app, work);
     DestroyWindow(app.hwnd);
     app.hwnd = nullptr;

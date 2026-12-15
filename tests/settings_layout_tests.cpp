@@ -272,6 +272,8 @@ int runSettingsLayoutTests(const char* fixture) {
     int trimmedWide = 0, trimmedNarrow = 0;
     for (const char* language : languages) {
         check(pickLanguage(app, language), std::string("the dropdown picks ") + language);
+        const std::string id = language;
+        const bool cjk = id == "zh" || id == "ja" || id == "ko";
         for (const char* key : {"settings.updates", "settings.updates.hint", "settings.relaxed_emphasis",
                                 "settings.relaxed_emphasis.hint", "fm.table", "fm.table_hint",
                                 "toc.expand_all", "toc.collapse_all"})
@@ -284,7 +286,13 @@ int runSettingsLayoutTests(const char* fixture) {
                     const std::string name = std::string(language) + " page " + std::to_string(section) + " at " +
                                              std::to_string(w) + (theme ? " dark" : " light");
                     check(!draw(app).pixels.empty(), name + ": the dialog draws");
-                    structure(app, name, pages[section], true);
+                    auto rows = pages[section];
+                    if (section == 1) {
+                        if (!cjk) --rows[0];
+                        check((hitOf(app, SET_TOGGLE_RELAXED_EMPHASIS) != nullptr) == cjk,
+                              name + ": only CJK interfaces show the switch over English text");
+                    }
+                    structure(app, name, rows, true);
                     if (section == 0) {
                         auto* toggle = hitOf(app, SET_TOGGLE_UPDATES);
                         check(toggle && app.settingsRows.size() > 3 && inside(*toggle, app.settingsRows[3].row),
@@ -328,6 +336,36 @@ int runSettingsLayoutTests(const char* fixture) {
     }
     check(pickLanguage(app, "en"), "back to English");
     applyTheme(app, 0);
+
+    // The active text can also expose the switch with English menus. A
+    // change in the unsaved editor buffer must invalidate the cached result.
+    {
+        auto visible = [&] {
+            open(app, 1, 1050, 1000);
+            draw(app);
+            return hitOf(app, SET_TOGGLE_RELAXED_EMPHASIS) != nullptr;
+        };
+        check(!visible(), "English text and interface have no relaxed emphasis row");
+        const auto mixed = fs::path(fixture).parent_path() / "relaxed-emphasis.md";
+        check(openDocumentInViewer(app, mixed.wstring()) && visible(), "a mixed document exposes the row");
+        check(openDocumentInViewer(app, fs::path(fixture).wstring()) && !visible(),
+              "a new document drops the old language result");
+        app.editMode = true;
+        for (const auto* sample : {L"\u4e2d", L"\u3042", L"\ud55c", L"\U000317DB", L"a\uff08b\uff09"}) {
+            app.editorText = sample;
+            ++app.editorTextRevision;
+            check(visible(), "Han, kana, Hangul, supplementary Han and fullwidth text show the switch");
+            app.editorText = L"English, \u00e9, \u042f, \U0001F600";
+            ++app.editorTextRevision;
+            check(!visible(), "Latin, Cyrillic and emoji alone keep the switch hidden");
+        }
+        app.editorText.clear();
+        ++app.editorTextRevision;
+        app.editMode = false;
+        check(!visible(), "leaving the editor returns to the reader text");
+        check(openDocumentInViewer(app, mixed.wstring()) && visible(), "returning to mixed text restores the row");
+        saveSettingsPreview(app, dir / "frames" / "en-mixed-appearance.png");
+    }
 
     // --- Hierarchy: name, description and group label are three levels ---
     {

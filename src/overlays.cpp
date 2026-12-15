@@ -6,6 +6,7 @@
 #include "utils.h"
 #include "d2d_init.h"
 #include "editor.h"
+#include "emphasis.h"
 #include "folding.h"
 #include "markdown.h"
 #include "pandoc.h"
@@ -2742,6 +2743,29 @@ float settingsDropdownWidth(const App& app) {
     return dpi(app, 152.0f + uiscale::sp8 + uiscale::controlBox);  // the box, a gap, the pencil
 }
 
+// The setting is global. Its visibility follows the current interface or
+// text, including unsaved edits. Never rescan a long file on every paint.
+bool showRelaxedEmphasis(App& app) {
+    const auto id = languageIdAt(app.currentLanguageIndex);
+    const auto lang = std::string_view(id).substr(0, id.find('-'));
+    if (lang == "zh" || lang == "ja" || lang == "ko") return true;
+    if (app.editMode) {
+        if (!app.settingsCjkEditor || app.settingsCjkRevision != app.editorTextRevision) {
+            app.settingsHasCjk = tinta_has_cjk_utf16(app.editorText.data(), app.editorText.size()) != 0;
+            app.settingsCjkRevision = app.editorTextRevision;
+            app.settingsCjkEditor = true;
+        }
+    } else {
+        if (!app.root) return false;
+        if (app.settingsCjkEditor || app.settingsCjkRoot.lock() != app.root) {
+            app.settingsHasCjk = tinta_has_cjk_utf8(app.sourceText.data(), app.sourceText.size()) != 0;
+            app.settingsCjkRoot = app.root;
+            app.settingsCjkEditor = false;
+        }
+    }
+    return app.settingsHasCjk;
+}
+
 // The pages: their groups' labels and rows, in the order they are drawn
 struct SettingsGroupSpec {
     const wchar_t* label;
@@ -2768,7 +2792,9 @@ std::vector<SettingsGroupSpec> settingsPage(App& app, int section) {
         const SettingsRowSpec themes{settingsChipsWidth(
             app, {tr(app, "settings.browse"), tr(app, "settings.edit"), tr(app, "settings.import"),
                   tr(app, "settings.new")})};
-        page.push_back({tr(app, "settings.group.reading"), {slider, slider, toggle, toggle, toggle, toggle, folding}});
+        page.push_back({tr(app, "settings.group.reading"), {slider, slider, toggle, toggle, toggle}});
+        if (showRelaxedEmphasis(app)) page.back().rows.push_back(toggle);
+        page.back().rows.push_back(folding);
         page.push_back({tr(app, "settings.group.theme"), {toggle, themes}});
         page.push_back({tr(app, "settings.group.window"), {side, toggle}});
     } else if (section == 2) {
@@ -3246,8 +3272,9 @@ void renderSettingsOverlay(App& app) {
         toggleRow("settings.wrap_code", "settings.wrap_code.hint", app.wrapCode, SET_TOGGLE_WRAPCODE);
         toggleRow("settings.strict_breaks", "settings.strict_breaks.hint",
                   app.strictLineBreaks, SET_TOGGLE_STRICT_BREAKS);
-        toggleRow("settings.relaxed_emphasis", "settings.relaxed_emphasis.hint",
-                  app.parser.relaxedEmphasis(), SET_TOGGLE_RELAXED_EMPHASIS);
+        if (showRelaxedEmphasis(app))
+            toggleRow("settings.relaxed_emphasis", "settings.relaxed_emphasis.hint",
+                      app.parser.relaxedEmphasis(), SET_TOGGLE_RELAXED_EMPHASIS);
         {
             // Folding sections (#316): Off, On (arrows beside headings), or
             // Folded (documents open with every section folded). Each
