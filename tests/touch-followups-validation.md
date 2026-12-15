@@ -1,5 +1,51 @@
 # Touch follow-ups from SHM-white (#295 to #303)
 
+## Integrating [#359](https://github.com/oipoistar/tinta/pull/359) with the frontmatter table
+
+The branch at `e5514f7` and master at `6fc6dbf` both added a scroll limit.
+The table preview also cleared the rectangle used for touch. The visible
+view now supplies its rectangle and limit to both the wheel and touch.
+Strip reorder grips stay available for dragging.
+
+- Open [the mixed reader fixture](fixtures/reader-options-360-365.md) at
+  460 × 550. In Settings → Frontmatter, swipe Table to the bottom and
+  back, switch to Strip and repeat, then return to Table. `reading_options`
+  checked both ends and the header hit area in Paper and Midnight.
+- All four temporary negative checks failed as intended. Removing the
+  preview rectangle lost the touch target. Clearing the preview limit
+  removed its scrolling range. Removing the touch range stopped swipes.
+  Skipping wheel clamping put the wheel and touch at different end stops.
+- Reviewed the gesture state transitions, cancellation, read-only sheet
+  guard, mouse fallback, selection handles and keyboard request. Inspected
+  reader frames at 650 and 1050 pixels in dark and light themes, the Live
+  selection, sheet connection dots and both frontmatter views. Hardware
+  touch, pen input and the visible Windows input pane remain unverified.
+- Used private portable copies of master and the integrated build. For the
+  reader fixture and [touch fixture](fixtures/touch-gestures-286.md), HTML,
+  Word document XML and all 13 print page PNGs matched byte for byte.
+  PDF signatures and unchanged source bytes were checked.
+- The eight focused checks passed. All 94 local suite tests passed with the
+  three clipboard-writing tests excluded.
+  [Windows integration run](https://github.com/oipoistar/tinta/actions/runs/49430664592) for the full suite including clipboard checks.
+
+### First frame
+
+Median milliseconds from 21 shuffled fresh launches per build and case
+on one Windows PC using `tools/benchmark_startup.py`. Layout hashes and
+text-run counts matched. The README case strips remote images.
+
+| Open | v4.2.1 | Master before #359 | With #359 |
+| --- | ---: | ---: | ---: |
+| Start page | 42.013 | 42.106 | 41.345 |
+| Small Markdown file | 41.329 | 40.623 | 40.109 |
+| README | 44.355 | 45.006 | 45.128 |
+| 4,000-row table | 75.321 | 74.606 | 73.003 |
+| Code fixture | 60.837 | 61.989 | 61.394 |
+
+The local x64 Release executable grew from 5,425,664 to 5,444,608 bytes
+relative to master. These runs measure startup with warm disk caches.
+They do not measure gesture latency or memory use.
+
 ## Selection handles and sheet gestures on 2026-12-14
 
 Based on upstream `757bc79`. Built `tinta` and `input_tests` for

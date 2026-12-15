@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- Drag either end of a text selection with a finger, pinch to zoom documents, images and sheets, and move, resize or connect cards by touch. By @SHM-white (#359)
 - In reading view, use the mouse Back and Forward buttons or Alt+Left and Alt+Right after following a link within the same document. Suggested by @suhail-enosis ([discussion #338](https://github.com/oipoistar/tinta/discussions/338))
 - Turn off **Check for updates** in Settings → General to stop GitHub checks and clear the update notice. Microsoft Store installations keep using Store updates. Suggested by @triplem-adamknight ([discussion #353](https://github.com/oipoistar/tinta/discussions/353))
 - Bold and italic now work next to Chinese, Japanese and Korean text and punctuation without extra spaces, as in `これは**「重要」**です` and `**说明（重要）**正文`. Suggested by @megayu (#360)
