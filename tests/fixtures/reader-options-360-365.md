@@ -28,6 +28,9 @@ reference: abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefg
 
 - Open [the tips](#tips).
 - Compare the document and its Contents panel.
+- In a short window, open **Settings → Frontmatter**. Swipe the Table preview
+  to the last field and back. Switch to Strip and repeat on the list of rules.
+  Return to Table and check that the wheel reaches the same last field.
 
 #### Nested
 

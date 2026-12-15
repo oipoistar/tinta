@@ -253,23 +253,23 @@ void renderFrontmatterSettings(App& app,const D2D1_RECT_F& area) {
     y+=66*s;
     if (app.frontmatter.shown && app.frontmatter.table) {
         app.frontmatterRows.clear();
-        app.frontmatterListRect = {};
         text(app,tr(app,"fm.preview"),{x,y,x+w,y+20*s},11*s,muted,true);
         const D2D1_RECT_F preview{x,y+24*s,x+w,area.bottom-8*s};
+        app.frontmatterListRect = preview;
         fill(app,preview,card,5*s);
         app.renderTarget->PushAxisAlignedClip(preview,D2D1_ANTIALIAS_MODE_ALIASED);
         float top = preview.top + 10*s - app.frontmatterScroll;
         float end = layoutFrontmatterStrip(app,previewProperties(app),x+12*s,top,w-24*s,s,true);
         app.renderTarget->PopAxisAlignedClip();
         const float visible = preview.bottom - preview.top;
-        app.frontmatterPreviewMax = std::max(0.f, end - top - visible);
-        if (app.frontmatterScroll > app.frontmatterPreviewMax) {
-            app.frontmatterScroll = app.frontmatterPreviewMax;
+        app.frontmatterScrollMax = std::max(0.f, end - top - visible);
+        if (app.frontmatterScroll > app.frontmatterScrollMax) {
+            app.frontmatterScroll = app.frontmatterScrollMax;
             InvalidateRect(app.hwnd, nullptr, FALSE);
         }
-        if (app.frontmatterPreviewMax > 0) {
-            float thumb = std::max(15*s, visible*visible/(visible + app.frontmatterPreviewMax));
-            float ty = preview.top + app.frontmatterScroll / app.frontmatterPreviewMax * (visible-thumb);
+        if (app.frontmatterScrollMax > 0) {
+            float thumb = std::max(15*s, visible*visible/(visible + app.frontmatterScrollMax));
+            float ty = preview.top + app.frontmatterScroll / app.frontmatterScrollMax * (visible-thumb);
             fill(app,{x+w-3*s,ty,x+w,ty+thumb},color(normal,.22f),s);
         }
         return;
@@ -288,7 +288,8 @@ void renderFrontmatterSettings(App& app,const D2D1_RECT_F& area) {
     text(app,tr(app,"fm.format"),{formatX,y,x+w,y+headerH},11*s,muted,true);
     app.frontmatterListRect={x,y+headerH,x+w,listBottom};
     float visible=listBottom-y-headerH;
-    app.frontmatterScroll=std::clamp(app.frontmatterScroll,0.f,std::max(0.f,rowH*(float)app.frontmatter.rules.size()-visible));
+    app.frontmatterScrollMax=std::max(0.f,rowH*(float)app.frontmatter.rules.size()-visible);
+    app.frontmatterScroll=std::clamp(app.frontmatterScroll,0.f,app.frontmatterScrollMax);
     app.frontmatterRows.assign(app.frontmatter.rules.size(),{});
     app.renderTarget->PushAxisAlignedClip(app.frontmatterListRect,D2D1_ANTIALIAS_MODE_ALIASED);
     for(size_t i=0;i<app.frontmatter.rules.size();++i) {
@@ -430,8 +431,9 @@ bool frontmatterMouseUp(App& app,float x,float y) {
 }
 void frontmatterScroll(App& app,float delta) {
     if(app.settingsSection!=3)return;
-    app.frontmatterMenu=-1;app.frontmatterScroll=std::max(0.f,app.frontmatterScroll-delta*app.frontmatterUiScale*65);
-    if (app.frontmatter.table) app.frontmatterScroll = std::min(app.frontmatterScroll, app.frontmatterPreviewMax);
+    app.frontmatterMenu = -1;
+    app.frontmatterScroll = std::clamp(app.frontmatterScroll - delta * app.frontmatterUiScale * 65,
+                                       0.f, app.frontmatterScrollMax);
     InvalidateRect(app.hwnd,nullptr,FALSE);
 }
 void renderFrontmatterOverflow(App& app) {

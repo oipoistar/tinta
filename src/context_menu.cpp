@@ -141,6 +141,7 @@ int nextContextMenuItem(const App& app, int current, int direction) {
 }
 
 void closeContextMenu(App& app) {
+    app.touch.compactMenu = false;
     app.showContextMenu = false;
     app.contextMenuAnimation = 0;
     app.hoveredContextMenuItem = -1;
@@ -158,6 +159,7 @@ bool updateContextMenuHover(App& app, float x, float y, bool mouseMoved) {
 }
 
 void openContextMenu(App& app, float x, float y, bool application) {
+    app.touch.compactMenu = false;
     app.applicationMenu = application;
     app.contextMenuX = std::max(0.0f, std::min(x, app.width - contextMenuWidth(app)));
     app.contextMenuY = std::max(chromeTopHeight(app),

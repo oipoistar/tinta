@@ -557,17 +557,21 @@ static void commitFolderBrowserNaming(App& app) {
 // Ctrl+wheel zoom. The scroll anchor scales immediately, but text format
 // recreation (~47 COM objects) + full relayout is applied on the leading
 // tick and then coalesced via TIMER_ZOOM_APPLY while the wheel keeps spinning.
-static void applyZoomDelta(App& app, float delta) {
-    float oldZoom = app.zoomFactor;
-    app.zoomFactor = std::max(0.5f, std::min(3.0f, app.zoomFactor + delta * 0.1f));
-    float zoomRatio = app.zoomFactor / oldZoom;
-    app.scrollY *= zoomRatio;
-    app.targetScrollY *= zoomRatio;
+void setDocumentZoom(App& app, float zoom) {
+    app.zoomFactor = std::clamp(zoom, 0.5f, 3.0f);
     if (!app.zoomApplyPending) {
         updateTextFormats(app);
         app.zoomApplyPending = true;
         SetTimer(app.hwnd, TIMER_ZOOM_APPLY, 80, nullptr);
     }
+}
+
+static void applyZoomDelta(App& app, float delta) {
+    const float oldZoom = app.zoomFactor;
+    setDocumentZoom(app, oldZoom + delta * 0.1f);
+    const float zoomRatio = app.zoomFactor / oldZoom;
+    app.scrollY *= zoomRatio;
+    app.targetScrollY *= zoomRatio;
 }
 
 // --- Theme editor helpers ---
@@ -2311,7 +2315,7 @@ static void toggleApplicationMenu(App& app, HWND hwnd, bool keyboard = false) {
     InvalidateRect(hwnd, nullptr, FALSE);
 }
 
-void handleMouseDown(App& app, HWND hwnd, WPARAM, LPARAM lParam) {
+void handleMouseDown(App& app, HWND hwnd, WPARAM, LPARAM lParam, bool touchTap) {
     // A fresh press is a new gesture, even if a cancelled drag released elsewhere.
     app.swallowNextMouseUp = false;
     // Preview controls act on release. No hidden tab may take the press (#355).
@@ -2365,7 +2369,14 @@ void handleMouseDown(App& app, HWND hwnd, WPARAM, LPARAM lParam) {
     if (app.showContextMenu) {
         int clickX = GET_X_LPARAM(lParam);
         int clickY = GET_Y_LPARAM(lParam);
-        int item = contextMenuItemAt(app, (float)clickX, (float)clickY);
+        int item = app.touch.compactMenu ? touchMenuActionAt(app, float(clickX), float(clickY))
+                                         : contextMenuItemAt(app, float(clickX), float(clickY));
+        if (item == TOUCH_MORE) {
+            app.touch.compactMenu = false;
+            app.swallowNextMouseUp = true;
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return;
+        }
         closeContextMenu(app);
         app.swallowNextMouseUp = true;
         if (item >= 0 && contextMenuItemEnabled(app, item)) {
@@ -2536,8 +2547,12 @@ void handleMouseDown(App& app, HWND hwnd, WPARAM, LPARAM lParam) {
     // The search bar's results button and the results panel (#246)
     if (searchPanelMouseDown(app, hwnd, static_cast<float>(GET_X_LPARAM(lParam)),
                              static_cast<float>(GET_Y_LPARAM(lParam)))) return;
+    // Search fields retain Windows' mouse promotion. Read its device source
+    // before focus/capture changes; mouse, pen and unknown input stay unchanged.
+    INPUT_MESSAGE_SOURCE source{};
+    const bool fromTouch = GetCurrentInputMessageSource(&source) && source.deviceType == IMDT_TOUCH;
     if (searchInputMouseDown(app, hwnd, static_cast<float>(GET_X_LPARAM(lParam)),
-                             static_cast<float>(GET_Y_LPARAM(lParam)))) return;
+                             static_cast<float>(GET_Y_LPARAM(lParam)), fromTouch)) return;
 
     if (sidePanelResizeBegin(app, hwnd, static_cast<float>(GET_X_LPARAM(lParam)),
                             static_cast<float>(GET_Y_LPARAM(lParam)))) return;
@@ -2567,13 +2582,13 @@ void handleMouseDown(App& app, HWND hwnd, WPARAM, LPARAM lParam) {
         // Everything left of the preview edge — pane and seam — belongs
         // to the editor handler (the seam is the split handle)
         if ((float)x < documentViewportX(app)) {
-            handleEditorMouseDown(app, hwnd, x, y);
+            handleEditorMouseDown(app, hwnd, x, y, touchTap);
             return;
         }
         // The rail's export flyout hangs over the page: its rows come first
         if (app.editCtxOpen && editorLiveOn(app) && editCtxMouseDown(app, hwnd, x, y)) return;
         // Live: a press on the page puts the caret there
-        if (liveMouseDown(app, hwnd, x, y)) return;
+        if (liveMouseDown(app, hwnd, x, y, touchTap)) return;
         // Quick-note empty state: the Open button in the preview pane
         if (quickNoteEmptyStateActive(app) && app.editorShowPreview &&
             (float)x >= app.quickNoteButtonRect.left &&
@@ -2620,6 +2635,10 @@ void handleMouseDown(App& app, HWND hwnd, WPARAM, LPARAM lParam) {
             app.hoveredTable = oldHover;
             if (tableEditMouseDown(app, hwnd, docX, docY)) {
                 app.swallowNextMouseUp = true;
+                if (touchTap && app.tableEditActive) {
+                    editorPositionImeWindow(app, hwnd);
+                    requestTouchKeyboard(hwnd);
+                }
                 return;
             }
             if (app.tableEditActive) {

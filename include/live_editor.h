@@ -20,7 +20,7 @@ float livePageHeight(const App& app);
 bool liveKeyDown(App& app, HWND hwnd, WPARAM key, bool& consumed);
 bool liveAltArrow(App& app, HWND hwnd, WPARAM key);
 void liveCharInput(App& app, HWND hwnd, wchar_t ch);
-bool liveMouseDown(App& app, HWND hwnd, int x, int y);
+bool liveMouseDown(App& app, HWND hwnd, int x, int y, bool touchTap = false);
 bool liveMouseMove(App& app, HWND hwnd, int x, int y);
 bool liveMouseUp(App& app, HWND hwnd, int x, int y);
 // The mouse went elsewhere mid-drag (WM_CAPTURECHANGED, WM_CANCELMODE)
@@ -32,6 +32,8 @@ bool liveDragging(const App& app);
 // (liveMouseMove) until it lifts (liveMouseUp). False off the page and on
 // the format bar or a popup, which take the hold as a press
 bool liveTouchHold(App& app, HWND hwnd, int x, int y);
+void liveMoveTouchHandle(App& app, size_t fixed, int x, int y);
+bool liveCaretClientPointAt(App& app, size_t at, bool trailing, D2D1_POINT_2F& top, float& height);
 // The menu on the page (live_text.h): a right-click opens it at the click,
 // with the caret moved there unless the click is in the selection; the
 // menu key and Shift+F10 open it under the caret

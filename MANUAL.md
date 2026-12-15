@@ -74,9 +74,19 @@ Click the mouse wheel to start scrolling and move the pointer away from
 the mark to go faster. Move sideways on wide pages. A key, click or wheel
 turn stops scrolling. You can also hold the wheel down and drag.
 
-On a touchscreen, flick to scroll, double-tap to select a word or hold and
-drag to extend a selection. Lift your finger to open the menu. Use **Exit
-editing** in the application menu when you have no keyboard.
+On a touchscreen, flick to scroll and touch the page to stop it. Pinch to
+zoom a document, an open image or a [sheet](docs/sheets.md). In Source,
+swipe sideways to read long lines with word wrap off.
+
+Double-tap a word to select it, or hold and slide to select whole words.
+Drag either round handle to adjust the selection one character at a time.
+Hold a handle near the edge to keep scrolling. Lift after a hold or a
+handle drag to see the selection actions. Where available, **…** opens
+the full menu.
+
+Tap a text field in Source, Live, Find or Replace to request the Windows
+touch keyboard. Use **Exit editing** in the application menu to return
+to the reader without a keyboard.
 
 ## Edit and review
 

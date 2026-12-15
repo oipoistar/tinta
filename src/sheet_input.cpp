@@ -16,6 +16,7 @@
 #include "network_path.h"
 #include "signals.h"
 #include "tabs.h"
+#include "touch.h"
 #include "utils.h"
 
 #include <commdlg.h>
@@ -290,6 +291,7 @@ void startEdit(App& app, SheetDoc& doc, SheetDoc::Edit what, const std::string& 
     app.cursorBlinkOn = true;
     ensureTimer(app);
     invalidate(app);
+    if (app.touch.active && app.touch.target == TouchTarget::Sheet) requestTouchKeyboard(app.hwnd);
 }
 
 void commitEdit(App& app, SheetDoc& doc, bool stay) {
@@ -2364,10 +2366,11 @@ bool inMenuBox(const SheetDoc& doc, float x, float y) {
 }
 
 // The connection dot under the pointer: a side of a card the pointer is over or near
-bool dotAt(App& app, SheetDoc& doc, float x, float y, std::string& node, Side& side) {
-    float r = 9.0f * app.contentScale;
+bool dotAt(App& app, SheetDoc& doc, float x, float y, std::string& node, Side& side, bool touch = false) {
+    if (touch && scale(app, doc) <= 0.25f) return false;
+    float r = dpi(app, touch ? 17.0f : 9.0f);
     std::vector<std::string> candidates = doc.selected;
-    if (!doc.hoverNode.empty()) candidates.push_back(doc.hoverNode);
+    if (!touch && !doc.hoverNode.empty()) candidates.push_back(doc.hoverNode);
     for (const std::string& id : candidates) {
         int i = nodeIndex(doc.model, id);
         if (i < 0 || doc.model.nodes[i].type == NodeType::Group) continue;
@@ -2385,8 +2388,9 @@ bool dotAt(App& app, SheetDoc& doc, float x, float y, std::string& node, Side& s
 }
 
 // Resize edges of a selected card under the pointer: 1 left, 2 top, 4 right, 8 bottom
-int resizeEdgesAt(App& app, SheetDoc& doc, float x, float y, std::string& node) {
-    float tol = 6.0f * app.contentScale;
+int resizeEdgesAt(App& app, SheetDoc& doc, float x, float y, std::string& node, bool touch = false) {
+    if (touch && scale(app, doc) <= 0.15f) return 0;
+    float tol = dpi(app, touch ? 11.0f : 6.0f);
     for (const std::string& id : doc.selected) {
         int i = nodeIndex(doc.model, id);
         if (i < 0) continue;
@@ -2590,6 +2594,86 @@ void beginMove(App& app, SheetDoc& doc) {
 
 }  // namespace
 
+bool sheetTouchControlAt(App& app, POINT pt) {
+    SheetDoc* doc = activeSheet(app);
+    if (!doc) return false;
+    auto hit = [&](const D2D1_RECT_F& r) {
+        return pt.x >= r.left && pt.x < r.right && pt.y >= r.top && pt.y < r.bottom;
+    };
+    if (uiHitAt(*doc, float(pt.x), float(pt.y)) || hit(doc->minimapRect) || doc->presenting ||
+        (!doc->peekId.empty() && hit(doc->peekRect))) return true;
+    for (const auto& badge : doc->foldHits) if (hit(badge.first)) return true;
+    return doc->editing == SheetDoc::Edit::Card && live::hitAt(doc->edit, float(pt.x), float(pt.y)) >= 0;
+}
+
+// Wait for actual motion before arming an edit. A finger can scroll over
+// unselected cards. Tap to select then drag, or hold and drag in one go.
+// Use the sheet's regular move/up and cancellation paths, without a mouse
+// capture or a synthetic click (which could open a card or toggle a task).
+bool sheetBeginTouchDrag(App& app, POINT from, bool held) {
+    SheetDoc* current = activeSheet(app);
+    if (!current || app.readOnly || current->readOnly || current->presenting) return false;
+    SheetDoc& doc = *current;
+    using Gesture = SheetDoc::Gesture;
+    const float x = float(from.x), y = float(from.y);
+    const auto p = toSheet(app, doc, x, y);
+    const int ui = uiHitAt(doc, x, y);
+    Gesture gesture = Gesture::None;
+    std::string node;
+    Side side = Side::None;
+    if (ui >= ACT_TRAY_ROW && ui < ACT_TRAY_ROW + 100 && ui - ACT_TRAY_ROW < int(doc.trayRows.size())) {
+        doc.trayDragFile = doc.trayRows[ui - ACT_TRAY_ROW].second;
+        gesture = Gesture::TrayDrag;
+    } else if (!ui && doc.minimapScale > 0 && x >= doc.minimapRect.left && x < doc.minimapRect.right &&
+               y >= doc.minimapRect.top && y < doc.minimapRect.bottom) {
+        gesture = Gesture::Minimap;
+    } else if (sheetTouchControlAt(app, from) || doc.editing != SheetDoc::Edit::None) {
+        return false;
+    } else if (dotAt(app, doc, x, y, node, side, true)) {
+        doc.connectSide = side;
+        doc.connectTarget.clear();
+        gesture = Gesture::Connect;
+    } else if (const int edges = resizeEdgesAt(app, doc, x, y, node, true)) {
+        beginStep(doc);
+        doc.resizeEdges = edges;
+        doc.resizeStart = boxOf(doc.model.nodes[nodeIndex(doc.model, node)]);
+        gesture = Gesture::Resize;
+    } else {
+        const int at = nodeAt(doc, p.x, p.y);
+        if (at >= 0) {
+            const Node& n = doc.model.nodes[at];
+            if (n.type != NodeType::Group) node = n.id;
+            else {
+                const Box label = groupLabelBox(app, doc, n);
+                if (p.x >= label.left && p.x <= label.right && p.y >= label.top && p.y <= label.bottom)
+                    node = n.id;
+            }
+        }
+        if (node.empty()) {
+            if (!held) return false;
+            gesture = Gesture::Marquee;
+        } else {
+            if (!isSelected(doc, node)) {
+                if (!held) return false;
+                selectOnly(doc, node);
+            }
+            gesture = Gesture::Pending;
+        }
+    }
+    doc.flight.active = false;
+    doc.lastClickMs = 0;
+    doc.pressX = from.x;
+    doc.pressY = from.y;
+    doc.pressSX = doc.lastSX = p.x;
+    doc.pressSY = doc.lastSY = p.y;
+    doc.pressShift = doc.pressAlt = doc.pressCtrl = false;
+    doc.pressNode = node;
+    doc.gestureMoved = false;
+    doc.gesture = gesture;
+    doc.pressed = true;
+    return true;
+}
+
 void sheetSetCursor(App& app, int x, int y) {
     SheetDoc* doc = activeSheet(app);
     if (!doc) return;
@@ -2633,6 +2717,7 @@ bool sheetMouseDown(App& app, HWND hwnd, int x, int y) {
     SheetDoc* docPtr = activeSheet(app);
     if (!docPtr) return false;
     SheetDoc& doc = *docPtr;
+    doc.touchTools = app.touch.active;
     D2D1_RECT_F v = viewRect(app);
     if (x < v.left || y < v.top) return false;
     float fx = (float)x, fy = (float)y;
@@ -2778,6 +2863,7 @@ bool sheetMouseDown(App& app, HWND hwnd, int x, int y) {
             doc.gesture = SheetDoc::Gesture::EditSelect;
             live::updatePopup(app, doc.edit, editHost(app, doc));
             app.cursorBlinkOn = true;
+            if (app.touch.active && doc.edit.clickCount == 1) requestTouchKeyboard(hwnd);
             invalidate(app);
             return true;
         }
@@ -3110,6 +3196,16 @@ bool sheetMouseUp(App& app, HWND hwnd, int x, int y) {
             }
             break;
         case SheetDoc::Gesture::Connect: {
+            // Returning to the source cancels a touch connection. A short
+            // wobble near the dot must not write a new note to disk.
+            if (app.touch.phase == App::TouchGesture::SheetDrag && sheetTouchControlAt(app, {x, y})) {
+                doc.connectTarget.clear();
+                break;
+            }
+            if (app.touch.phase == App::TouchGesture::SheetDrag && doc.connectTarget.empty()) {
+                const int at = nodeAt(doc, doc.lastSX, doc.lastSY, false);
+                if (at >= 0 || std::hypot(fx - doc.pressX, fy - doc.pressY) < dpi(app, 32)) break;
+            }
             if (doc.gestureMoved) {
                 hintDone(HINT_CONNECT);
                 hintDone(HINT_SINGLE);
@@ -3150,6 +3246,10 @@ bool sheetMouseUp(App& app, HWND hwnd, int x, int y) {
                 // A click in a group's open ground picks the group
                 if (!doc.pressNode.empty() && !doc.pressShift) selectOnly(doc, doc.pressNode);
                 break;
+            }
+            if (app.touch.phase == App::TouchGesture::SheetDrag) {
+                doc.selected.clear();
+                doc.selectedEdge.clear();
             }
             Box m{std::min(doc.pressSX, doc.lastSX), std::min(doc.pressSY, doc.lastSY), std::max(doc.pressSX, doc.lastSX),
                   std::max(doc.pressSY, doc.lastSY)};
@@ -3366,6 +3466,10 @@ void sheetCaptureLost(App& app, HWND hwnd) {
     doc->gesture = SheetDoc::Gesture::None;
     doc->pressed = false;
     doc->middlePan = false;
+    doc->moveStart.clear();
+    doc->moveLanes.clear();
+    doc->connectTarget.clear();
+    doc->trayDragFile.clear();
     doc->guidesX.clear();
     doc->guidesY.clear();
     InvalidateRect(hwnd, nullptr, FALSE);

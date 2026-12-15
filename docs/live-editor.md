@@ -104,10 +104,10 @@ same way on a sheet and in its own tab.
   grows, by the mouse or with Shift, the line it started from keeps its
   Markdown and the lines it reaches stay as the page reads them, so no
   words move under it.
-- On a touchscreen a finger pans the page and a tap clicks. A finger held on
-  a word selects it, the selection grows by words as the finger slides, and
-  the menu (below) opens over them where it lifts. While the menu is up, a
-  finger works it as the mouse does.
+- On a touchscreen, swipe to pan or pinch to zoom. Double-tap a word to
+  select it, or hold and slide to select several words. Drag either round
+  handle to adjust the range. Lift after a hold or a handle drag for the
+  clipboard actions. Tap **…** for the full menu.
 - A click on a task box, on the page or in an open block, ticks or clears
   it without moving the caret.
 - **Ctrl+click** follows a link: a note opens in a tab, a heading scrolls

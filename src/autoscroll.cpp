@@ -65,6 +65,8 @@ bool autoScrollStart(App& app, HWND hwnd, POINT pt, double ms) {
     if (target != TouchTarget::Document && target != TouchTarget::Editor) return false;
     float maxX = 0, maxY = 0;
     touchScrollRange(app, target, list, maxX, maxY);
+    // Source horizontal panning belongs to touch; middle-click remains vertical.
+    if (target == TouchTarget::Editor) maxX = 0.0f;
     // Nowhere to go: the click is left to whatever else wants it
     if (maxX <= 0.0f && maxY <= 0.0f) return false;
     touchStopFling(app, hwnd);
@@ -142,7 +144,8 @@ bool autoScrollStep(App& app, HWND hwnd, double ms) {
     a.y = std::clamp(a.y + vy * static_cast<float>(dt), 0.0f, maxY);
     // Whole pixels on screen keep the text sharp; the fractions wait
     // here. An end is where it is, between two pixels or not
-    float toX = a.x >= maxX ? maxX : std::round(a.x), toY = a.y >= maxY ? maxY : std::round(a.y);
+    float toX = !a.across ? atX : (a.x >= maxX ? maxX : std::round(a.x));
+    float toY = a.y >= maxY ? maxY : std::round(a.y);
     touchScrollTo(app, a.target, PanelList::None, toX, toY);
     return true;
 }

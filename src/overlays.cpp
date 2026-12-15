@@ -15,6 +15,7 @@
 #include "signals.h"
 #include "i18n.h"
 #include "ui_paint.h"
+#include "touch.h"
 #include "ui_scale.h"
 
 // Prompt-chip helpers defined with the dialogs below; the floating panels
@@ -1538,9 +1539,13 @@ ChooserLayout chooserLayout(const App& app, float anim) {
 
 bool themeChooserWheel(App& app, float notches) {
     if (!app.showThemeChooser) return false;
+    themeChooserScrollTo(app, app.themeChooserScroll - notches * dpi(app, kChooserPitch));
+    return true;
+}
+
+void themeChooserScrollTo(App& app, float y) {
     const float before = app.themeChooserScroll;
-    app.themeChooserScroll = std::clamp(app.themeChooserScroll - notches * dpi(app, kChooserPitch), 0.0f,
-                                        std::max(0.0f, app.themeChooserScrollMax));
+    app.themeChooserScroll = std::clamp(y, 0.0f, std::max(0.0f, app.themeChooserScrollMax));
     if (app.themeChooserScroll != before) {
         // Another card is under the pointer now: the theme it was showing
         // goes, and the next move of the mouse shows the one that is there
@@ -1550,7 +1555,6 @@ bool themeChooserWheel(App& app, float notches) {
         }
         InvalidateRect(app.hwnd, nullptr, FALSE);
     }
-    return true;
 }
 
 void renderThemeChooser(App& app) {
@@ -2243,6 +2247,7 @@ void renderAppMenuButtonBackground(App& app) {
 }
 
 void renderContextMenu(App& app) {
+    if (renderTouchMenu(app)) return;
     if (app.contextMenuAnimation < 1.0f) {
         float prev = app.contextMenuAnimation;
         app.contextMenuAnimation = std::min(1.0f, app.contextMenuAnimation + 0.25f);
@@ -2850,15 +2855,18 @@ D2D1_RECT_F settingsCloseButtonRect(const App& app) {
 
 bool settingsWheel(App& app, float notches) {
     if (!app.showSettings || app.settingsSection == 3) return false;
+    settingsScrollTo(app, app.settingsScroll - notches * dpi(app, uiscale::rowTwoLine));
+    return true;
+}
+
+void settingsScrollTo(App& app, float y) {
     const float before = app.settingsScroll;
-    app.settingsScroll = std::clamp(app.settingsScroll - notches * dpi(app, uiscale::rowTwoLine), 0.0f,
-                                    std::max(0.0f, app.settingsScrollMax));
+    app.settingsScroll = std::clamp(y, 0.0f, std::max(0.0f, app.settingsScrollMax));
     if (app.settingsScroll != before) {
         app.settingsLangOpen = false;  // their boxes move away under them
         app.settingsKeysOpen = false;
         InvalidateRect(app.hwnd, nullptr, FALSE);
     }
-    return true;
 }
 
 void renderSettingsOverlay(App& app) {
@@ -4102,6 +4110,7 @@ void renderThemeEditor(App& app) {
     float rowH = dpi(app, 36.0f);
     float total = rowH * (app.themeEditorHeadingsOpen ? 15.0f : 9.0f);
     float maximum = std::max(0.0f, total - (clip.bottom - clip.top));
+    app.themeEditorColorScrollMax = maximum;
     app.themeEditorColorScroll = std::min(app.themeEditorColorScroll, maximum);
     float rowY = y - app.themeEditorColorScroll;
     size_t firstHit = app.themeEditorHits.size();
@@ -4287,6 +4296,7 @@ void renderThemeEditor(App& app) {
         float fontRowHeight = dpi(app, 26.0f);
         float maxScroll = std::max(0.0f,
             (float)rows * fontRowHeight - (list.bottom - list.top));
+        app.themeEditorFontScrollMax = maxScroll;
         if (app.themeEditorFontScroll < 0.0f) {
             // Opening the editor, its base arrows and Text / Headings / Code
             // centre the chosen face, here where the list's height is known

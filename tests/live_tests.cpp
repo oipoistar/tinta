@@ -71,6 +71,7 @@ void drawLive(App& app) {
     app.editRailHover = 0;  // no tooltip left from a click on the rail
     renderEditRail(app);
     // The menus over everything, as the window draws them last
+    renderTouchHandles(app);
     renderEditCtxMenu(app);
     renderLiveMenu(app);
 }
@@ -1272,6 +1273,17 @@ void heldFinger(App& app, const fs::path& doc) {
     // While the menu is up a finger works it as the mouse does
     check(touchTargetAt(app, p, list) == TouchTarget::None && !touchDown(app, app.hwnd, 91, p, ms += 500),
           "a finger on Live's menu goes to the mouse, not to the page under it");
+    const auto pair = touchSelectionHandles(app);
+    check(pair.start.visible && pair.end.visible, "Live shows two handles for the selected words");
+    if (pair.end.visible) {
+        const auto original = app.editorText;
+        POINT grip = pointOf(pair.end.center);
+        touchDown(app, app.hwnd, 93, grip, ms += 800);
+        touchUp(app, app.hwnd, 93, {grip.x + LONG(after.x - pair.end.x), grip.y}, ms += 80, false);
+        check(liveMenuOpen(app) && selected().size() > 11 && app.editorText == original,
+              "adjusting the Live selection keeps its text and menu");
+        frame(app, "frames/touch-selection.png");
+    }
     liveCloseMenu(app);
     // A hold cut short keeps its word without the menu, and no drag lingers
     pauseClicks();

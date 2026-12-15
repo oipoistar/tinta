@@ -23,6 +23,7 @@
 #include "search.h"
 #include "settings.h"
 #include "signals.h"
+#include "touch.h"
 #include "ui_paint.h"
 #include "utils.h"
 
@@ -1054,7 +1055,7 @@ void liveTypeCitation(App& app, HWND hwnd) {
 
 // --- The pointer -------------------------------------------------------------------
 
-bool liveMouseDown(App& app, HWND hwnd, int x, int y) {
+bool liveMouseDown(App& app, HWND hwnd, int x, int y, bool touchTap) {
     float vx = documentViewportX(app);
     if (!editorLiveOn(app) || (float)x < vx || (float)y < chromeTopHeight(app) || onQuickNoteButton(app, x, y)) return false;
     // The scrollbars at the page's edge drag as the reader's (#307)
@@ -1105,7 +1106,7 @@ bool liveMouseDown(App& app, HWND hwnd, int x, int y) {
     releaseSearchInput(app);
     size_t at = positionAtShown(app, L, gx, gy, 0);
     unsigned long long now = GetTickCount64();
-    bool again = now - L.e.lastClickMs < GetDoubleClickTime() && std::fabs(px - L.pressX) < dpi(app, 4.0f) &&
+    bool again = !touchTap && now - L.e.lastClickMs < GetDoubleClickTime() && std::fabs(px - L.pressX) < dpi(app, 4.0f) &&
                  std::fabs(py - L.pressY) < dpi(app, 4.0f);
     L.e.clickCount = again ? L.e.clickCount + 1 : 1;
     L.e.lastClickMs = now;
@@ -1116,6 +1117,10 @@ bool liveMouseDown(App& app, HWND hwnd, int x, int y) {
     L.dragging = true;
     SetCapture(hwnd);
     finish(app, hwnd, L);
+    if (touchTap && !shift && L.e.clickCount == 1) {
+        editorPositionImeWindow(app, hwnd);
+        requestTouchKeyboard(hwnd);
+    }
     return true;
 }
 
@@ -1195,6 +1200,17 @@ bool liveTouchHold(App& app, HWND hwnd, int x, int y) {
     L.dragging = true;
     finish(app, hwnd, L);
     return true;
+}
+
+void liveMoveTouchHandle(App& app, size_t fixed, int x, int y) {
+    LiveEditor& L = begin(app);
+    const size_t at = positionAtShown(app, L, x - documentViewportX(app) + app.scrollX, y + app.scrollY, 0);
+    if (at == fixed || fixed > L.e.text.size()) return;
+    L.e.anchor = fixed;
+    L.e.caret = at;
+    L.e.preferredX = -1;
+    finish(app, app.hwnd, L);
+    L.reveal = false;  // the moving finger owns scrolling
 }
 
 // --- The menu ---------------------------------------------------------------------
@@ -1288,9 +1304,14 @@ bool livePageGeometry(const App& app, float& top, float& bottom, float& shift) {
 }
 
 bool liveCaretClientPoint(App& app, D2D1_POINT_2F& top, float& height) {
+    return liveCaretClientPointAt(app, state(app).e.caret, false, top, height);
+}
+
+bool liveCaretClientPointAt(App& app, size_t at, bool trailing, D2D1_POINT_2F& top, float& height) {
     LiveEditor& L = state(app);
     float x = 0, y = 0, h = 0;
-    if (!L.placed || !editorLiveOn(app) || !live::caretPoint(L.layout, L.from, L.e.caret, x, y, h)) return false;
+    if (!L.placed || !editorLiveOn(app) || at > L.to ||
+        !live::caretPoint(L.layout, L.from, at, x, y, h, trailing)) return false;
     top = D2D1::Point2F(documentViewportX(app) + L.textX + x - app.scrollX, L.textY + y - app.scrollY);
     height = h;
     return true;

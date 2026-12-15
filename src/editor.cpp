@@ -21,6 +21,7 @@
 #include "input.h"
 #include "sidepanels.h"
 #include "source_style.h"
+#include "touch.h"
 
 #include "export.h"
 #include "sheet_ui.h"
@@ -609,8 +610,7 @@ static void editorMoveCursorVertical(App& app, bool down) {
 }
 
 // Screen-space origin of a caret at pos (the primary one or an extra)
-static bool editorCaretPointAt(App& app, size_t pos, bool upstream,
-                               D2D1_POINT_2F& point) {
+bool editorCaretPointAt(App& app, size_t pos, bool upstream, D2D1_POINT_2F& point) {
     if (!app.editMode || !app.editorTextFormat || app.editorLineStarts.empty() ||
         pos > app.editorText.size()) {
         return false;
@@ -3690,6 +3690,15 @@ void editorTouchSelection(App& app, int x, int y, bool begin) {
     InvalidateRect(app.hwnd, nullptr, FALSE);
 }
 
+void editorMoveTouchHandle(App& app, size_t fixed, int x, int y) {
+    const size_t at = editorPosFromClick(app, x, y);
+    if (at == fixed || fixed > app.editorText.size()) return;
+    app.editorSelStart = fixed;
+    app.editorSelEnd = app.editorCursorPos = at;
+    app.editorHasSelection = true;
+    app.editorDesiredCol = -1;
+}
+
 void editorPrepareContextMenuAt(App& app, int x, int y) {
     if (editorLiveOn(app)) return;  // Live placed its caret already
     focusSourceEditor(app);
@@ -4594,7 +4603,7 @@ static bool overEditorScrollbarH(const App& app, float x, float y) {
            x <= bar.trackStart + bar.trackLength;
 }
 
-void handleEditorMouseDown(App& app, HWND hwnd, int x, int y) {
+void handleEditorMouseDown(App& app, HWND hwnd, int x, int y, bool touchTap) {
     float editorWidth = editorPaneWidth(app);
 
     // The insert menu resolves its rows first (design t9)
@@ -4739,6 +4748,10 @@ void handleEditorMouseDown(App& app, HWND hwnd, int x, int y) {
 
     app.editorDesiredCol = -1;
     InvalidateRect(hwnd, nullptr, FALSE);
+    if (touchTap && !shift && app.clickCount == 1) {
+        editorPositionImeWindow(app, hwnd);
+        requestTouchKeyboard(hwnd);
+    }
 }
 
 void handleEditorMouseUp(App& app, HWND hwnd, int x, int y) {

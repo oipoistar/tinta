@@ -795,10 +795,13 @@ const Laid::Part* partAt(const Laid* laid, float& y) {
 }
 
 // Where a position of the layout's text is, from the layout's top
-bool pointOf(const Laid* laid, size_t at, float& x, float& y, DWRITE_HIT_TEST_METRICS& m) {
+bool pointOf(const Laid* laid, size_t at, float& x, float& y, DWRITE_HIT_TEST_METRICS& m,
+             bool trailing = false) {
     if (laid) at = std::min(at, laid->length);
+    if (trailing && at > 0) --at;
+    else trailing = false;
     const Laid::Part* part = partOf(laid, at);
-    if (!part || FAILED(part->layout->HitTestTextPosition((UINT32)(at - part->at), FALSE, &x, &y, &m))) return false;
+    if (!part || FAILED(part->layout->HitTestTextPosition((UINT32)(at - part->at), trailing, &x, &y, &m))) return false;
     y += part->top;
     m.top += part->top;
     return true;
@@ -806,10 +809,10 @@ bool pointOf(const Laid* laid, size_t at, float& x, float& y, DWRITE_HIT_TEST_ME
 
 }  // namespace
 
-bool caretPoint(const Laid* laid, size_t from, size_t at, float& x, float& y, float& height) {
+bool caretPoint(const Laid* laid, size_t from, size_t at, float& x, float& y, float& height, bool trailing) {
     if (!laid || at < from) return false;
     DWRITE_HIT_TEST_METRICS m{};
-    if (!pointOf(laid, at - from, x, y, m)) return false;
+    if (!pointOf(laid, at - from, x, y, m, trailing)) return false;
     height = m.height;
     return true;
 }
@@ -1298,8 +1301,9 @@ void drawFormatBar(App& app, LiveText& e, D2D1_POINT_2F top, float bottom, const
     float h = b + pad * 2;
     float x = std::clamp(top.x - w * 0.3f, bounds.left + dpi(app, 6.0f),
                          std::max(bounds.left + dpi(app, 6.0f), bounds.right - w - dpi(app, 6.0f)));
-    float y = top.y - h - dpi(app, 8.0f);
-    if (y < bounds.top + dpi(app, 6.0f)) y = bottom + dpi(app, 8.0f);
+    const float clearance = dpi(app, app.touch.handles == TouchTarget::None ? 8.0f : 26.0f);
+    float y = top.y - h - clearance;
+    if (y < bounds.top + dpi(app, 6.0f)) y = bottom + clearance;
     D2D1_RECT_F box = D2D1::RectF(x, y, x + w, y + h);
     paint::shadow(app, box, dpi(app, 8.0f), s.shadow, 1.3f);
     paint::fillRound(app, box, dpi(app, 8.0f), s.fill);

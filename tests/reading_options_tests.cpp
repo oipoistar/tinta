@@ -8,6 +8,7 @@
 #include "input.h"
 #include "settings_preview.h"
 #include "tabs.h"
+#include "touch.h"
 #include "ui_scale.h"
 #include "keystroke.h"
 #include "render.h"
@@ -252,6 +253,33 @@ void checkContents(App& app) {
     app.showToc = app.tocPinned = false;
 }
 
+// Both Frontmatter views scroll in the same Settings panel. Check the
+// painted area, gesture dispatch and end stops after changing views.
+void checkPropertyPan(App& app) {
+    const auto r = app.frontmatterListRect;
+    POINT start{LONG((r.left + r.right) / 2), LONG((r.top + r.bottom) / 2)};
+    PanelList list = PanelList::None;
+    check(r.right > r.left && r.bottom > r.top &&
+          touchTargetAt(app, start, list) == TouchTarget::Properties, "touch inside frontmatter");
+    check(touchTargetAt(app, {start.x, LONG(r.top) - 5}, list) != TouchTarget::Properties,
+          "the header does not scroll properties");
+    const auto limit = app.frontmatterScrollMax;
+    check(limit > 0 && app.frontmatterScroll == 0, "each short view starts at its own top");
+    for (int direction : {-1, 1}) {
+        const double ms = direction < 0 ? 1000 : 2000;
+        const POINT end{start.x, start.y + direction * (LONG(limit) + 100)};
+        check(touchDown(app, app.hwnd, 190, start, ms) &&
+              touchMove(app, app.hwnd, 190, end, ms + 100) &&
+              touchUp(app, app.hwnd, 190, end, ms + 400, false), "a frontmatter swipe is handled");
+        touchStopFling(app, app.hwnd);
+        check(app.frontmatterScroll == (direction < 0 ? limit : 0.f),
+              "touch stops at the last or first property");
+    }
+    frontmatterScroll(app, -100);
+    check(app.frontmatterScroll == limit, "wheel and touch reach the same last property");
+    frontmatterScroll(app, 100);
+}
+
 void checkReaderOptions(App& app, const fs::path& fixture) {
     checkEmphasis();
     const auto file = fs::current_path() / "reader.md";
@@ -273,11 +301,17 @@ void checkReaderOptions(App& app, const fs::path& fixture) {
             if (width == 460) {
                 app.height = 550;
                 check(saveSettingsPreview(app, stem + "-short.png"), "short table preview");
+                checkPropertyPan(app);
                 frontmatterScroll(app, -10);
-                check(app.frontmatterScroll > 0 && app.frontmatterScroll == app.frontmatterPreviewMax,
+                check(app.frontmatterScroll > 0 && app.frontmatterScroll == app.frontmatterScrollMax,
                       "long table preview scrolls to the last field");
                 check(saveSettingsPreview(app, stem + "-end.png"), "end of table preview");
-                frontmatterScroll(app, 10);
+                check(frontmatterAction(app, FM_SHOWN), "switch to the rules");
+                check(saveSettingsPreview(app, stem + "-rules.png"), "short strip rules");
+                checkPropertyPan(app);
+                check(frontmatterAction(app, FM_TABLE), "switch back to the preview");
+                check(saveSettingsPreview(app, stem + "-back.png"), "table restores its own bounds");
+                checkPropertyPan(app);
                 app.height = 1150;
             }
             app.showSettings = false;
