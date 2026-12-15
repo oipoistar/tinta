@@ -3,6 +3,9 @@
 Local Windows x64 Release checks against 757bc79. Outputs, temporary variant builds
 and portable settings live under the ignored `build/` directory.
 
+The checks below describe the original build. For the current behavior of
+#360 see [automatic CJK emphasis](cjk-emphasis-360-validation.md).
+
 ## What to try
 
 Open [the mixed fixture](fixtures/reader-options-360-365.md). It combines a

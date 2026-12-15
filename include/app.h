@@ -447,7 +447,6 @@ struct Settings {
     // Long lines in code blocks wrap at the block's edge (#324): off, the
     // block grows as wide as its longest line and the page scrolls sideways
     bool wrapCode = true;
-    bool relaxedEmphasis = false;  // opt-in punctuation and CJK emphasis (#360)
     bool strictLineBreaks = true;  // join soft breaks in prose (#351)
     bool escapeToExit = true;      // only the final Escape in reading view (#348)
     bool middleClickScroll = true;  // a middle click scrolls the view towards the pointer (#331)
@@ -1068,10 +1067,6 @@ struct App {
     bool showSettings = false;
     float settingsAnimation = 0.0f;
     int settingsSection = 0;  // 0 General, 1 Appearance, 2 Editor
-    // Check for CJK text lazily, once per reader document or editor revision.
-    std::weak_ptr<qmd::Element> settingsCjkRoot;
-    unsigned long long settingsCjkRevision = 0;
-    bool settingsCjkEditor = false, settingsHasCjk = false;
     std::vector<std::pair<D2D1_RECT_F, int>> settingsHits;
     // A page taller than the dialog's room scrolls in it (the wheel)
     float settingsScroll = 0.0f;

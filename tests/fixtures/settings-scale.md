@@ -21,12 +21,8 @@ shade, its edge and its cards can be judged against real content.
 | Page       | Groups                                 | Rows |
 |------------|----------------------------------------|-----:|
 | General    | Interface, Files and tabs, config files |   10 |
-| Appearance | Reading, Theme, Window                  | 10–11 |
+| Appearance | Reading, Theme, Window                  |   10 |
 | Editor     | Editing, External tools                 |    9 |
-
-With English menus this page has ten Appearance rows. Choose Chinese, Japanese
-or Korean, or open [the mixed example](relaxed-emphasis.md), for the eleventh
-row, **Relaxed emphasis**.
 
 On a standalone install, **Check for updates** sits under **Exit with Esc**.
 Switch it off and reopen this file. It should stay off. The Microsoft Store
@@ -44,7 +40,6 @@ build omits the switch, leaving nine rows in General.
 ; what the switches write
 [Settings]
 headingRules=1
-relaxedEmphasis=0
 showNotifications=1
 checkUpdates=0
 ```

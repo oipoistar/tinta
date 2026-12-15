@@ -101,7 +101,6 @@ void saveSettings(const Settings& settings) {
     file << "readingWidthPct=" << settings.readingWidthPct << "\n";
     file << "zenWidthPct=" << settings.zenWidthPct << "\n";
     file << "headingRules=" << (settings.headingRules ? 1 : 0) << "\n";
-    file << "relaxedEmphasis=" << settings.relaxedEmphasis << "\n";
     file << "strictLineBreaks=" << (settings.strictLineBreaks ? 1 : 0) << "\n";
     file << "escapeToExit=" << (settings.escapeToExit ? 1 : 0) << "\n";
     file << "searchNamesOnly=" << (settings.searchNamesOnly ? 1 : 0) << "\n";
@@ -482,8 +481,6 @@ Settings loadSettings() {
             if (parseIntPrefix(value, w) && w >= 30 && w <= 100) settings.zenWidthPct = w;
         } else if (key == "headingRules") {
             settings.headingRules = (value == "1");
-        } else if (key == "relaxedEmphasis") {
-            settings.relaxedEmphasis = (value == "1");
         } else if (key == "strictLineBreaks") {
             settings.strictLineBreaks = (value != "0");
         } else if (key == "escapeToExit") {

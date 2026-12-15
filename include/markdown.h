@@ -168,8 +168,6 @@ public:
     void setCitationFinder(CitationFinder finder) { m_citations = std::move(finder); }
 
     // Options
-    void setRelaxedEmphasis(bool enabled) { m_relaxedEmphasis = enabled; }
-    bool relaxedEmphasis() const { return m_relaxedEmphasis; }
     void setTabWidth(int width) { m_tabWidth = width; }
     void setPermissiveAutoLinks(bool enabled) { m_permissiveAutoLinks = enabled; }
     void setPermissiveUrls(bool enabled) { m_permissiveUrls = enabled; }
@@ -178,7 +176,6 @@ public:
     void setTaskLists(bool enabled) { m_taskLists = enabled; }
 
 private:
-    bool m_relaxedEmphasis = false;
     int m_tabWidth = 4;
     bool m_permissiveAutoLinks = true;
     bool m_permissiveUrls = true;

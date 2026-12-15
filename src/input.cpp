@@ -1013,24 +1013,6 @@ static void settingsAction(App& app, HWND hwnd, int action) {
         case SET_TOGGLE_ESCAPE_EXIT:
             app.escapeToExit = !app.escapeToExit;
             break;
-        case SET_TOGGLE_RELAXED_EMPHASIS: {
-            const bool enabled = !app.parser.relaxedEmphasis();
-            app.parser.setRelaxedEmphasis(enabled);
-            if (app.editMode) {
-                editorReparse(app, true);
-            } else if (app.root && !app.sourceText.empty() && !sheetActive(app)) {
-                auto result = parseDocument(app.parser, app.sourceText, app.currentFile);
-                if (result.success) {
-                    app.root = result.root;
-                    app.parseTimeUs = result.parseTimeUs;
-                    app.layoutDirty = true;
-                }
-            }
-            auto settings = loadSettings();
-            settings.relaxedEmphasis = enabled;
-            saveSettings(settings);
-            break;
-        }
         case SET_TOGGLE_STRICT_BREAKS:
             app.strictLineBreaks = !app.strictLineBreaks;
             app.layoutDirty = true;

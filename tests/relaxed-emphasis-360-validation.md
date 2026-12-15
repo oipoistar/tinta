@@ -1,5 +1,9 @@
 # Relaxed emphasis in Chinese, Japanese and Korean (#360)
 
+This is the record of the earlier opt-in implementation at `ee066c3`.
+The switch has since been removed. See [automatic CJK emphasis](cjk-emphasis-360-validation.md)
+for current behavior and validation.
+
 Windows x64 Release, comparing the local replacement with [0b4d658](https://github.com/oipoistar/tinta/commit/0b4d658c295bb0f1d211ecdc75c6e4f18a65b04d).
 All launches used portable copies under the ignored build directory with private settings.
 
@@ -7,7 +11,7 @@ All launches used portable copies under the ignored build directory with private
 
 1. Open [the English document](fixtures/settings-scale.md) with English menus.
    Appearance goes straight from Strict line breaks to Fold sections.
-2. Open [the mixed document](fixtures/relaxed-emphasis.md). Turn on Relaxed emphasis
+2. Open [the original mixed document](https://github.com/oipoistar/tinta/blob/ee066c3dd9237ebd111967273ecdae17b893af83/tests/fixtures/relaxed-emphasis.md). Turn on Relaxed emphasis
    between those two rows. Look at the Japanese quotes, Chinese parentheses,
    Korean suffixes, italic text and the table. The code fence keeps its stars.
 3. Return to the English document. The row disappears but the preference still

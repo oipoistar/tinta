@@ -87,7 +87,7 @@ endif()
 string(REPLACE "${MD4C_CLOSER}"
     "if(tmp < line->end  &&  !ISUNICODEWHITESPACE(tmp)  &&  !ISUNICODEPUNCT(tmp)  &&  (ISDIGIT(tmp)  ||  off == line->beg  ||  ISUNICODEWHITESPACEBEFORE(off)))"
     MD4C_SOURCE "${MD4C_SOURCE}")
-# Optional CJK-aware emphasis (#360). Keep md4c's normal pairing and
+# CJK-aware emphasis (#360). Keep md4c's normal pairing and
 # whitespace rules. Only ambiguous asterisk runs need the extra check.
 set(MD4C_MARKS "static int\nmd_collect_marks(")
 set(MD4C_EMPH_CLOSE "if(left_level > 0  &&  left_level >= right_level)")
@@ -98,9 +98,8 @@ if(MD4C_MARKS_AT EQUAL -1 OR MD4C_EMPH_AT EQUAL -1)
 endif()
 string(REPLACE "${MD4C_MARKS}" "#include \"md4c_emphasis.h\"\n\n${MD4C_MARKS}"
     MD4C_SOURCE "${MD4C_SOURCE}")
-set(MD4C_EMPH_EXTRA [=[if((ctx->parser.flags & MD_FLAG_TINTA_RELAXED_EMPHASIS) &&
-                       ch == _T('*') && left_level && right_level && left_level != right_level &&
-                       tinta_relax_stars(ctx, line->beg, off, tmp, line->end, left_level == 1))
+set(MD4C_EMPH_EXTRA [=[if(ch == _T('*') && left_level && right_level && left_level != right_level &&
+                       tinta_cjk_boundary(ctx, line->beg, off, tmp, line->end))
                         left_level = right_level = 2;]=])
 string(REPLACE "${MD4C_EMPH_CLOSE}" "${MD4C_EMPH_EXTRA}\n                    ${MD4C_EMPH_CLOSE}"
     MD4C_SOURCE "${MD4C_SOURCE}")
@@ -116,7 +115,7 @@ endif()
 # &copy; &rarr; ...), which markdown.cpp decodes with (#352)
 add_library(md4c STATIC "${MD4C_COPY}" "${md4c_SOURCE_DIR}/src/entity.c")
 target_include_directories(md4c PRIVATE src PUBLIC "${md4c_SOURCE_DIR}/src")
-target_compile_definitions(md4c PRIVATE MD4C_USE_UTF8 PUBLIC MD_FLAG_TINTA_RELAXED_EMPHASIS=0x10000)
+target_compile_definitions(md4c PRIVATE MD4C_USE_UTF8)
 # The warning level md4c builds itself at, plus aggressive Release inlining
 target_compile_options(md4c PRIVATE
     $<$<C_COMPILER_ID:MSVC>:/W3>
