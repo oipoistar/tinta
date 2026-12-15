@@ -55,21 +55,22 @@ jobs:
             - Portable: download `tinta.exe` below and run it (SmartScreen may ask: "More info", then "Run anyway")
             - Optionally run `tinta.exe /register` to register Markdown, Mermaid and PlantUML files
 
-            **Large tables open faster, long documents use less memory, and Contents lands on the heading you chose.**
+            **Adjust selections by touch, navigate long documents and read YAML properties in a table.**
 
             ### Added
-            - Find shortcuts, settings and examples in the new [Tinta manual](https://github.com/oipoistar/tinta/blob/v4.2.1/MANUAL.md).
+            - Drag either end of a text selection with a finger, pinch to zoom documents, images and sheets, and move, resize or connect cards by touch. By @SHM-white (#359)
+            - Follow links within a document and retrace your steps with the mouse Back and Forward buttons or Alt+Left and Alt+Right. Suggested by @suhail-enosis ([discussion #338](https://github.com/oipoistar/tinta/discussions/338))
+            - Collapse heading groups or expand the entire Contents outline without folding the page. Suggested by @megayu (#363)
+            - Choose **Table** in Settings → Frontmatter to see all YAML properties, including multiline values. Suggested by @megayu (#362)
+            - Control GitHub update checks separately from general notifications in Settings → General. Store installations keep using Store updates. Thanks to @triplem-adamknight ([discussion #353](https://github.com/oipoistar/tinta/discussions/353)) and @megayu (#364)
 
             ### Changed
-            - Large tables open faster. On one Windows PC, the first frame of a 4,000-row table appeared in 116 ms, down from 160 ms in v4.2.0 (median of 21 launches per build). [Table benchmarks](https://github.com/oipoistar/tinta/blob/v4.2.1/tests/reader-performance-validation.md)
-            - Long logs, lists, quotes and code blocks use less memory while opening. In a separate test on the same PC, the reader memory changes reduced peak memory for a 9,500-line log from 331 to 135 MiB (median of three launches per build). [Memory benchmarks](https://github.com/oipoistar/tinta/blob/v4.2.1/tests/reader-memory-validation.md)
-            - Scrolling through repeated text takes less work. Switching to a small note releases unused space from the previous document.
+            - Bold and italic work automatically next to Chinese, Japanese and Korean punctuation, as in `これは**「重要」**です`. Thanks to @megayu and @shinfd (#360)
+            - Swipe sideways on long, unwrapped Source lines. Tapping an editable field asks Windows to show the touch keyboard. By @SHM-white (#359)
 
             ### Fixed
-            - Click anywhere on the paper size and orientation buttons in Print / PDF, including the labels. Reported by @Ishmaeel (#355)
-            - After editing a search match, press Esc to close Find or Replace and keep typing where you left off. Requested by @a86022 (#356)
-            - Selecting a heading in Contents now jumps to the right place when the panel closes. Reported by @a86022 (#357)
-            - Nested Mermaid flowcharts keep group titles and link labels clear. Fit keeps the diagram visible in narrow windows, and dashed links print correctly on the first try. Reported by @ttttr885 (#358)
+            - Scroll the wheel over empty space in the tab bar to switch tabs. You can still drag the window there. Reported by @megayu (#361)
+            - The portable app appears as **Tinta** in Task Manager. Reported by @megayu (#365)
 
             ### What's included
             - Export as HTML, DOCX, or PDF, plus optional Pandoc formats
