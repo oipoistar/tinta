@@ -10,6 +10,7 @@
 #include <fstream>
 #include <limits>
 #include <thread>
+#include <string_view>
 
 namespace {
 constexpr size_t kNoTextRect = std::numeric_limits<size_t>::max();
@@ -229,7 +230,8 @@ void performSearch(App& app) {
     ensureLayoutComplete(app);
     // A folded section's text is not laid out: the sections holding the
     // query open first, so its matches show (#316)
-    unfoldSectionsMatching(app, toLower(app.searchQuery));
+    // Opening folded text would shift the selected page offsets.
+    if (!app.searchScope.enabled) unfoldSectionsMatching(app, toLower(app.searchQuery));
 
     // Use layout-built document text when available
     if (app.docText.empty()) {
@@ -241,7 +243,11 @@ void performSearch(App& app) {
     }
 
     std::wstring queryLower = toLower(app.searchQuery);
-    const std::wstring& textLower = app.docTextLower;
+    const auto& scope = app.searchScope;
+    const size_t start = scope.enabled ? scope.start : 0;
+    const size_t end = scope.enabled ? std::min(scope.end, app.docTextLower.size()) : app.docTextLower.size();
+    if (start >= end) return;
+    const std::wstring_view textLower(app.docTextLower.data() + start, end - start);
 
     // Estimate match count to avoid repeated vector reallocation
     app.searchMatches.reserve(64);
@@ -250,7 +256,7 @@ void performSearch(App& app) {
     while ((pos = textLower.find(queryLower, pos)) != std::wstring::npos) {
         App::SearchMatch match;
         match.textRectIndex = kNoTextRect;
-        match.startPos = pos;
+        match.startPos = start + pos;
         match.length = app.searchQuery.length();
         match.highlightRect = D2D1::RectF(0, 0, 0, 0);
         app.searchMatches.push_back(match);

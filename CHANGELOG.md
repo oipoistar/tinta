@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- Find and Replace start in the selected text. Clear Selection in the search bar to search the whole document. Suggested by @a86022 (#366)
+
+### Fixed
+- Restore support for older x64 processors without AVX, which could crash when opening a file since 4.1.4. Reported by @2mrowman (#367)
+- Moving the pointer while a link opens in the browser no longer selects text. Reported by @kierenj (#368)
+
 ## [v4.2.2] - 2026-12-15
 
 Adjust selections by touch, navigate long documents and read YAML properties in a table.

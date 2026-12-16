@@ -42,3 +42,10 @@ In the editor, press **Ctrl+F**, search for *lantern*, click inside the first
 match and type a letter. Press Esc and keep typing. The bar should close
 and both letters should be in the text. A second Esc should ask about
 unsaved edits. Repeat with Ctrl+H.
+
+## Replace in a selection (#366)
+
+Outside: mango. Select just the **mango MANGO** inside the stars.
+Outside: mango. Press Ctrl+H, find mango and replace all with pear.
+Only the two selected words should change. Repeat with Selection
+unchecked to include the rest of the document.

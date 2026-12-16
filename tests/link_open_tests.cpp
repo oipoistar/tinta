@@ -113,7 +113,17 @@ void clicks(App& app, const char* fixture, const fs::path& out) {
     std::ofstream(dir / "run.cmd", std::ios::binary) << "@echo off\n";
 
     std::vector<std::wstring> opened;
-    shellOpenHook() = [&](const std::wstring& what) { opened.push_back(what); };
+    shellOpenHook() = [&](const std::wstring& what) {
+        opened.push_back(what);
+        if (what != L"https://example.com/tinta") return;
+        // The shell can pump mouse messages before the browser appears (#368).
+        check(!app.selecting && !app.mouseDown && GetCapture() != app.hwnd,
+              "the click has ended before the shell starts");
+        const size_t focus = app.selFocus;
+        handleMouseMove(app, app.hwnd, MAKELPARAM(120, 5));
+        check(app.selFocus == focus && !app.hasSelection && !app.selAutoScrollVel,
+              "moving during launch cannot extend a selection");
+    };
     auto asks = [&](const std::wstring& target) {
         return app.createRefPending && app.createRefOpens && toWide(app.createRefPath) == target && opened.empty();
     };

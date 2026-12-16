@@ -81,8 +81,38 @@ void renderSearchOverlay(App& app) {
     app.brush->SetColor(barBorder);
     app.renderTarget->DrawRoundedRectangle(barRect, app.brush, 1.0f);
 
-    // Search icon (simple circle for magnifying glass look)
-    {
+    IDWriteTextFormat* searchTextFormat = app.searchTextFormat;
+    float textX = barX + dpi(app, 42.0f);
+    app.searchScopeButton = {};
+    if (app.searchScope.available() && searchTextFormat) {
+        // Use the magnifier's place, leaving room for the query even in Split.
+        const wchar_t* label = tr(app, "search.selection");
+        const float left = barX + dpi(app, 8);
+        const float width = std::min(measureText(app, label, searchTextFormat) + dpi(app, 34),
+                                     std::max(dpi(app, 26), barWidth - dpi(app, 116)));
+        const float cy = barY + dpi(app, 22);
+        const auto button = D2D1::RectF(left, cy - dpi(app, 15), left + width, cy + dpi(app, 15));
+        app.searchScopeButton = button;
+        const bool on = app.searchScope.enabled;
+        auto ink = on ? themeUiAccent(app.theme) : themeUiText(app.theme);
+        ink.a = (on ? 0.15f : 0.06f) * anim;
+        app.brush->SetColor(ink);
+        app.renderTarget->FillRoundedRectangle(D2D1::RoundedRect(button, dpi(app, 5), dpi(app, 5)), app.brush);
+        ink.a = (on ? 1.0f : 0.7f) * anim;
+        app.brush->SetColor(ink);
+        auto point = [&](float x, float y) { return D2D1::Point2F(left + dpi(app, x), cy + dpi(app, y)); };
+        app.renderTarget->DrawRectangle(D2D1::RectF(left + dpi(app, 7), cy - dpi(app, 6),
+            left + dpi(app, 19), cy + dpi(app, 6)), app.brush, dpi(app, 1));
+        if (on) {
+            app.renderTarget->DrawLine(point(9, 0), point(12, 3), app.brush, dpi(app, 1.6f));
+            app.renderTarget->DrawLine(point(12, 3), point(17, -3), app.brush, dpi(app, 1.6f));
+        }
+        if (width > dpi(app, 35))
+            app.renderTarget->DrawText(label, (UINT32)wcslen(label), searchTextFormat,
+                D2D1::RectF(left + dpi(app, 25), cy - dpi(app, 10), button.right - dpi(app, 3),
+                            cy + dpi(app, 10)), app.brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        textX = button.right + dpi(app, 9);
+    } else {
         D2D1_COLOR_F iconColor = themeUiText(app.theme);
         iconColor.a = 0.5f * anim;
         app.brush->SetColor(iconColor);
@@ -100,9 +130,7 @@ void renderSearchOverlay(App& app) {
     }
 
     // Search text
-    IDWriteTextFormat* searchTextFormat = app.searchTextFormat;
     if (searchTextFormat) {
-        float textX = barX + dpi(app, 42.0f);
         size_t matchCount = app.editMode ? app.editorSearchMatches.size() : app.searchMatches.size();
         std::wstring countText;
         if (app.showSearchPanel && app.searchNamesOnly && !app.searchQuery.empty()) {
@@ -236,7 +264,7 @@ void renderSearchOverlay(App& app) {
             app.brush, dpi(app, 2.0f));
 
         // Replace text (or placeholder), left of the buttons
-        float textX = barX + dpi(app, 42.0f);
+        textX = barX + dpi(app, 42.0f);
         float textRight = stacked ? barX+barWidth-dpi(app,14) : repX-dpi(app,12);
         renderSearchField(app, 1,
             D2D1::RectF(textX, rowY+dpi(app,12), textRight, rowY+dpi(app,32)),

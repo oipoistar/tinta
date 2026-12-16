@@ -45,6 +45,84 @@ void query(App& app, const std::wstring& text) {
     key(app, VK_BACK, 8);
     type(app, text);
 }
+void toggleScope(App& app) {
+    paint(app);
+    const auto button = app.searchScopeButton;
+    check(button.right > button.left && button.right < app.searchFields[0].textRect.left,
+          "Selection has its own target beside the query");
+    click(app, (button.left + button.right)/2, (button.top + button.bottom)/2);
+}
+
+void selectionSearch(App& app) {
+    const auto original = app.editorText;
+    const auto start = original.find(L"mango MANGO");
+    check(start != std::wstring::npos, "the selection fixture is present");
+    if (start == std::wstring::npos) return;
+    auto select = [&](size_t a, size_t b) {
+        closeSearchInput(app);
+        app.editorHasSelection = true;
+        app.editorSelStart = a;
+        app.editorSelEnd = app.editorCursorPos = b;
+        app.replaceText.clear();
+        key(app, 'F', 6, true);
+    };
+    select(start + 11, start);
+    type(app, L"mango");
+    check(app.editorSearchMatches.size() == 2 && app.editorSearchMatches[0].startPos == start,
+          "backward selection bounds both ends, case-insensitive, in absolute offsets");
+    key(app, VK_F3);
+    check(app.editorCursorPos == start + 6, "next match stays inside");
+    key(app, VK_F3);
+    check(app.editorCursorPos == start, "next wraps within the selection");
+    key(app, 'H', 8, true);
+    key(app, VK_TAB, 9);
+    type(app, L"pineapple");
+    key(app, VK_RETURN, 13);
+    check(app.editorSearchMatches.size() == 1 && app.editorSearchMatches[0].startPos == start + 10,
+          "the selection grows with a longer replacement");
+    key(app, 'A', 1, true);
+    type(app, L"x");
+    key(app, VK_RETURN, 10, true);
+    check(app.editorText == std::wstring(original).replace(start, 11, L"pineapple x"),
+          "Replace All preserves both sides after replacing one");
+    check(app.searchScope.enabled && app.searchScope.end == start + 11, "the range contracts too");
+    toggleScope(app);
+    check(!app.searchScope.enabled && app.editorSearchMatches.size() > 1 && app.replaceFieldActive,
+          "the whole document is one click away without losing Replace focus");
+    toggleScope(app);
+    check(app.searchScope.enabled && app.editorSearchMatches.empty(), "the original scope returns");
+
+    app.editorText = L"aaaaaa";
+    rebuildLineStarts(app);
+    select(1, 5);
+    type(app, L"aa");
+    check(app.editorSearchMatches.size() == 2 && app.editorSearchMatches.front().startPos == 1 &&
+          app.editorSearchMatches.back().startPos == 3, "a partial match to the left cannot consume a selected one");
+    key(app, 'H', 8, true);
+    key(app, VK_RETURN, 10, true);
+    key(app, VK_RETURN, 10, true);
+    check(app.editorText == L"aa" && app.editorSearchMatches.empty(), "an emptied range stays empty");
+
+    app.editorText = L"aa aa aa";
+    rebuildLineStarts(app);
+    select(3, 5);
+    type(app, L"aa");
+    key(app, 'H', 8, true);
+    app.editorText = L"aa";
+    rebuildLineStarts(app);
+    key(app, VK_RETURN, 10, true);
+    check(app.editorText == L"aa" && !app.showSearch, "stale offsets cannot widen Replace All after a reload");
+
+    app.editorText = original;
+    app.editorCursorPos = 0;
+    app.editorHasSelection = app.editorDirty = false;
+    app.undoStack.clear();
+    app.redoStack.clear();
+    rebuildLineStarts(app);
+    editorReparse(app);
+    ensureLayoutComplete(app);
+}
+
 void fieldEditing(App& app) {
     const auto source = app.editorText;
     key(app, 'H', 8, true);
@@ -302,6 +380,7 @@ void staleMatches(App& app) {
     app.editorSelEnd = app.editorCursorPos = 6;
     app.editorHasSelection = true;
     key(app, 'H', 8, true);
+    toggleScope(app);  // search outside the bold selection, as before #366
     query(app, L"ab");
     key(app, VK_TAB, 9);
     key(app, 'A', 1, true);  // over what the field held
@@ -368,6 +447,7 @@ int runSearchInputTests() {
     Settings settings; settings.keyProfile="windows"; applyKeymap(app,settings);
     enterEditMode(app); editorReparse(app); ensureLayoutComplete(app);
     check(app.tableCellRects.size()==6 && app.codeBlocks.size()==1, "mixed fixture lays out its table and code");
+    selectionSearch(app);
     fieldEditing(app); touchFields(app); focusTransfers(app); staleMatches(app);
     DestroyWindow(app.hwnd); app.hwnd=nullptr; state.reset(); CoUninitialize();
     OleUninitialize();

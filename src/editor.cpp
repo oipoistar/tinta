@@ -1440,11 +1440,23 @@ static void editorEnsureCursorVisible(App& app) {
 void performEditorSearch(App& app) {
     app.editorSearchMatches.clear();
     app.editorSearchCurrentIndex = 0;
+    // An edit outside Replace (including undo or a disk reload) invalidates
+    // the saved offsets. Never widen a pending Replace All to the whole file.
+    if (app.searchScope.available() && app.editorSearchRevision != app.editorTextRevision) {
+        if (app.searchScope.enabled) {
+            closeSearchInput(app);
+            return;
+        }
+        app.searchScope = {};
+    }
     app.editorSearchRevision = app.editorTextRevision;
 
     const std::wstring& text = app.editorText;
     const size_t length = app.searchQuery.size();
-    if (length == 0 || text.size() < length) return;
+    const auto& scope = app.searchScope;
+    const size_t start = scope.enabled ? scope.start : 0;
+    const size_t end = scope.enabled ? std::min(scope.end, text.size()) : text.size();
+    if (!length || start >= end || length > end - start) return;
 
     // Letters match in either case. The text is folded a unit at a time as
     // it is read, so a search does not copy the whole document first
@@ -1452,11 +1464,11 @@ void performEditorSearch(App& app) {
     const std::wstring query = toLower(app.searchQuery);
     const wchar_t* units = text.data();
     const wchar_t first = query[0];
-    const size_t last = text.size() - length;
+    const size_t last = end - length;
 
     app.editorSearchMatches.reserve(64);
 
-    for (size_t pos = 0; pos <= last;) {
+    for (size_t pos = start; pos <= last;) {
         if (fold[units[pos]] != first) {
             ++pos;
             continue;
@@ -1498,6 +1510,18 @@ void editorSearchRefresh(App& app) {
 
 static void scheduleReparse(App& app);  // defined below with the debounce
 
+static void finishReplacement(App& app, size_t oldSize) {
+    app.editorHasSelection = false;
+    rebuildLineStarts(app);
+    if (app.searchScope.enabled) {
+        // Every change was inside this range. Its suffix is untouched.
+        app.searchScope.end = app.editorText.size() - (oldSize - app.searchScope.end);
+        app.editorSearchRevision = app.editorTextRevision;
+    }
+    scheduleReparse(app);
+    performEditorSearch(app);
+}
+
 void editorReplaceCurrent(App& app, HWND hwnd) {
     if (!app.editMode || app.searchQuery.empty()) return;
     editorSearchRefresh(app);
@@ -1506,6 +1530,7 @@ void editorReplaceCurrent(App& app, HWND hwnd) {
     int idx = app.editorSearchCurrentIndex;
     if (idx < 0 || idx >= (int)app.editorSearchMatches.size()) idx = 0;
     const App::EditorSearchMatch m = app.editorSearchMatches[idx];
+    const size_t oldSize = app.editorText.size();
 
     std::wstring removed = app.editorText.substr(m.startPos, m.length);
     pushUndo(app, App::EditAction::Delete, m.startPos, removed,
@@ -1517,12 +1542,9 @@ void editorReplaceCurrent(App& app, HWND hwnd) {
                  m.startPos, m.startPos + app.replaceText.size());
     }
     app.editorCursorPos = m.startPos + app.replaceText.size();
-    app.editorHasSelection = false;
-    rebuildLineStarts(app);
-    scheduleReparse(app);
+    finishReplacement(app, oldSize);
 
     // Land on the next remaining match past the replacement
-    performEditorSearch(app);
     if (!app.editorSearchMatches.empty()) {
         app.editorSearchCurrentIndex = 0;
         for (size_t i = 0; i < app.editorSearchMatches.size(); i++) {
@@ -1543,6 +1565,7 @@ void editorReplaceAll(App& app, HWND hwnd) {
     if (app.editorSearchMatches.empty()) return;
     app.editorExtraCarets.clear();
 
+    const size_t oldSize = app.editorText.size();
     // Back to front so earlier offsets stay valid; each hunk is its own
     // undo entry, so Ctrl+Z walks the replacement back out
     for (int i = (int)app.editorSearchMatches.size() - 1; i >= 0; i--) {
@@ -1558,10 +1581,7 @@ void editorReplaceAll(App& app, HWND hwnd) {
         }
         app.editorCursorPos = m.startPos + app.replaceText.size();
     }
-    app.editorHasSelection = false;
-    rebuildLineStarts(app);
-    scheduleReparse(app);
-    performEditorSearch(app);
+    finishReplacement(app, oldSize);
     editorEnsureCursorVisible(app);
     InvalidateRect(hwnd, nullptr, FALSE);
 }
@@ -1575,6 +1595,7 @@ void scrollEditorToMatch(App& app) {
     const auto& match = app.editorSearchMatches[app.editorSearchCurrentIndex];
 
     // Move cursor to match position
+    if (app.searchScope.enabled) app.editorHasSelection = false;
     app.editorCursorPos = match.startPos;
     app.editorCaretUpstreamPos = std::wstring::npos;
     app.editorDesiredCol = -1;
@@ -1749,6 +1770,8 @@ static void enterEditModeWithContent(App& app, const std::string& content,
     app.tocAnimation = 0.0f;
     app.tocFilter.clear();
     app.showSearchPanel = false;  // the search results panel too (#246)
+    app.searchScope = {};  // rendered offsets cannot index the source
+    app.hasSelection = false;
     app.searchPanelRestoreToc = false;
     app.showFolderBrowser = false;
     app.folderBrowserAnimation = 0.0f;

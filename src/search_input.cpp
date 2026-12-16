@@ -1,6 +1,7 @@
 #include "search.h"
 #include "clipboard_keys.h"
 #include "search_panel.h"
+#include "signals.h"
 #include "editor.h"
 #include "input.h"
 #include "tableedit.h"
@@ -179,8 +180,52 @@ void focusSearchInput(App& app, bool replace) {
     resetCursorBlink(app);
     updateBlinkTimer(app);
 }
+// A page offset is not a Markdown offset. When Ctrl+H opens the editor
+// (or Find leaves a preview), transfer only an unambiguous literal span.
+static bool searchInSource(App& app, const App::SearchScope& scope) {
+    std::wstring selected;
+    if (scope.enabled && scope.start < scope.end && scope.end <= app.docText.size()) {
+        selected = app.docText.substr(scope.start, scope.end - scope.start);
+        if (app.docText.find(selected) != scope.start ||
+            app.docText.find(selected, scope.start + 1) != std::wstring::npos)
+            selected.clear();
+    }
+    if (app.editorReadingPreview) setEditorReadingPreview(app, false);
+    if (!app.editMode) enterEditMode(app);
+    if (!app.editMode) return false;
+    releaseSearchInput(app);  // recompute an open Find query against the source
+    app.hasSelection = false;
+    app.searchScope = {};
+    if (!scope.enabled) return true;
+    const size_t at = app.editorText.find(selected);
+    if (selected.empty() || at == std::wstring::npos ||
+        app.editorText.find(selected, at + 1) != std::wstring::npos) {
+        if (app.showSearch) closeSearchInput(app);
+        signalPushKey(app, SIG_INFO, SIGI_INFO, "search.select_in_editor");
+        return false;
+    }
+    app.searchScope = {at, at + selected.size(), true};
+    return true;
+}
+
 void openSearchInput(App& app, bool replace) {
-    if (app.editorReadingPreview) setEditorReadingPreview(app,false);
+    const bool page = !app.editMode || app.editorReadingPreview ||
+                      (editSplitPreview(app) && app.hasSelection && !app.searchActive);
+    if (!app.showSearch || !app.searchActive) {
+        app.searchScope = {};
+        if (!app.showSearchPanel && (page ? app.hasSelection : app.editorHasSelection)) {
+            const size_t a = page ? app.selAnchor : app.editorSelStart;
+            const size_t b = page ? app.selFocus : app.editorSelEnd;
+            if (a != b && std::max(a, b) <= (page ? app.docText.size() : app.editorText.size()))
+                app.searchScope = {std::min(a, b), std::max(a, b), true};
+        }
+    }
+    if (page && (app.editMode || replace)) {
+        const auto scope = app.searchScope;
+        if (!searchInSource(app, scope)) return;
+    }
+    if (app.editMode && app.searchScope.enabled && !app.searchActive)
+        app.editorSearchRevision = app.editorTextRevision;
     if (!app.showSearch) {
         app.searchAnimation = 0;
         app.searchQuery.clear();
@@ -261,6 +306,8 @@ void closeSearchInput(App& app) {
     }
     releaseSearchInput(app);
     app.showSearch = false;
+    app.searchScope = {};
+    app.searchScopeButton = {};
     closeSearchPanel(app);  // the results panel lives with the bar (#246)
     app.searchQuery.clear();
     app.searchFields[0] = {};
@@ -339,6 +386,15 @@ void searchInputChar(App& app, HWND hwnd, wchar_t ch) {
 bool searchInputMouseDown(App& app, HWND hwnd, float x, float y, bool fromTouch) {
     if (app.editMode) editorSearchRefresh(app);
     if (!app.showSearch) return false;
+    if (app.searchScope.available() && inside(x, y, app.searchScopeButton)) {
+        app.searchScope.enabled = !app.searchScope.enabled;
+        const bool active = app.searchActive;
+        focusSearchInput(app, app.replaceFieldActive);
+        if (active) changed(app, 0);
+        app.swallowNextMouseUp = true;
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return true;
+    }
     if (app.editMode && app.searchReplaceMode) {
         for (const auto& hit : app.searchReplaceHits) {
             if (hit.second < 3 || !inside(x, y, hit.first)) continue;

@@ -15,6 +15,7 @@ address ask first, with the target in full.
 | [Windows settings](ms-settings:display) | asks |
 | [A file on a server](//tinta-test-server.invalid/share/tool.exe) | asks, and is not looked for before |
 
+- Click **The web** and move the mouse while the browser opens. No text should be selected.
 - In the list too: [the report again](report.pdf), and **bold** beside it.
 - Esc or Cancel in the dialog opens nothing.
 

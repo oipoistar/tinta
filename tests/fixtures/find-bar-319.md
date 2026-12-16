@@ -44,3 +44,10 @@ int initial = 0;  // Initial
 
 A last paragraph of plain words to drag over: the quick brown fox jumps
 over the lazy dog, and the initial 初始 value closes the page.
+
+## Find in a selection (#366)
+
+Leave this plum outside. Select the three words inside **plum pear plum**.
+Press Ctrl+F and
+search for plum. Only these two matches should be marked. Clear
+Selection to include the next plum and the one in this paragraph.

@@ -481,6 +481,56 @@ void dragInReader(App& app) {
     closeBar(app);
 }
 
+void scopedFind(App& app) {
+    closeBar(app);
+    ensureLayoutComplete(app);
+    const size_t start = app.docText.find(L"plum pear plum");
+    check(start != std::wstring::npos, "the selected paragraph is rendered");
+    if (start == std::wstring::npos) return;
+    app.hasSelection = true;
+    app.selAnchor = start + 14;
+    app.selFocus = start;
+    openBar(app);
+    typeQuery(app, L"plum");
+    check(app.searchMatches.size() == 2 && app.searchMatches.front().startPos == start &&
+          app.searchMatches.back().startPos == start + 10, "Find uses only the selected reader text");
+    for (int width : {1050, 330}) {
+        app.width = width;
+        applyTheme(app, width == 330 ? 5 : 0);
+        const Frame image = barFrame(app);
+        save(app, image, (g_frames / ("selection-" + std::to_string(width) + ".png")).wstring());
+        const auto button = app.searchScopeButton;
+        check(button.left < button.right && button.right < app.searchFields[0].textRect.left &&
+              app.searchFields[0].textRect.right < searchResultsButtonRect(app).left,
+              "scope, query and results have separate targets");
+    }
+    app.width = 1050;
+    applyTheme(app, 0);
+    barFrame(app);
+    auto button = app.searchScopeButton;
+    auto click = at(D2D1::Point2F((button.left + button.right)/2, (button.top + button.bottom)/2));
+    handleMouseDown(app, app.hwnd, MK_LBUTTON, click);
+    handleMouseUp(app, app.hwnd, 0, click);
+    check(!app.searchScope.enabled && app.searchMatches.size() > 2, "one click restores reader results");
+    closeBar(app);
+    app.selAnchor = start;
+    app.selFocus = start + 4;
+    keystroke(app, 'H', {true, false});
+    check(app.editMode && !app.showSearch, "ambiguous reader text cannot start a global replacement");
+    exitEditMode(app);
+    ensureLayoutComplete(app);
+    app.hasSelection = true;
+    app.selAnchor = start;
+    app.selFocus = start + 14;
+    keystroke(app, 'H', {true, false});
+    typeQuery(app, L"plum");
+    check(app.searchReplaceMode && app.editorSearchMatches.size() == 2 &&
+          app.editorSearchMatches[0].startPos == app.editorText.find(L"plum pear plum"),
+          "Ctrl+H transfers a unique literal reader selection to Markdown offsets");
+    closeBar(app);
+    exitEditMode(app);
+}
+
 // --- The pointer over and beside the bar ------------------------------------
 
 HCURSOR cursorAt(App& app, D2D1_POINT_2F p) {
@@ -504,6 +554,16 @@ void pointers(App& app) {
     const D2D1_POINT_2F text = D2D1::Point2F(editorPaneWidth(app) * 0.4f, top + dpi(app, 190));
     const HCURSOR plain = cursorAt(app, text);
     check(plain == beam, "pointers: the source's text has the beam");
+    // The preceding drag can leave a selection. Check both versions of
+    // the left end of the bar explicitly.
+    app.editorSelStart = 0;
+    app.editorCursorPos = app.editorSelEnd = 4;
+    app.editorHasSelection = true;
+    keystroke(app, 'H', {true, false});
+    editorTop(app);
+    check(cursorAt(app, middle(app.searchScopeButton)) == hand, "pointers: hand over Selection");
+    closeBar(app);
+    app.editorHasSelection = false;
     keystroke(app, 'H', {true, false});
     typeQuery(app, L"\x521d\x59cb");
     editorTop(app);
@@ -578,6 +638,7 @@ int runFindBarTests(const char* fixture) {
 
     if (app.editMode) exitEditMode(app);
     dragInReader(app);
+    scopedFind(app);
 
     enterEditMode(app);
     app.editorShowPreview = false;

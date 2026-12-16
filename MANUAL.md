@@ -62,6 +62,12 @@ then press `Enter`. Use `Ctrl+click` on a file to open it in a new tab.
 Press `Ctrl+F` and type a phrase. Marks on the scrollbar show where it occurs.
 Press `F3` to continue the last search, even after closing the bar.
 
+Select text before pressing `Ctrl+F` or `Ctrl+H` to limit Find and Replace
+to that range. Clear **Selection** in the bar to include the whole document.
+Replace All changes every match in the chosen range, including spaces in
+Markdown headings. If Tinta cannot match a reading selection to a unique
+passage in the Markdown, select it in the editor and press `Ctrl+H` again.
+
 For a list of results, press `Ctrl+Shift+F` or click the list button in Find.
 The panel groups matches in this document by heading, then shows matches
 in other tabs and the current folder. Click a result to open the file at

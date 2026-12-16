@@ -1850,6 +1850,14 @@ struct App {
         D2D1_RECT_F textRect{}, hitRect{};
     };
     SearchField searchFields[2];
+    // The original half-open range stays independent of the current match.
+    // Even an emptied range must not silently become the whole file (#366).
+    struct SearchScope {
+        size_t start = 0, end = 0;
+        bool enabled = false;
+        bool available() const { return enabled || start < end; }
+    } searchScope;
+    D2D1_RECT_F searchScopeButton{};
     int searchSelectingField = -1;
     // The word the bar was closed with and the match it was on, for F3
     // with the bar closed (#335)

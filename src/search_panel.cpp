@@ -405,8 +405,11 @@ void openSearchPanel(App& app) {
     app.searchPanelScroll = 0.0f;
     app.searchPanelFollow = -1;
     // A name filter replaces any hits left over from Ctrl+F.
-    if (app.searchNamesOnly) performSearch(app);
-    else rescanOtherFiles(app);
+    // An explicit search across tabs and folders leaves the selection.
+    if (app.searchNamesOnly || app.searchScope.available()) {
+        app.searchScope = {};
+        performSearch(app);
+    } else rescanOtherFiles(app);
     InvalidateRect(app.hwnd, nullptr, FALSE);
 }
 

@@ -18,7 +18,9 @@ permissions:
 jobs:
   build:
     if: github.event_name == 'push'
-    runs-on: windows-latest
+    # The 14.52 release binary used AVX in ordinary x64 code (#367).
+    # Keep whole-program optimization on the tested VS 2022 toolchain.
+    runs-on: windows-2022
 
     steps:
       - name: Checkout code
@@ -27,13 +29,18 @@ jobs:
       # /MP compiles a target's files on all the runner's cores, and
       # --parallel builds the targets side by side
       - name: Configure CMake
-        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+        run: >
+          cmake -B build -G "Visual Studio 17 2022" -A x64 -DCMAKE_BUILD_TYPE=Release
+          -DTINTA_ARCH=SSE2 "-DCMAKE_EXE_LINKER_FLAGS_RELEASE=/INCREMENTAL:NO /MAP"
         env:
           CFLAGS: /MP
           CXXFLAGS: /MP
 
       - name: Build
         run: cmake --build build --config Release --parallel
+
+      - name: Check the x64 release executable for the AVX regression
+        run: python tests/check_release_cpu.py build
 
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure
