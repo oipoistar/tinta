@@ -13,6 +13,7 @@
 #include "utils.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -233,14 +234,11 @@ void installed(App& app, const fs::path& dir) {
     check(html.find("#1a2b3c") != std::string::npos && html.find("#aa0022") != std::string::npos,
           "the export carries the sheet");
     check(!themeReloadIfChanged(ink), "an unchanged sheet is left alone");
+    const auto loadedAt = fs::last_write_time(sheet);
     { std::ofstream(sheet, std::ios::binary) << "@import \"Paper\";\nbody { color: #445566; display: grid }\n"; }
-    FILETIME later{};
-    GetSystemTimeAsFileTime(&later);
-    HANDLE file = CreateFileW(sheet.c_str(), FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
-    if (file != INVALID_HANDLE_VALUE) {
-        SetFileTime(file, nullptr, nullptr, &later);
-        CloseHandle(file);
-    }
+    // Two saves can share one clock tick on a fast runner. Advance
+    // from the timestamp the theme loader observed on the first save.
+    fs::last_write_time(sheet, loadedAt + std::chrono::seconds(2));
     check(themeReloadIfChanged(ink), "a saved sheet is read again");
     applyTheme(app, ink);
     check(closeTo(app.theme.text, hexColor(0x445566)), "and its new colour applies");

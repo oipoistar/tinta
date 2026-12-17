@@ -370,3 +370,13 @@ Import were driven through their functions rather than by the mouse.
   edit values in place.
 - An arrow such as U+2197 in generated content takes the emoji font's
   shape where the theme's face lacks it, as elsewhere in Tinta.
+
+## 4.3 release check for saving a CSS theme
+
+[Run 50070210944](https://github.com/oipoistar/tinta/actions/runs/50070210944)
+failed the reload, new colour and diagnostic checks in the portable Ink.css
+test. Setting the second write to the original timestamp reproduced all
+three failures locally. The test now gives the second save a timestamp
+two seconds after the first. The unchanged-sheet check still runs before
+the save. All three consecutive Release runs of the inline_code_theme test
+passed. This affects the fixture only.
