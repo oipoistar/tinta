@@ -1,3 +1,4 @@
+#include "regex_search.h"
 #include "folding.h"
 
 #include "render.h"
@@ -79,7 +80,7 @@ float headingTargetY(App& app, size_t heading) {
 }
 
 bool unfoldSectionsMatching(App& app, const std::wstring& queryLower) {
-    if (queryLower.empty() || !app.root) return false;
+    if ((!app.searchRegex && queryLower.empty()) || !app.root) return false;
     bool opened = false;
     for (int depth = 0; depth < 6; ++depth) {
         const auto& blocks = app.root->children;
@@ -91,7 +92,7 @@ bool unfoldSectionsMatching(App& app, const std::wstring& queryLower) {
                 extractText(blocks[b], text);
                 text += L'\n';
             }
-            if (toLower(text).find(queryLower) != std::wstring::npos) {
+            if (app.searchRegex ? app.searchRegex->contains(text) : toLower(text).find(queryLower) != std::wstring::npos) {
                 open.push_back(app.headings[fold.heading].id);
             }
         }

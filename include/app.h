@@ -1842,6 +1842,10 @@ struct App {
     bool showSearch = false;
     float searchAnimation = 0.0f;
     std::wstring searchQuery;
+    bool searchRegexMode = false;
+    bool searchReplaceInvalid = false;
+    std::shared_ptr<const class SearchRegex> searchRegex;
+    D2D1_RECT_F searchRegexButton{};
     int searchCurrentIndex = 0;
     bool searchActive = false;
     struct SearchField {
@@ -1862,6 +1866,7 @@ struct App {
     // The word the bar was closed with and the match it was on, for F3
     // with the bar closed (#335)
     struct SearchMemory {
+        bool regex = false;
         std::wstring query;
         bool hasPos = false;
         size_t pos = 0;     // the match's start in the text searched

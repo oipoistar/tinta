@@ -96,15 +96,16 @@ To register the portable executable later, run the following from its folder.
 
 ## Building
 
-On Windows, install Visual Studio 2019 or later with the C++ desktop tools,
-Git and CMake 3.15 or later. Run these commands from the repository root.
+On Windows, install Visual Studio 2022 or later with the C++ desktop tools,
+Git and CMake 3.22 or later. Run these commands from the repository root.
 
 ```powershell
 cmake -S . -B build -A x64
 cmake --build build --config Release --target tinta
 ```
 
-CMake fetches [MD4C](https://github.com/mity/md4c) during configuration.
+CMake fetches [MD4C](https://github.com/mity/md4c), [RE2](https://github.com/google/re2) and
+[Abseil](https://github.com/abseil/abseil-cpp) during configuration.
 The executable is `build\Release\tinta.exe`.
 
 ## License

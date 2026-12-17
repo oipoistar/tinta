@@ -123,6 +123,9 @@ const Entry kEntries[] = {
 
     // ----- Search overlay -----
     { "search.placeholder",    L"Search...",                                L"\u641C\u7D22...",                                      L"\u691C\u7D22...", L"\uAC80\uC0C9..." },
+    { "search.regex", L"Regular expression", L"\u6b63\u5219\u8868\u8fbe\u5f0f", L"\u6b63\u898f\u8868\u73fe", L"\uc815\uaddc\uc2dd" },
+    { "search.invalid_regex", L"Invalid regex", L"\u6b63\u5219\u8868\u8fbe\u5f0f\u65e0\u6548", L"\u7121\u52b9\u306a\u6b63\u898f\u8868\u73fe", L"\uc798\ubabb\ub41c \uc815\uaddc\uc2dd" },
+    { "search.invalid_replace", L"Invalid replacement", L"\u66ff\u6362\u5185\u5bb9\u65e0\u6548", L"\u7121\u52b9\u306a\u7f6e\u63db", L"\uc798\ubabb\ub41c \ubc14\uafb8\uae30" },
     { "search.selection", L"Selection", L"\u9009\u533a\u5185", L"\u9078\u629e\u7bc4\u56f2", L"\uc120\ud0dd \uc601\uc5ed" },
     { "search.select_in_editor", L"Select the text in the editor to replace it.", L"\u8bf7\u5728\u7f16\u8f91\u5668\u4e2d\u9009\u62e9\u8981\u66ff\u6362\u7684\u6587\u672c\u3002", L"\u30a8\u30c7\u30a3\u30bf\u30fc\u3067\u7f6e\u63db\u3059\u308b\u30c6\u30ad\u30b9\u30c8\u3092\u9078\u629e\u3057\u3066\u304f\u3060\u3055\u3044\u3002", L"\ud3b8\uc9d1\uae30\uc5d0\uc11c \ubc14\uafc0 \ud14d\uc2a4\ud2b8\ub97c \uc120\ud0dd\ud558\uc138\uc694." },
     { "search.no_matches",     L"No matches",                               L"\u65E0\u5339\u914D",                                   L"\u4E00\u81F4\u3059\u308B\u7D50\u679C\u306A\u3057", L"\uAC80\uC0C9 \uACB0\uACFC \uC5C6\uC74C" },
@@ -1118,6 +1121,9 @@ const BuiltinTranslation kBuiltinTranslations[] = {
       L"Suchen...",
       L"Rechercher...",
       L"Cerca..." },
+    { "search.regex", L"Regul\u00e4rer Ausdruck", L"Expression r\u00e9guli\u00e8re", L"Espressione regolare" },
+    { "search.invalid_regex", L"Ung\u00fcltiger Regex", L"Expression invalide", L"Regex non valida" },
+    { "search.invalid_replace", L"Ung\u00fcltiger Ersatz", L"Remplacement invalide", L"Sostituzione non valida" },
     { "search.selection", L"Auswahl", L"S\u00e9lection", L"Selezione" },
     { "search.select_in_editor", L"W\u00e4hlen Sie den zu ersetzenden Text im Editor aus.", L"S\u00e9lectionnez le texte \u00e0 remplacer dans l\u2019\u00e9diteur.", L"Seleziona il testo da sostituire nell\u2019editor." },
     { "search.no_matches",

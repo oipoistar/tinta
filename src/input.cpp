@@ -233,7 +233,7 @@ static bool searchBarCursor(const App& app, float x, float y) {
     };
     const bool replaceRow = app.editMode && app.searchReplaceMode;
     if (!over(searchBarDrawRect(app)) && !(replaceRow && over(searchReplaceRowRect(app)))) return false;
-    if (app.searchScope.available() && over(app.searchScopeButton)) {
+    if (over(app.searchRegexButton) || (app.searchScope.available() && over(app.searchScopeButton))) {
         SetCursor(cursorHand);
         return true;
     }

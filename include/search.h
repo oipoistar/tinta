@@ -3,6 +3,8 @@
 
 #include "app.h"
 
+// Returns false for an invalid pattern. Ordinary Find never compiles a regex.
+bool prepareSearch(App& app);
 void performSearch(App& app);
 void mapSearchMatchesToLayout(App& app);
 void scrollToCurrentMatch(App& app);

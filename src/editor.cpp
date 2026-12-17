@@ -1,3 +1,4 @@
+#include "regex_search.h"
 #include "frontmatter_ui.h"
 #include "clipboard_keys.h"
 #include "editor.h"
@@ -1456,31 +1457,45 @@ void performEditorSearch(App& app) {
     const auto& scope = app.searchScope;
     const size_t start = scope.enabled ? scope.start : 0;
     const size_t end = scope.enabled ? std::min(scope.end, text.size()) : text.size();
-    if (!length || start >= end || length > end - start) return;
+    if (!prepareSearch(app) || !length || start >= end) return;
+    if (app.searchRegex) {
+        app.searchRegex->find(std::wstring_view(text).substr(start, end - start),
+            [&](size_t pos, size_t n) { app.editorSearchMatches.push_back({start + pos, n}); });
+        return;
+    }
+    if (length > end - start) return;
 
     // Letters match in either case. The text is folded a unit at a time as
     // it is read, so a search does not copy the whole document first
     const wchar_t* fold = caseFoldTable();
     const std::wstring query = toLower(app.searchQuery);
     const wchar_t* units = text.data();
-    const wchar_t first = query[0];
+    const wchar_t* needle = query.data();
+    const wchar_t first = needle[0];
     const size_t last = end - length;
+    auto& matches = app.editorSearchMatches;
+    matches.reserve(64);
+    if (length == 1) {
+        for (size_t i = start; i < end; ++i)
+            if (fold[units[i]] == first) matches.push_back({i, 1});
+        return;
+    }
 
-    app.editorSearchMatches.reserve(64);
-
+    // Reject four candidate positions per pass on long runs of unrelated
+    // text. The same case table handles ASCII and non-ASCII in both loops.
     for (size_t pos = start; pos <= last;) {
-        if (fold[units[pos]] != first) {
-            ++pos;
-            continue;
+        while (pos + 3 <= last) {
+            if (fold[units[pos]] == first) break;
+            if (fold[units[pos + 1]] == first) { ++pos; break; }
+            if (fold[units[pos + 2]] == first) { pos += 2; break; }
+            if (fold[units[pos + 3]] == first) { pos += 3; break; }
+            pos += 4;
         }
-        size_t same = 1;
-        while (same < length && fold[units[pos + same]] == query[same]) ++same;
-        if (same == length) {
-            app.editorSearchMatches.push_back({pos, length});
-            pos += length;
-        } else {
-            ++pos;
-        }
+        if (pos > last) break;
+        size_t same = 0;
+        while (same < length && fold[units[pos + same]] == needle[same]) ++same;
+        if (same == length) matches.push_back({pos, length});
+        pos += same == length ? length : 1;
     }
 }
 
@@ -1522,33 +1537,69 @@ static void finishReplacement(App& app, size_t oldSize) {
     performEditorSearch(app);
 }
 
+// Expand against the original scope before writing anything. A single
+// splice also avoids moving the tail once for every match in Replace All.
+static bool replaceRegex(App& app, HWND hwnd, size_t first, size_t count) {
+    const auto& scope = app.searchScope;
+    const size_t base = scope.enabled ? scope.start : 0;
+    const auto text = std::wstring_view(app.editorText).substr(base,
+        scope.enabled ? scope.end - base : std::wstring::npos);
+    const size_t start = app.editorSearchMatches[first].startPos;
+    const auto last = app.editorSearchMatches[first + count - 1];
+    const size_t length = last.startPos + last.length - start;
+    std::wstring replacement;
+    size_t caret = 0;
+    if (!app.searchRegex->replace(text, first, count, app.replaceText, replacement, caret)) {
+        app.searchReplaceInvalid = true;
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return false;
+    }
+    const size_t oldSize = app.editorText.size();
+    app.editorExtraCarets.clear();
+    if (text.substr(start - base, length) != replacement) {
+        pushReplaceUndo(app, start, app.editorText.substr(start, length), replacement,
+                        app.editorCursorPos, start + caret);
+        app.editorText.replace(start, length, replacement);
+        app.editorCursorPos = start + caret;
+        finishReplacement(app, oldSize);
+    } else {
+        app.editorCursorPos = start + caret;
+        app.searchReplaceInvalid = false;
+    }
+    return true;
+}
+
 void editorReplaceCurrent(App& app, HWND hwnd) {
     if (!app.editMode || app.searchQuery.empty()) return;
     editorSearchRefresh(app);
     if (app.editorSearchMatches.empty()) return;
-    app.editorExtraCarets.clear();  // find and replace work at one caret
     int idx = app.editorSearchCurrentIndex;
     if (idx < 0 || idx >= (int)app.editorSearchMatches.size()) idx = 0;
     const App::EditorSearchMatch m = app.editorSearchMatches[idx];
-    const size_t oldSize = app.editorText.size();
-
-    std::wstring removed = app.editorText.substr(m.startPos, m.length);
-    pushUndo(app, App::EditAction::Delete, m.startPos, removed,
-             app.editorCursorPos, m.startPos);
-    app.editorText.erase(m.startPos, m.length);
-    if (!app.replaceText.empty()) {
-        app.editorText.insert(m.startPos, app.replaceText);
-        pushUndo(app, App::EditAction::Insert, m.startPos, app.replaceText,
-                 m.startPos, m.startPos + app.replaceText.size());
+    if (app.searchRegex) {
+        if (!replaceRegex(app, hwnd, idx, 1)) return;
+    } else {
+        app.editorExtraCarets.clear();  // find and replace work at one caret
+        const size_t oldSize = app.editorText.size();
+        std::wstring removed = app.editorText.substr(m.startPos, m.length);
+        pushUndo(app, App::EditAction::Delete, m.startPos, removed,
+                 app.editorCursorPos, m.startPos);
+        app.editorText.erase(m.startPos, m.length);
+        if (!app.replaceText.empty()) {
+            app.editorText.insert(m.startPos, app.replaceText);
+            pushUndo(app, App::EditAction::Insert, m.startPos, app.replaceText,
+                     m.startPos, m.startPos + app.replaceText.size());
+        }
+        app.editorCursorPos = m.startPos + app.replaceText.size();
+        finishReplacement(app, oldSize);
     }
-    app.editorCursorPos = m.startPos + app.replaceText.size();
-    finishReplacement(app, oldSize);
 
     // Land on the next remaining match past the replacement
     if (!app.editorSearchMatches.empty()) {
         app.editorSearchCurrentIndex = 0;
         for (size_t i = 0; i < app.editorSearchMatches.size(); i++) {
-            if (app.editorSearchMatches[i].startPos >= app.editorCursorPos) {
+            if (app.editorSearchMatches[i].startPos > app.editorCursorPos ||
+                (m.length && app.editorSearchMatches[i].startPos == app.editorCursorPos)) {
                 app.editorSearchCurrentIndex = (int)i;
                 break;
             }
@@ -1563,6 +1614,13 @@ void editorReplaceAll(App& app, HWND hwnd) {
     if (!app.editMode || app.searchQuery.empty()) return;
     performEditorSearch(app);
     if (app.editorSearchMatches.empty()) return;
+    if (app.searchRegex) {
+        if (replaceRegex(app, hwnd, 0, app.editorSearchMatches.size())) {
+            editorEnsureCursorVisible(app);
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        return;
+    }
     app.editorExtraCarets.clear();
 
     const size_t oldSize = app.editorText.size();
@@ -5162,22 +5220,30 @@ static void renderEditorWrapped(App& app, float editorWidth) {
             size_t lineEnd = lineStart + lineLen;
             while (searchScanIdx < app.editorSearchMatches.size() &&
                    app.editorSearchMatches[searchScanIdx].startPos +
-                       app.editorSearchMatches[searchScanIdx].length <= lineStart) {
+                       app.editorSearchMatches[searchScanIdx].length < lineStart) {
                 searchScanIdx++;
             }
             for (size_t si = searchScanIdx; si < app.editorSearchMatches.size(); si++) {
                 const auto& m = app.editorSearchMatches[si];
-                if (m.startPos >= lineEnd) break;
+                if (m.startPos > lineEnd) break;
                 size_t overlapStart = std::max(lineStart, m.startPos);
                 size_t overlapEnd = std::min(lineEnd, m.startPos + m.length);
-                if (overlapStart >= overlapEnd) continue;
+                if (overlapStart >= overlapEnd && m.length) continue;
                 bool isCurrent = ((int)si == app.editorSearchCurrentIndex);
                 D2D1_COLOR_F hlColor = isCurrent
                     ? D2D1::ColorF(1.0f, 0.6f, 0.0f, 0.5f)
                     : D2D1::ColorF(1.0f, 0.9f, 0.0f, 0.3f);
-                editorFillRangeRects(app, lineLayout, textX, lineY,
-                                     overlapStart - lineStart,
-                                     overlapEnd - overlapStart, hlColor);
+                if (!m.length) {
+                    float x = 0, y = 0;
+                    editorCaretXY(lineLayout, overlapStart - lineStart, x, y);
+                    app.brush->SetColor(hlColor);
+                    app.renderTarget->FillRectangle(D2D1::RectF(textX + x, lineY + y,
+                        textX + x + dpi(app, 2), lineY + y + lineHeight), app.brush);
+                } else {
+                    editorFillRangeRects(app, lineLayout, textX, lineY,
+                                         overlapStart - lineStart,
+                                         overlapEnd - overlapStart, hlColor);
+                }
             }
         }
 
@@ -5267,7 +5333,7 @@ void renderEditor(App& app, float editorWidth) {
     if (hasSearchMatches && firstVisible > 0 && firstVisible < (int)app.editorLineStarts.size()) {
         size_t firstVisiblePos = app.editorLineStarts[firstVisible];
         while (searchScanIdx < app.editorSearchMatches.size() &&
-               app.editorSearchMatches[searchScanIdx].startPos + app.editorSearchMatches[searchScanIdx].length <= firstVisiblePos) {
+               app.editorSearchMatches[searchScanIdx].startPos + app.editorSearchMatches[searchScanIdx].length < firstVisiblePos) {
             searchScanIdx++;
         }
     }
@@ -5313,16 +5379,17 @@ void renderEditor(App& app, float editorWidth) {
             size_t si = searchScanIdx;
             while (si < app.editorSearchMatches.size()) {
                 const auto& m = app.editorSearchMatches[si];
-                if (m.startPos >= lineEnd) break; // past this line
+                if (m.startPos > lineEnd) break; // past this line
                 size_t mEnd = m.startPos + m.length;
-                if (mEnd <= lineStart) { si++; continue; } // before this line
+                if (mEnd < lineStart) { si++; continue; } // before this line
 
                 // Compute overlap with this line
                 size_t overlapStart = std::max(lineStart, m.startPos);
                 size_t overlapEnd = std::min(lineEnd, mEnd);
-                if (overlapStart < overlapEnd) {
+                if (!m.length || overlapStart < overlapEnd) {
                     float hlX1 = textBase + editorColToX(app, lineLayout, overlapStart - lineStart);
-                    float hlX2 = textBase + editorColToX(app, lineLayout, overlapEnd - lineStart);
+                    float hlX2 = m.length ? textBase + editorColToX(app, lineLayout, overlapEnd - lineStart)
+                                          : hlX1 + dpi(app, 2);
 
                     bool isCurrent = ((int)si == app.editorSearchCurrentIndex);
                     if (isCurrent) {

@@ -202,6 +202,14 @@ int runFoldingTests(const char* fixture) {
                   "only the sections holding the word open");
             foldAllSections(app, true);
             layoutDocument(app);
+            app.searchRegexMode = true;
+            app.searchQuery = L"zan[a-z]+bar";
+            performSearch(app);
+            check(app.searchMatches.size() == 1 && !headingFolded(app, idOf(app, L"Tables")) &&
+                  headingFolded(app, idOf(app, L"Lists and emphasis")), "regex opens only matching folds");
+            app.searchRegexMode = false;
+            foldAllSections(app, true);
+            layoutDocument(app);
             app.searchQuery = L"nowhere-in-this-page";
             performSearch(app);
             check(app.searchMatches.empty() && headingFolded(app, idOf(app, L"Folding sections")),

@@ -51,3 +51,16 @@ Leave this plum outside. Select the three words inside **plum pear plum**.
 Press Ctrl+F and
 search for plum. Only these two matches should be marked. Clear
 Selection to include the next plum and the one in this paragraph.
+
+## Regex search and replacement
+
+Turn on regex in Find and search for `ticket-(\d+)`.
+Replace with `issue-$1` in the selected list.
+
+- **Ticket-17** in bold
+- [ticket-205](https://example.com) in a link
+- `ticket-9` in code
+
+> Ticket-1000 is outside the list.
+
+<a HREF = 'https://example.com' title="Example">Visit the example</a>

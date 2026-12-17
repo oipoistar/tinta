@@ -639,6 +639,31 @@ int runFindBarTests(const char* fixture) {
     if (app.editMode) exitEditMode(app);
     dragInReader(app);
     scopedFind(app);
+    if (app.editMode) exitEditMode(app);
+    ensureLayoutComplete(app);
+    openBar(app);
+    keystroke(app, 'R', {true, false});
+    typeQuery(app, L"ticket-\\d+");
+    check(app.searchRegexMode && app.searchMatches.size() == 4 &&
+          app.searchMatches.front().length == 9 && app.searchMatches.back().length == 11,
+          "regex finds variable-length results in bold, link, code and quote text");
+    for (int width : {1050, 330}) {
+        app.width = width;
+        applyTheme(app, width == 330 ? 5 : 0);
+        const Frame image = barFrame(app);
+        save(app, image, (g_frames / ("regex-" + std::to_string(width) + ".png")).wstring());
+        check(app.searchFields[0].textRect.right < app.searchRegexButton.left &&
+              app.searchRegexButton.right < searchResultsButtonRect(app).left,
+              "Find, regex and panel each have a separate target");
+    }
+    typeQuery(app, L"\\b");
+    std::vector<SearchHighlight> marks;
+    searchHighlightRects(app, 0, app.contentHeight, marks);
+    check(!marks.empty() && marks.front().rect.right > marks.front().rect.left &&
+          app.searchMatches[marks.front().matchIndex].length == 0, "zero-width hits draw insertion marks");
+    closeBar(app);
+    app.width = 1050;
+    applyTheme(app, 0);
 
     enterEditMode(app);
     app.editorShowPreview = false;

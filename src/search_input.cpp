@@ -111,6 +111,7 @@ size_t wordStep(App& app, const std::wstring& text, size_t pos, bool forward) {
     return pos;
 }
 void changed(App& app, int field) {
+    app.searchReplaceInvalid = false;
     if (field) return;
     if (app.editMode) {
         performEditorSearch(app);
@@ -272,6 +273,7 @@ void searchInputRepeat(App& app, HWND hwnd, bool backward) {
     const App::SearchMemory last = app.searchLast;
     openSearchInput(app);
     if (last.query.empty()) return;
+    app.searchRegexMode = last.regex;
     app.searchQuery = last.query;
     auto& state = app.searchFields[0];
     state.caret = last.query.size();
@@ -296,6 +298,7 @@ void closeSearchInput(App& app) {
     // What F3 opens the bar on again (#335)
     if (!app.searchQuery.empty()) {
         auto& last = app.searchLast;
+        last.regex = app.searchRegexMode;
         last.query = app.searchQuery;
         last.edit = app.editMode;
         last.file = app.currentFile;
@@ -308,6 +311,9 @@ void closeSearchInput(App& app) {
     app.showSearch = false;
     app.searchScope = {};
     app.searchScopeButton = {};
+    app.searchRegexButton = {};
+    app.searchRegexMode = app.searchReplaceInvalid = false;
+    app.searchRegex.reset();
     closeSearchPanel(app);  // the results panel lives with the bar (#246)
     app.searchQuery.clear();
     app.searchFields[0] = {};
@@ -333,7 +339,10 @@ bool searchInputKeyDown(App& app, HWND hwnd, WPARAM key) {
     auto& text = textFor(app, field);
     auto& state = app.searchFields[field];
     clamp(state, text);
-    if (ctrl && (key == 'A' || key == 'C' || key == 'X' || key == 'V')) {
+    if (ctrl && key == 'R') {
+        app.searchRegexMode = !app.searchRegexMode;
+        changed(app, 0);
+    } else if (ctrl && (key == 'A' || key == 'C' || key == 'X' || key == 'V')) {
         size_t start = std::min(state.caret, state.anchor), end = std::max(state.caret, state.anchor);
         if (key == 'A') { state.anchor = 0; state.caret = text.size(); }
         if ((key == 'C' || key == 'X') && start != end) {
@@ -386,8 +395,10 @@ void searchInputChar(App& app, HWND hwnd, wchar_t ch) {
 bool searchInputMouseDown(App& app, HWND hwnd, float x, float y, bool fromTouch) {
     if (app.editMode) editorSearchRefresh(app);
     if (!app.showSearch) return false;
-    if (app.searchScope.available() && inside(x, y, app.searchScopeButton)) {
-        app.searchScope.enabled = !app.searchScope.enabled;
+    const bool regex = inside(x, y, app.searchRegexButton);
+    if (regex || (app.searchScope.available() && inside(x, y, app.searchScopeButton))) {
+        if (regex) app.searchRegexMode = !app.searchRegexMode;
+        else app.searchScope.enabled = !app.searchScope.enabled;
         const bool active = app.searchActive;
         focusSearchInput(app, app.replaceFieldActive);
         if (active) changed(app, 0);

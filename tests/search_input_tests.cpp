@@ -332,7 +332,7 @@ void focusTransfers(App& app) {
     type(app, L"cancel"); key(app, VK_ESCAPE);
     check(app.editorText.find(L"alphacancel") == std::wstring::npos, "Escape discards an uncommitted cell edit");
 
-    // Enter still replaces literal matches; regex remains out of scope.
+    // Enter still replaces literal matches with the toggle off.
     key(app, 'H', 8, true); query(app, L"beta"); key(app, VK_TAB); key(app, 'A', 1, true);
     type(app, L"replaced"); key(app, VK_RETURN, 13);
     check(app.editorText.find(L"replaced") != std::wstring::npos, "Enter replaces the current match");
@@ -433,6 +433,135 @@ void staleMatches(App& app) {
     app.editorDirty = false;
 }
 
+// Cross-check the literal scan at every alignment, including a partial
+// word just outside each end of the range and overlapping candidates.
+static void literalSearchRanges(App& app) {
+    closeSearchInput(app);
+    app.editorText = L"AbABaba aA AAaa \u010caj \u010daj \u03b1\u0391x abaXaB";
+    rebuildLineStarts(app);
+    app.editorSearchRevision = app.editorTextRevision;
+    const auto text = toLower(app.editorText);
+    for (auto queryText : {L"A", L"aa", L"ABA", L"aBaba", L"\u010daj", L"\u0391x", L"abaxAB", L"missing"}) {
+        app.searchQuery = queryText;
+        const auto needle = toLower(app.searchQuery);
+        for (size_t i = 0; i < text.size(); ++i) {
+            for (size_t j = i; j <= text.size(); ++j) {
+                app.searchScope = {i, j, true};
+                performEditorSearch(app);
+                size_t index = 0;
+                for (auto pos = text.find(needle, i); pos != std::wstring::npos && pos + needle.size() <= j;
+                     pos = text.find(needle, pos + needle.size())) {
+                    if (index >= app.editorSearchMatches.size() || app.editorSearchMatches[index].startPos != pos ||
+                        app.editorSearchMatches[index].length != needle.size()) {
+                        check(false, "literal scan differs from non-overlapping folded matches");
+                        return;
+                    }
+                    ++index;
+                }
+                check(index == app.editorSearchMatches.size(), "no extra matches past the range");
+            }
+        }
+    }
+    app.searchScope = {};
+    app.searchQuery.clear();
+}
+
+static void regexSearch(App& app) {
+    auto begin = [&](const std::wstring& text, size_t a = 0, size_t b = 0) {
+        closeSearchInput(app);
+        app.editorText = text;
+        rebuildLineStarts(app);
+        app.editorCursorPos = b;
+        app.editorSelStart = a;
+        app.editorSelEnd = b;
+        app.editorHasSelection = a != b;
+        app.undoStack.clear();
+        app.redoStack.clear();
+        app.replaceText.clear();
+        key(app, 'H', 8, true);
+    };
+    auto replacement = [&](const std::wstring& format) {
+        focusSearchInput(app, true);
+        key(app, 'A', 1, true);
+        key(app, VK_BACK, 8);
+        type(app, format);
+    };
+    auto toggle = [&] { key(app, 'R', 18, true); };
+    const std::wstring original = L"X9 \U0001f34e a1 b222 C03 X8";
+    begin(original, 3, original.size() - 3);
+    query(app, L"([a-z])(\\d+)");
+    check(app.editorSearchMatches.empty() && !app.searchRegex, "Find starts literal");
+    paint(app);
+    const auto button = app.searchRegexButton;
+    check(button.left > app.searchFields[0].textRect.right, "regex button clears the field");
+    click(app, (button.left+button.right)/2, (button.top+button.bottom)/2);
+    check(app.searchRegexMode && app.editorSearchMatches.size() == 3 &&
+          app.editorSearchMatches[0].startPos == 6 && app.editorSearchMatches[1].length == 4,
+          "regex uses UTF-16 offsets after an emoji and variable match lengths");
+    auto compiled = app.searchRegex;
+    key(app, VK_F3);
+    replacement(L"$2-$1");
+    key(app, VK_RETURN, 13);
+    check(app.editorText == L"X9 \U0001f34e a1 222-b C03 X8" && app.searchRegex == compiled &&
+          app.editorCursorPos == app.editorText.find(L"C03"), "Replace one expands groups and finds the next match");
+    const auto afterOne = app.editorText;
+    replacement(L"$9");
+    key(app, VK_RETURN, 10, true);
+    check(app.searchReplaceInvalid && app.editorText == afterOne && app.undoStack.size() == 1,
+          "bad capture is reported before changing any text");
+    replacement(L"$$$2:$0");
+    key(app, VK_RETURN, 10, true);
+    check(app.editorText == L"X9 \U0001f34e $1:a1 222-b $03:C03 X8" &&
+          app.searchScope.end == app.editorText.size() - 3, "Replace All updates the selection and preserves both sides");
+    closeSearchInput(app);
+    editorUndoRedo(app, false);
+    check(app.editorText == afterOne, "one undo restores the entire regex Replace All");
+    editorUndoRedo(app, false);
+    check(app.editorText == original, "one undo restores a single regex replacement");
+
+    begin(L"abc a.c ABC");
+    query(app, L"a.c");
+    check(app.editorSearchMatches.size() == 1, "a dot is literal by default");
+    toggle();
+    check(app.editorSearchMatches.size() == 3, "Ctrl+R applies regex immediately");
+    key(app, VK_ESCAPE, 27);
+    key(app, VK_F3);
+    check(app.searchRegexMode && app.editorSearchMatches.size() == 3 &&
+          app.editorSearchCurrentIndex == 1, "F3 restores the mode as well as the query");
+    toggle();
+    check(app.editorSearchMatches.size() == 1 && !app.searchRegex, "literal mode releases the compiled pattern");
+    begin(L"\U0001f34e\n\u732b\nAB");
+    toggle();
+    query(app, L"^");
+    check(app.editorSearchMatches.size() == 3 && app.editorSearchMatches.back().startPos == 5,
+          "line starts match once per line, even after a surrogate pair");
+    paint(app);
+    replacement(L"> ");
+    key(app, VK_RETURN, 10, true);
+    check(app.editorText == L"> \U0001f34e\n> \u732b\n> AB", "zero-width replacements insert without consuming characters");
+    query(app, L"(?-i)(ab|\\p{Han})");
+    check(app.editorSearchMatches.size() == 1, "Unicode property and inline case flag");
+    query(app, L"(\\p{Han})\\n> (AB)$");
+    replacement(L"$2\\t$1\\n");
+    key(app, VK_RETURN, 10, true);
+    check(app.editorText == L"> \U0001f34e\n> AB\t\u732b\n", "a multiline replacement expands tabs, newlines and Unicode captures");
+    const auto unchanged = app.editorText;
+    for (auto bad : {L"[", L"(?=AB)", L"\\C"}) {
+        query(app, bad);
+        key(app, VK_RETURN, 10, true);
+        check(app.editorSearchMatches.empty() && app.editorText == unchanged, "invalid and byte-splitting patterns never edit");
+    }
+    begin(L"prefix ab12 suffix", 7, 11);
+    toggle();
+    query(app, L"^ab[0-9]+$");
+    key(app, VK_RETURN, 10, true);
+    key(app, VK_RETURN, 10, true);
+    check(app.editorText == L"prefix  suffix" && app.searchScope.enabled && app.editorSearchMatches.empty(),
+          "anchors apply to a selection, and deleting it never widens the scope");
+    closeSearchInput(app);
+    app.editorDirty = false;
+}
+
 int runSearchInputTests() {
     HRESULT ole = OleInitialize(nullptr);
     if (FAILED(ole)) return 2;
@@ -449,6 +578,8 @@ int runSearchInputTests() {
     check(app.tableCellRects.size()==6 && app.codeBlocks.size()==1, "mixed fixture lays out its table and code");
     selectionSearch(app);
     fieldEditing(app); touchFields(app); focusTransfers(app); staleMatches(app);
+    literalSearchRanges(app);
+    regexSearch(app);
     DestroyWindow(app.hwnd); app.hwnd=nullptr; state.reset(); CoUninitialize();
     OleUninitialize();
     std::cout << "Search input: " << failures << " failures\n";

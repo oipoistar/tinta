@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.15)
+cmake_minimum_required(VERSION 3.22)
 project(tinta VERSION 4.2.2 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -72,6 +72,7 @@ FetchContent_Declare(
     SOURCE_SUBDIR built-by-tinta
 )
 FetchContent_MakeAvailable(md4c)
+add_subdirectory(cmake/regex)
 
 # A closing $ may be followed by a letter, as pandoc reads it: $50\,\mu$m
 # closes after \mu (#314). md4c wanted a space or punctuation after it and
@@ -381,6 +382,7 @@ include_directories("${CSL_DIR}")
 # Windows resource file (icon)
 set(RESOURCES
     resources/tinta.rc
+    "${CMAKE_CURRENT_BINARY_DIR}/cmake/regex/licenses.rc"
     ${CSL_RC}
 )
 
@@ -394,7 +396,7 @@ target_include_directories(tinta PRIVATE
 )
 
 target_link_libraries(tinta PRIVATE
-    md4c
+    md4c tinta_regex
     d2d1
     dwrite
     shell32
@@ -885,7 +887,7 @@ if(BUILD_TESTING)
         src/markdown.cpp src/footnotes.cpp ${THEME_SOURCES} src/config_dir.cpp
         src/plantuml.cpp src/plantuml_queue.cpp)
     target_include_directories(context_menu_tests PRIVATE include ${md4c_SOURCE_DIR}/src)
-    target_link_libraries(context_menu_tests PRIVATE md4c shell32 dwrite)
+    target_link_libraries(context_menu_tests PRIVATE md4c tinta_regex shell32 dwrite)
     target_compile_definitions(context_menu_tests PRIVATE UNICODE _UNICODE)
     add_test(NAME context_menu COMMAND context_menu_tests)
 
@@ -897,7 +899,7 @@ if(BUILD_TESTING)
         src/math_parser.cpp src/math_macros.cpp src/math_render.cpp src/markdown.cpp src/footnotes.cpp ${THEME_SOURCES} src/config_dir.cpp
         src/plantuml.cpp src/plantuml_queue.cpp)
     target_include_directories(math_layout_tests PRIVATE include src ${md4c_SOURCE_DIR}/src)
-    target_link_libraries(math_layout_tests PRIVATE md4c d2d1 dwrite windowscodecs shell32 ole32)
+    target_link_libraries(math_layout_tests PRIVATE md4c tinta_regex d2d1 dwrite windowscodecs shell32 ole32)
     target_compile_definitions(math_layout_tests PRIVATE UNICODE _UNICODE
         TINTA_MATH_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/math-compatibility.md")
     add_test(NAME math_layout COMMAND math_layout_tests)
@@ -1025,7 +1027,7 @@ if(BUILD_TESTING)
         ${CMAKE_CURRENT_SOURCE_DIR}/include
         ${md4c_SOURCE_DIR}/src
     )
-    target_link_libraries(document_tests PRIVATE md4c cabinet)
+    target_link_libraries(document_tests PRIVATE md4c tinta_regex cabinet)
     target_compile_definitions(document_tests PRIVATE
         TINTA_BOM_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/byte-order-mark.md"
         TINTA_BOM_FRONTMATTER_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/byte-order-mark-frontmatter.md"
@@ -1044,7 +1046,7 @@ if(BUILD_TESTING)
         ${CMAKE_CURRENT_SOURCE_DIR}/include
         ${md4c_SOURCE_DIR}/src
     )
-    target_link_libraries(scholar_tests PRIVATE md4c cabinet)
+    target_link_libraries(scholar_tests PRIVATE md4c tinta_regex cabinet)
     target_compile_definitions(scholar_tests PRIVATE UNICODE _UNICODE
         TINTA_SCHOLAR_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/scholar")
     add_test(NAME scholar COMMAND scholar_tests)
@@ -1060,7 +1062,7 @@ if(BUILD_TESTING)
         ${CMAKE_CURRENT_SOURCE_DIR}/include
         ${md4c_SOURCE_DIR}/src
     )
-    target_link_libraries(wordcount_tests PRIVATE md4c cabinet)
+    target_link_libraries(wordcount_tests PRIVATE md4c tinta_regex cabinet)
     target_compile_definitions(wordcount_tests PRIVATE UNICODE _UNICODE
         TINTA_COUNT_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/word-count-240.md")
     add_test(NAME word_count COMMAND wordcount_tests)
@@ -1077,7 +1079,7 @@ if(BUILD_TESTING)
         ${CMAKE_CURRENT_SOURCE_DIR}/include
         ${md4c_SOURCE_DIR}/src
     )
-    target_link_libraries(inline_style_tests PRIVATE md4c d2d1 dwrite windowscodecs shell32)
+    target_link_libraries(inline_style_tests PRIVATE md4c tinta_regex d2d1 dwrite windowscodecs shell32)
     target_compile_definitions(inline_style_tests PRIVATE UNICODE _UNICODE)
     add_test(NAME inline_styles COMMAND inline_style_tests)
 

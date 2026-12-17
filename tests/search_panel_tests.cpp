@@ -217,6 +217,23 @@ int runSearchPanelTests() {
               "+N more only where matches were left out");
     }
 
+    app.searchRegexMode = true;
+    app.searchQuery = L"^needle (?:one|two)$";
+    performSearch(app);
+    check(scanOtherFiles(app), "regex folder scan finished");
+    const int regexFile = fileIndex(app, L"bravo.md");
+    check(regexFile >= 0 && app.folderResults[regexFile].totalMatches == 2 &&
+          app.folderResults[regexFile].matches.front().matchLen == 10,
+          "folder regex respects CRLF line boundaries and actual match lengths");
+    app.searchQuery = L"[";
+    performSearch(app);
+    check(!app.folderSearchPending && app.folderResults.empty() && app.searchMatches.empty(),
+          "invalid pattern clears previous rows and cancels pending scans");
+    app.searchRegexMode = false;
+    app.searchQuery = L"needle";
+    performSearch(app);
+    check(scanOtherFiles(app), "literal results return after regex");
+
     // Layout: the panel docks in the Contents slot and the bar keeps clear
     for (int theme : {0, 5}) {
         applyTheme(app, theme);
@@ -392,6 +409,12 @@ int runSearchPanelTests() {
     check(app.showSearch && app.searchMatches.size() == 50, "Ctrl+F is a text search again");
     openSearchPanel(app);
     app.tocAnimation = 1.0f;  // the panel has slid back into place before the click
+    app.searchRegexMode = true;
+    app.searchQuery = L"^not.s\\.md$";
+    performSearch(app);
+    check(scanOtherFiles(app) && fileIndex(app, L"notes.md") == 0 && app.folderResults.size() == 1,
+          "regex matches just the filename with Names enabled");
+    app.searchRegexMode = false;
     app.searchQuery = L"NOTES";
     performSearch(app);
     check(scanOtherFiles(app) && fileIndex(app, L"notes.md") == 0 && app.folderResults.size() == 1,

@@ -74,6 +74,34 @@ in other tabs and the current folder. Click a result to open the file at
 that line. Choose **File names only** to find a file without searching its
 contents. Close the panel to search just the current document again.
 
+### Regular expressions
+
+In Find or Replace, click `.*` or press `Ctrl+R` while typing in either field.
+A highlighted button means regex is on. A fresh Find starts in literal mode.
+`F3` recalls the last pattern and its mode.
+
+| Find | Replace with | Result |
+| --- | --- | --- |
+| `ticket-(\d+)` | `issue-$1` | Change `Ticket-17` to `issue-17` |
+| `^` | `> ` | Quote each line |
+| `[ \t]+$` | Leave empty | Remove trailing spaces and tabs |
+| `(\w+), (\w+)` | `$2 $1` | Change `Doe, Jane` to `Jane Doe` |
+
+Search ignores case by default. Start a pattern with `(?-i)` to match case.
+`^` and `$` mark line boundaries within the search range. Use `\n` for a
+line break or `(?s)` to let a dot span lines. Tinta uses
+[RE2 syntax](https://github.com/google/re2/wiki/Syntax). Lookaround,
+backreferences in the pattern and the byte matcher `\C` are unsupported.
+
+In a replacement, `$0` inserts the whole match and `$1` through `$9` insert
+captured groups. Use `$$` for a dollar sign, `\\` for a backslash, `\n` for
+a line break and `\t` for a tab. An invalid pattern or replacement leaves
+the text unchanged. One `Ctrl+Z` undoes a regex Replace All.
+
+The reader searches displayed text. Replace works on the current document’s
+Markdown source. The results panel can also search other files or their names,
+but Replace never writes to those files.
+
 ### Mouse and touch
 
 Click the mouse wheel to start scrolling and move the pointer away from
@@ -257,6 +285,7 @@ commands in the reader and type text in the editor. See
 | --- | --- |
 | `F` in the reader or `Ctrl+F` | Open Find |
 | `Enter` / `Shift+Enter` in Find | Next / previous match |
+| `Ctrl+R` in Find or Replace | Toggle regular expressions |
 | `F3` / `Shift+F3` | Next / previous match, including when Find is closed |
 | `Ctrl+Shift+F` | Search across tabs and the document’s folder |
 | `Ctrl+H` in the editor | Open Replace. `Tab` switches fields, `Enter` replaces one match and `Ctrl+Enter` replaces all |

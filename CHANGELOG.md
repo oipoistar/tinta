@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- Search with regular expressions in the document, open tabs, folder and file names. Click `.*` or press `Ctrl+R` in Find or Replace. Use `$1` through `$9` to reuse captured text.
 - Find and Replace start in the selected text. Clear Selection in the search bar to search the whole document. Suggested by @a86022 (#366)
 
 ### Fixed

@@ -1,3 +1,4 @@
+#include "regex_search.h"
 // Search results panel (#246). Ctrl+Shift+F opens the search bar with
 // every match of its query listed in the Contents slot, so a long document
 // can be read through its hits instead of stepping one match at a time.
@@ -137,7 +138,7 @@ std::wstring snippetAround(const std::wstring& text, size_t pos, size_t length,
     if (lineEnd == std::wstring::npos) lineEnd = text.size();
     size_t from = pos > lineStart + 28 ? pos - 24 : lineStart;
     if (from > lineStart && from < text.size() && IS_LOW_SURROGATE(text[from])) from++;
-    size_t to = std::min(lineEnd, pos + length + 120);
+    size_t to = std::min(lineEnd, pos + std::min<size_t>(length, 160) + 120);
     std::wstring out;
     if (from > lineStart) out += wchar_t(0x2026);
     size_t lead = out.size();
@@ -342,6 +343,10 @@ std::vector<SearchPanelRow> searchPanelRows(const App& app) {
         y += row.height;
         rows.push_back(row);
     };
+    if (app.searchRegex && !app.searchRegex->valid()) {
+        push(SPR_NOTE, -1, -1, tr(app, "search.invalid_regex"));
+        return rows;
+    }
     if (app.searchQuery.empty()) {
         push(SPR_NOTE, -1, -1, tr(app, "search.results.type"));
         return rows;

@@ -1,3 +1,4 @@
+#include "regex_search.h"
 #include "search.h"
 #include "selection.h"
 #include "utils.h"
@@ -50,34 +51,39 @@ struct ScanSource {
 // Every match in one file: the total, and the first few with their source
 // line and a snippet of the line around them
 App::FolderFileResult scanText(const std::wstring& content,
-                               const std::wstring& queryLower) {
+                               const std::wstring& queryLower, const SearchRegex* regex) {
     App::FolderFileResult result;
-    std::wstring lower = toLower(content);
-    size_t pos = 0, counted = 0;
+    size_t counted = 0;
     int line = 1;
-    while ((pos = lower.find(queryLower, pos)) != std::wstring::npos) {
+    auto record = [&](size_t pos, size_t length) {
         result.totalMatches++;
         if (result.matches.size() < 3) {
             for (; counted < pos; counted++) {
                 if (content[counted] == L'\n') line++;
             }
-            size_t lineStart = content.rfind(L'\n', pos);
+            size_t lineStart = pos ? content.rfind(L'\n', pos - 1) : std::wstring::npos;
             lineStart = (lineStart == std::wstring::npos) ? 0 : lineStart + 1;
             size_t lineEnd = content.find(L'\n', pos);
             if (lineEnd == std::wstring::npos) lineEnd = content.size();
             size_t snipStart = pos > lineStart + 40 ? pos - 40 : lineStart;
-            size_t snipEnd = std::min(lineEnd, pos + queryLower.size() + 70);
+            size_t snipEnd = std::min(lineEnd, pos + std::min<size_t>(length, 160) + 70);
             App::FolderMatch m;
             m.snippet = content.substr(snipStart, snipEnd - snipStart);
             for (auto& c : m.snippet) {
                 if (c == L'\r' || c == L'\t') c = L' ';
             }
             m.matchStart = pos - snipStart;
-            m.matchLen = queryLower.size();
+            m.matchLen = std::min(length, snipEnd - pos);
             m.line = line;
             result.matches.push_back(std::move(m));
         }
-        pos += queryLower.size();
+    };
+    if (regex) {
+        regex->find(content, record);
+    } else {
+        const std::wstring lower = toLower(content);
+        for (size_t pos = 0; (pos = lower.find(queryLower, pos)) != std::wstring::npos; pos += queryLower.size())
+            record(pos, queryLower.size());
     }
     return result;
 }
@@ -100,11 +106,23 @@ bool sameFile(const std::filesystem::path& a, const std::filesystem::path& b) {
 
 }  // namespace
 
+bool prepareSearch(App& app) {
+    app.searchReplaceInvalid = false;
+    auto& regex = app.searchRegex;
+    if (!app.searchRegexMode || app.searchQuery.empty()) {
+        regex.reset();
+        return true;
+    }
+    if (!regex || regex->query != app.searchQuery)
+        regex = std::make_shared<SearchRegex>(app.searchQuery);
+    return regex->valid();
+}
+
 void startFolderSearchScan(App& app) {
     app.folderSearchPending = false;
     if (app.editMode || !app.showSearchPanel || !app.showSearch ||
         app.searchQuery.empty() ||
-        (!app.folderSearchEnabled && !app.tabSearchEnabled)) {
+        (!app.folderSearchEnabled && !app.tabSearchEnabled) || !prepareSearch(app)) {
         return;
     }
     // Other tabs first, in strip order; a tab being edited is searched in
@@ -130,14 +148,17 @@ void startFolderSearchScan(App& app) {
     if (tabs.empty() && folder.empty()) return;
     int generation = ++app.folderSearchGeneration;
     app.folderSearchPending = true;
-    std::wstring queryLower = toLower(app.searchQuery);
+    const auto regex = app.searchRegex;
+    std::wstring queryLower = regex ? std::wstring{} : toLower(app.searchQuery);
     HWND hwnd = app.hwnd;
 
-    std::thread([generation, queryLower, tabs = std::move(tabs), folder, current, hwnd, namesOnly] {
+    std::thread([generation, queryLower, regex, tabs = std::move(tabs), folder, current, hwnd, namesOnly] {
         auto* msg = new FolderScanMsg{generation, {}};
         // Filter before sorting and without reading files or parked buffers.
         auto wanted = [&](const std::filesystem::path& path) {
-            return !namesOnly || toLower(path.filename().wstring()).find(queryLower) != std::wstring::npos;
+            if (!namesOnly) return true;
+            const auto name = path.filename().wstring();
+            return regex ? regex->contains(name) : toLower(name).find(queryLower) != std::wstring::npos;
         };
         auto add = [&](const std::filesystem::path& path, bool openTab,
                        const std::wstring* buffer = nullptr) {
@@ -145,7 +166,18 @@ void startFolderSearchScan(App& app) {
             if (!namesOnly) {
                 std::wstring content;
                 if (!buffer && !readSmallFile(path, content)) return false;
-                result = scanText(buffer ? *buffer : content, queryLower);
+                // Disk files can have CRLF. Search the same lines as the editor.
+                if (regex && !buffer && content.find(L'\r') != std::wstring::npos) {
+                    size_t n = 0;
+                    for (size_t i = 0; i < content.size(); ++i) {
+                        if (content[i] == L'\r') {
+                            if (i + 1 < content.size() && content[i + 1] == L'\n') ++i;
+                            content[n++] = L'\n';
+                        } else content[n++] = content[i];
+                    }
+                    content.resize(n);
+                }
+                result = scanText(buffer ? *buffer : content, queryLower, regex.get());
                 if (result.totalMatches == 0) return false;
             }
             result.fileName = path.filename().wstring();
@@ -210,13 +242,14 @@ void performSearch(App& app) {
     app.searchCurrentIndex = 0;
     app.searchMatchCursor = 0;
     app.searchPanelFollow = -1;
+    const bool valid = prepareSearch(app);
 
     // The results panel's other files follow the query, debounced on a
     // timer so fast typing doesn't spawn a scan per keystroke. Earlier
     // hits go at once: they belong to the previous query (#246)
     if (!app.editMode && app.hwnd) {
         clearFolderSearch(app);
-        if (app.showSearchPanel && !app.searchQuery.empty() &&
+        if (valid && app.showSearchPanel && !app.searchQuery.empty() &&
             (app.folderSearchEnabled || app.tabSearchEnabled)) {
             app.folderSearchPending = true;
             SetTimer(app.hwnd, TIMER_FOLDER_SEARCH, 250, nullptr);
@@ -224,45 +257,41 @@ void performSearch(App& app) {
     }
 
     if (app.showSearchPanel && app.searchNamesOnly) return;
-    if (app.searchQuery.empty() || !app.root) return;
+    if (!valid || app.searchQuery.empty() || !app.root) return;
 
     // docText and textRects must cover the whole document before searching
     ensureLayoutComplete(app);
     // A folded section's text is not laid out: the sections holding the
     // query open first, so its matches show (#316)
     // Opening folded text would shift the selected page offsets.
-    if (!app.searchScope.enabled) unfoldSectionsMatching(app, toLower(app.searchQuery));
+    const std::wstring queryLower = app.searchRegex ? std::wstring{} : toLower(app.searchQuery);
+    if (!app.searchScope.enabled) unfoldSectionsMatching(app, queryLower);
 
     // Use layout-built document text when available
     if (app.docText.empty()) {
         extractText(app.root, app.docText);
     }
     if (app.docText.empty()) return;
-    if (app.docTextLower.empty()) {
-        app.docTextLower = toLower(app.docText);
-    }
-
-    std::wstring queryLower = toLower(app.searchQuery);
     const auto& scope = app.searchScope;
     const size_t start = scope.enabled ? scope.start : 0;
-    const size_t end = scope.enabled ? std::min(scope.end, app.docTextLower.size()) : app.docTextLower.size();
+    const size_t end = scope.enabled ? std::min(scope.end, app.docText.size()) : app.docText.size();
     if (start >= end) return;
-    const std::wstring_view textLower(app.docTextLower.data() + start, end - start);
-
-    // Estimate match count to avoid repeated vector reallocation
     app.searchMatches.reserve(64);
-
-    size_t pos = 0;
-    while ((pos = textLower.find(queryLower, pos)) != std::wstring::npos) {
-        App::SearchMatch match;
+    auto record = [&](size_t pos, size_t length) {
+        App::SearchMatch match{};
         match.textRectIndex = kNoTextRect;
         match.startPos = start + pos;
-        match.length = app.searchQuery.length();
-        match.highlightRect = D2D1::RectF(0, 0, 0, 0);
+        match.length = length;
         app.searchMatches.push_back(match);
-        pos += app.searchQuery.length();
+    };
+    if (app.searchRegex) {
+        app.searchRegex->find(std::wstring_view(app.docText).substr(start, end - start), record);
+    } else {
+        if (app.docTextLower.empty()) app.docTextLower = toLower(app.docText);
+        const std::wstring_view textLower(app.docTextLower.data() + start, end - start);
+        for (size_t pos = 0; (pos = textLower.find(queryLower, pos)) != std::wstring::npos; pos += queryLower.size())
+            record(pos, queryLower.size());
     }
-
     mapSearchMatchesToLayout(app);
 }
 
@@ -285,7 +314,7 @@ void mapSearchMatchesToLayout(App& app) {
         while (matchIndex < app.searchMatches.size()) {
             const auto& m = app.searchMatches[matchIndex];
             size_t mEnd = m.startPos + m.length;
-            if (mEnd <= rectStart) {
+            if (mEnd < rectStart || (m.length && mEnd == rectStart)) {
                 matchIndex++;
                 continue;
             }
@@ -295,12 +324,12 @@ void mapSearchMatchesToLayout(App& app) {
         size_t mi = matchIndex;
         while (mi < app.searchMatches.size()) {
             auto& m = app.searchMatches[mi];
-            if (m.startPos >= rectEnd) break;
+            if (m.startPos > rectEnd || (m.length && m.startPos == rectEnd)) break;
 
             size_t mEnd = m.startPos + m.length;
             size_t overlapStart = std::max(rectStart, m.startPos);
             size_t overlapEnd = std::min(rectEnd, mEnd);
-            if (overlapStart < overlapEnd) {
+            if (!m.length || overlapStart < overlapEnd) {
                 float totalWidth = tr.rect.right - tr.rect.left;
                 float charWidth = totalWidth / static_cast<float>(tr.docLength);
                 float startX =
@@ -343,8 +372,21 @@ void searchHighlightRects(const App& app, float top, float bottom,
         // the first that reaches into this rect is found by halving. A
         // match that runs on past the rect is met again at the next one.
         auto match = std::partition_point(matches.begin(), matches.end(),
-            [rectStart](const App::SearchMatch& m) { return m.startPos + m.length <= rectStart; });
-        for (; match != matches.end() && match->startPos < rectEnd; ++match) {
+            [rectStart](const App::SearchMatch& m) { return m.startPos + m.length < rectStart; });
+        for (; match != matches.end() && match->startPos <= rectEnd; ++match) {
+            // Zero-width hits are insertion points. At adjacent run edges
+            // only the run chosen during mapping paints the mark.
+            if (!match->length && match->textRectIndex == (size_t)(&tr - app.textRects.data())) {
+                const size_t pos = match->startPos;
+                const bool trailing = pos == rectEnd;
+                D2D1_RECT_F edge;
+                if (selectionRangeRect(app, tr, trailing ? pos - 1 : pos, trailing ? pos : pos + 1, edge)) {
+                    const float x = trailing ? edge.right : edge.left;
+                    out.push_back({D2D1::RectF(x - 1, edge.top, x + 1, edge.bottom),
+                                   (size_t)(match - matches.begin())});
+                }
+                continue;
+            }
             const size_t from = std::max(rectStart, match->startPos);
             const size_t to = std::min(rectEnd, match->startPos + match->length);
             if (from >= to) continue;
