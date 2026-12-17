@@ -4938,10 +4938,20 @@ void handleEditorMouseWheel(App& app, HWND hwnd, float delta) {
         editorScrollHorizontally(app, hwnd, -delta * dpi(app, 60.0f));
         return;
     }
-    app.editorScrollY -= delta * dpi(app, 60.0f);
-    app.editorScrollY = std::max(0.0f, app.editorScrollY);
-    float maxScroll = std::max(0.0f, app.editorContentHeight - app.height);
-    app.editorScrollY = std::min(app.editorScrollY, maxScroll);
+    const float distance = delta * dpi(app, 60.0f);
+    const float editorMax = std::max(0.0f, app.editorContentHeight - app.height);
+    // When the source fits, only the preview can move, in either direction
+    // (#369). Otherwise let it scroll past the source's end on the way down
+    // (#85) and resume anchor sync on the way back up.
+    if (editSplitPreview(app) && (editorMax == 0.0f ||
+        (delta < 0 && app.editorScrollY >= editorMax - 1.0f))) {
+        app.editorScrollY = std::min(app.editorScrollY, editorMax);
+        const float previewMax = std::max(0.0f, app.contentHeight - app.height);
+        app.scrollY = std::clamp(app.scrollY - distance, 0.0f, previewMax);
+        app.targetScrollY = app.scrollY;
+    } else {
+        app.editorScrollY = std::clamp(app.editorScrollY - distance, 0.0f, editorMax);
+    }
     InvalidateRect(hwnd, nullptr, FALSE);
 }
 

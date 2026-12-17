@@ -1235,9 +1235,7 @@ void handleMouseWheel(App& app, HWND hwnd, WPARAM wParam, LPARAM lParam) {
         return;
     }
 
-    // Edit mode: the wheel scrolls the editor from either pane — the preview
-    // follows through the scroll-anchor sync, so the panes cannot drift
-    // apart and both sides always respond (#77)
+    // Route the wheel over either pane through the same scroll handler (#77).
     if (app.editMode && !app.editorReadingPreview && !editorLiveOn(app)) {
         float sepX = app.editorShowPreview
             ? app.width * app.editorSplitRatio
@@ -1248,19 +1246,6 @@ void handleMouseWheel(App& app, HWND hwnd, WPARAM wParam, LPARAM lParam) {
             return;
         }
         if (!ctrl) {
-            float editorMax = std::max(0.0f, app.editorContentHeight - (float)app.height);
-            if (delta < 0 && app.editorScrollY >= editorMax - 1.0f) {
-                // Editor is at its end: scroll the page's remaining tail
-                // directly (#85); the sync allows this overshoot. Same
-                // clamp as the sync, or the overshoot dies in the gap
-                // between the two formulas.
-                float maxScroll =
-                    std::max(0.0f, app.contentHeight - (float)app.height);
-                app.scrollY = std::min(app.scrollY - delta * dpi(app, 60.0f), maxScroll);
-                app.targetScrollY = app.scrollY;
-                InvalidateRect(hwnd, nullptr, FALSE);
-                return;
-            }
             handleEditorMouseWheel(app, hwnd, delta);
             return;
         }

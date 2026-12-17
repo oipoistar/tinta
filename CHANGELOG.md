@@ -6,6 +6,7 @@
 - Find and Replace start in the selected text. Clear Selection in the search bar to search the whole document. Suggested by @a86022 (#366)
 
 ### Fixed
+- Scroll the preview both ways with the mouse wheel when the Markdown source fits on screen. Reported by @moleculemove (#369)
 - Restore support for older x64 processors without AVX, which could crash when opening a file since 4.1.4. Reported by @2mrowman (#367)
 - Moving the pointer while a link opens in the browser no longer selects text. Reported by @kierenj (#368)
 

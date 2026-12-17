@@ -7,6 +7,7 @@
 #include "document.h"
 #include "editor.h"
 #include "input.h"
+#include "keystroke.h"
 #include "render.h"
 #include "settings.h"
 #include "utils.h"
@@ -134,6 +135,67 @@ void followsEditor(App& app, const std::string& source, const char* path, int wi
     }
     check(forward, "scrolling the source down never moves the preview up" + where);
     check(std::abs(app.scrollY - previewMax) <= 1.0f, "the wheel takes the preview to its end" + where);
+    const float end = app.editorScrollY;
+    handleMouseWheel(app, app.hwnd, MAKEWPARAM(0, WHEEL_DELTA), 0);
+    paintEditor(app);
+    syncPreviewToEditor(app);
+    check(app.editorScrollY < end && app.scrollY <= previous, "scrolling up resumes source sync" + where);
+    exitEditMode(app);
+}
+
+// Four local images take more space than their Markdown. With no source
+// scrollbar, the wheel must be able to take the preview back up too (#369).
+void shortSource(App& app, const std::string& path, int width, bool wrap) {
+    const std::string where = " (" + std::to_string(width) + (wrap ? ", wrap)" : ")");
+    app.width = width;
+    app.height = 760;
+    app.currentFile = path;
+    enterEditMode(app);
+    app.editorShowPreview = true;
+    app.editorWordWrap = wrap;
+    editorReparse(app);
+    ensureLayoutComplete(app);
+    app.editorScrollY = app.scrollY = app.targetScrollY = 0;
+    paintEditor(app);
+    const float limit = app.contentHeight - app.height;
+    const float step = dpi(app, 60.0f);
+    check(app.editorContentHeight <= app.height && limit > step && app.layoutBitmaps.size() == 4,
+          "only the preview scrolls and all four images are present" + where);
+
+    auto wheel = [&](int units) {
+        handleMouseWheel(app, app.hwnd, MAKEWPARAM(0, (short)units), 0);
+        check(app.scrollY >= 0 && app.scrollY <= limit && app.targetScrollY == app.scrollY,
+              "the wheel clamps the preview before the next frame" + where);
+        paintEditor(app);
+        syncPreviewToEditor(app);
+        check(app.editorScrollY == 0 && app.targetScrollY == app.scrollY,
+              "the source stays put and the preview target follows" + where);
+    };
+    app.mouseY = app.height / 2;
+    for (int x : {width * 3 / 4, width / 4}) {
+        app.mouseX = x;
+        wheel(-WHEEL_DELTA);
+        check(std::abs(app.scrollY - step) < 0.1f, "a notch scrolls the preview down" + where);
+        wheel(WHEEL_DELTA / 4);
+        check(std::abs(app.scrollY - 0.75f * step) < 0.1f, "a partial notch scrolls back up" + where);
+        wheel(-100 * WHEEL_DELTA);
+        check(app.scrollY == limit, "the preview stops at the bottom" + where);
+        wheel(WHEEL_DELTA);
+        check(std::abs(app.scrollY - (limit - step)) < 0.1f, "the preview leaves the bottom" + where);
+        wheel(100 * WHEEL_DELTA);
+        check(app.scrollY == 0, "the preview returns to the top without overshooting" + where);
+        app.scrollY = app.targetScrollY = 0;
+    }
+    app.editorScrollY = step;  // stale after resizing until the source fits
+    wheel(-WHEEL_DELTA);
+    wheel(WHEEL_DELTA);
+    if (!wrap) {
+        withKeysHeld({false, true}, [&] { wheel(-WHEEL_DELTA); });
+        check(app.scrollY == 0, "Shift+wheel stays horizontal" + where);
+    }
+    app.editorShowPreview = false;
+    wheel(-WHEEL_DELTA);
+    check(app.scrollY == 0, "the wheel leaves a hidden preview alone" + where);
     exitEditMode(app);
 }
 }
@@ -266,6 +328,9 @@ int runScrollSyncTests(const char* path) {
             editOpensWhereReading(app, variant.c_str(), size.first, size.second);
         if (failures != before) std::cerr << "  (in the" << label << " copy)\n";
     }
+    const auto shortPath = (fs::path(path).parent_path() / "short-source-369.md").string();
+    for (int width : {1400, 900})
+        for (bool wrap : {false, true}) shortSource(app, shortPath, width, wrap);
     DestroyWindow(app.hwnd); app.hwnd = nullptr; state.reset(); CoUninitialize();
     std::cout << "Scroll sync: " << failures << " failures\n";
     return failures ? 1 : 0;
