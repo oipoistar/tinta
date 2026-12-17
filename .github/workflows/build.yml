@@ -40,7 +40,10 @@ jobs:
         run: cmake --build build --config Release --parallel
 
       - name: Check the x64 release executable for the AVX regression
-        run: python tests/check_release_cpu.py build
+        run: |
+          python -B tests/test_release_cpu.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tests/check_release_cpu.py build
 
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure

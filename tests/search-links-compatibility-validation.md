@@ -89,3 +89,23 @@ build, 486 launches in total. The README case omits remote images.
 The first-frame medians changed between −1.38% and +0.87%. Rendering
 changed between −0.90% and +1.63%. The variation between batches was
 larger than the differences between builds on this machine.
+
+## 4.3 release check for switch tables (#367)
+
+[The first 4.3 run](https://github.com/oipoistar/tinta/actions/runs/50061020725)
+flagged two apparent AVX instructions at offsets 0x172A20 and 0x21C664.
+The runner did not retain the binary. The local Release build has switch
+tables in the corresponding renderer and editor functions. Reconstructing
+their addresses at the reported offsets in two data-only COFF objects
+reproduced both exact disassemblies with LINK. The renderer entry
+`C5 F8 16 00` decodes as `vmovhps xmm0,xmm0,qword ptr [rax]`. Two adjacent
+editor entries contain `42 C4 21 00 58 C4`, decoded as `vaddps xmm8,xmm15,xmm4`.
+
+The check now verifies the image-base load, indexed lookup, addition and
+indirect jump. Only contiguous entries targeting instruction boundaries
+in that function before the table are classified as data. Unknown layouts
+still fail. The local checker identified 23 and 5 destinations respectively.
+`python -B tests/test_release_cpu.py` exercises both layouts and rejects
+unverified ranges. The x64 release passed and the deliberately AVX-enabled
+build still failed on genuine instructions including `vpxor`. No physical
+pre-AVX CPU was available.
