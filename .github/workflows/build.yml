@@ -62,22 +62,20 @@ jobs:
             - Portable: download `tinta.exe` below and run it (SmartScreen may ask: "More info", then "Run anyway")
             - Optionally run `tinta.exe /register` to register Markdown, Mermaid and PlantUML files
 
-            **Adjust selections by touch, navigate long documents and read YAML properties in a table.**
+            **Find patterns across your notes and replace text in a selection or the whole document.**
 
             ### Added
-            - Drag either end of a text selection with a finger, pinch to zoom documents, images and sheets, and move, resize or connect cards by touch. By @SHM-white (#359)
-            - Follow links within a document and retrace your steps with the mouse Back and Forward buttons or Alt+Left and Alt+Right. Suggested by @suhail-enosis ([discussion #338](https://github.com/oipoistar/tinta/discussions/338))
-            - Collapse heading groups or expand the entire Contents outline without folding the page. Suggested by @megayu (#363)
-            - Choose **Table** in Settings → Frontmatter to see all YAML properties, including multiline values. Suggested by @megayu (#362)
-            - Control GitHub update checks separately from general notifications in Settings → General. Store installations keep using Store updates. Thanks to @triplem-adamknight ([discussion #353](https://github.com/oipoistar/tinta/discussions/353)) and @megayu (#364)
+            - Click `.*` or press `Ctrl+R` in Find or Replace to use regular expressions. Search the current document, other tabs, a folder or file names. In Replace, use `$1` through `$9` to reuse captured text. One undo restores every change from a regex Replace All.
+            - Select text before opening Find or Replace to work within that selection. Clear **Selection** to search the whole document. Suggested by @a86022 (#366)
 
             ### Changed
-            - Bold and italic work automatically next to Chinese, Japanese and Korean punctuation, as in `これは**「重要」**です`. Thanks to @megayu and @shinfd (#360)
-            - Swipe sideways on long, unwrapped Source lines. Tapping an editable field asks Windows to show the touch keyboard. By @SHM-white (#359)
+            - Ordinary searches are faster on long documents. Find still starts in literal mode, and F3 recalls the last search and its mode.
+            - Building from source now requires Visual Studio 2022 and CMake 3.22 or later. RE2 and Abseil are included in the portable executable.
 
             ### Fixed
-            - Scroll the wheel over empty space in the tab bar to switch tabs. You can still drag the window there. Reported by @megayu (#361)
-            - The portable app appears as **Tinta** in Task Manager. Reported by @megayu (#365)
+            - Scroll the preview in both directions when the Markdown source fits on screen. Reported by @moleculemove (#369)
+            - Open files again on older x64 processors without AVX. Reported by @2mrowman (#367)
+            - Clicking a link no longer starts a text selection when the pointer moves. Reported by @kierenj (#368)
 
             ### What's included
             - Export as HTML, DOCX, or PDF, plus optional Pandoc formats

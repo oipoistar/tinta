@@ -1,15 +1,21 @@
 # Changelog
 
-## [Unreleased]
+## [v4.3.0] - 2026-12-17
+
+Find patterns across your notes and replace text in a selection or the whole document.
 
 ### Added
-- Search with regular expressions in the document, open tabs, folder and file names. Click `.*` or press `Ctrl+R` in Find or Replace. Use `$1` through `$9` to reuse captured text.
-- Find and Replace start in the selected text. Clear Selection in the search bar to search the whole document. Suggested by @a86022 (#366)
+- Click `.*` or press `Ctrl+R` in Find or Replace to use regular expressions. Search the current document, other tabs, a folder or file names. In Replace, use `$1` through `$9` to reuse captured text. One undo restores every change from a regex Replace All.
+- Select text before opening Find or Replace to work within that selection. Clear **Selection** to search the whole document. Suggested by @a86022 (#366)
+
+### Changed
+- Ordinary searches are faster on long documents. Find still starts in literal mode, and F3 recalls the last search and its mode.
+- Building from source now requires Visual Studio 2022 and CMake 3.22 or later. RE2 and Abseil are included in the portable executable.
 
 ### Fixed
-- Scroll the preview both ways with the mouse wheel when the Markdown source fits on screen. Reported by @moleculemove (#369)
-- Restore support for older x64 processors without AVX, which could crash when opening a file since 4.1.4. Reported by @2mrowman (#367)
-- Moving the pointer while a link opens in the browser no longer selects text. Reported by @kierenj (#368)
+- Scroll the preview in both directions when the Markdown source fits on screen. Reported by @moleculemove (#369)
+- Open files again on older x64 processors without AVX. Reported by @2mrowman (#367)
+- Clicking a link no longer starts a text selection when the pointer moves. Reported by @kierenj (#368)
 
 ## [v4.2.2] - 2026-12-15
 
