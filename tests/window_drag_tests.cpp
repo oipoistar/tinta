@@ -132,6 +132,8 @@ void stripLayout(App& app) {
         ++visible;
         active |= hit.index == app.activeTab;
         if (tabStripVisible(app)) {
+            check(hit.rect.right > hit.rect.left, "every visible tab has a usable hit rectangle");
+            if (app.tabs[hit.index].pinned) continue;
             const int mid = (int)((hit.rect.left + hit.rect.right) / 2);
             check(tabDropInsertionIndex(app, {mid - 2, (LONG)dpi(app, 20)}) == hit.index &&
                   tabDropInsertionIndex(app, {mid + 2, (LONG)dpi(app, 20)}) == hit.index + 1,
@@ -171,7 +173,7 @@ int runWindowDragTests() {
             for (float scale : {1.0f, 1.5f, 2.0f}) {
                 app.contentScale = scale;
                 updateTextFormats(app);
-                for (int width : {325, 500, 650, 1050}) {
+                for (int width : {325, 375, 500, 650, 1050}) {
                     app.width = (int)(width * scale);
                     app.height = (int)(700 * scale);
                     // Reader, docked split editor (#245), and the full-width
@@ -188,6 +190,13 @@ int runWindowDragTests() {
                             for (int i = 0; i < count; ++i) app.tabs[i].title = L"Document " + std::to_wstring(i);
                             for (int active : {0, count / 2, count - 1}) {
                                 app.activeTab = active;
+                                stripLayout(app);
+                            }
+                            if (count > 1 && width == 375) {
+                                const int pins = count == 3 ? 1 : count - 2;
+                                for (int i = 0; i < pins; ++i) app.tabs[i].pinned = true;
+                                stripLayout(app);
+                                app.activeTab = pins - 1;
                                 stripLayout(app);
                             }
                         }

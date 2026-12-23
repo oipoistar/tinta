@@ -822,6 +822,7 @@ struct App {
         bool fileMissing = false;  // deleted/renamed on disk (red-grey dot)
         std::optional<std::string> viewerSource;
         FILETIME lastWrite{};      // for external-change conflicts (dirty tabs)
+        FILETIME failedActivationWrite{};  // don't repeat the same failed reload every timer tick
         // Pinned (#312): first in the row, narrow, spared by Close others
         // and the left and right sweeps, and back with the session
         bool pinned = false;
@@ -851,6 +852,8 @@ struct App {
     float tabWheelAccum = 0.0f;
     std::chrono::steady_clock::time_point tabWheelLast{};
     int tabSwitcherHover = -1;
+    int tabSwitcherFirst = 0;
+    int tabSwitcherWheel = 0;
     int hoveredTab = -1;               // strip hover for close-button reveal
     // Tab hover card (#246): a resting pointer shows the tab's full name
     // and folder below the strip; a click, key or wheel turn puts it away
@@ -867,7 +870,7 @@ struct App {
     D2D1_RECT_F tabStripRects[3] = {};  // min, max, close
     struct TabHit {
         D2D1_RECT_F rect{};
-        int index = -1;    // tab index; -2 = plus, -3 = chevron, -4 = pin, -5 = themes
+        int index = -1;    // tab index; -2 = plus, -3 = chevron, -4 = pin, -5 = themes, -6 = files
         D2D1_RECT_F closeRect{};
         bool hasClose = false;
         // The lone title accepts right-clicks while remaining draggable.
@@ -1018,6 +1021,7 @@ struct App {
 
     // Folder browser overlay
     bool showFolderBrowser = false;
+    bool folderFilesOnly = false;  // Follow the active document's directory
     float folderBrowserAnimation = 0.0f;  // 0 to 1 for slide-in from left
     std::wstring folderBrowserPath;       // Current directory being browsed
     struct FolderItem {
@@ -1025,6 +1029,18 @@ struct App {
         bool isDirectory;
     };
     std::vector<FolderItem> folderItems;
+    struct FolderPreview {
+        int row = -1;
+        POINT click{};
+        DWORD time = 0;
+        unsigned generation = 0;
+        bool openOnly = false;
+        std::string source;
+        std::vector<std::string> pendingImages;
+        std::vector<uint64_t> pendingDiagrams;
+        bool collecting = false;
+        Microsoft::WRL::ComPtr<ID2D1Bitmap> bitmap;
+    } folderPreview;
     int hoveredFolderIndex = -1;
     float folderBrowserScroll = 0.0f;     // Scroll offset for folder list
 

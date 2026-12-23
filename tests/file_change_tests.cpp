@@ -12,6 +12,7 @@
 #include "live_editor.h"
 #include "live_text.h"
 #include "overlays.h"
+#include "print.h"
 #include "render.h"
 #include "settings.h"
 #include "tabs.h"
@@ -229,8 +230,18 @@ int runFileChangeTests() {
     check(app.editorDirty, "a word typed in Live");
     tabActivate(app, app.hwnd, 1);
     replaceOutside(note, "## The steps", "## Steps again");
+    WIN32_FILE_ATTRIBUTE_DATA changed{};
+    check(GetFileAttributesExW(note.c_str(), GetFileExInfoStandard, &changed), "get the changed file time");
+    app.tabs[0].failedActivationWrite = changed.ftLastWriteTime;
+    openPrintPreview(app, app.hwnd);
+    check(app.showPrintPreview, "print preview opens after a failed activation");
     handleFileWatchTimer(app, app.hwnd);
-    check(app.activeTab == 0 && app.confirmExitPending && app.confirmExitExternal,
+    handleFileWatchTimer(app, app.hwnd);
+    check(app.showPrintPreview && app.activeTab == 1 && !app.confirmExitPending,
+          "the same failed write cannot keep closing print preview");
+    writeOutside(note, readBytes(note));
+    handleFileWatchTimer(app, app.hwnd);
+    check(!app.showPrintPreview && app.activeTab == 0 && app.confirmExitPending && app.confirmExitExternal,
           "#311: unsaved edits behind another tab: Tinta goes to the tab and asks");
     app.confirmExitOpenedAt -= std::chrono::seconds(1);
     keystroke(app, VK_ESCAPE);

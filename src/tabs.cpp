@@ -285,8 +285,11 @@ bool windowCloseAsks(App& app, HWND hwnd) {
     for (size_t i = 0; i < app.tabs.size(); i++) {
         bool dirty = (int)i == app.activeTab ? app.unsavedNow() : (app.tabs[i].editMode && app.tabs[i].editorDirty);
         if (!dirty) continue;
-        if ((int)i != app.activeTab) {
-            tabActivate(app, hwnd, (int)i);
+        if ((int)i != app.activeTab && !tabActivate(app, hwnd, (int)i)) {
+            app.pendingWindowClose = false;
+            signalPushKey(app, SIG_ERROR, SIGI_FILE, "toast.file_open_failed",
+                          app.tabs[i].title, toWide(app.tabs[i].path));
+            return true;  // block WM_CLOSE without asking about the wrong document
         }
         app.pendingWindowClose = true;
         app.confirmExitPending = true;
@@ -298,10 +301,10 @@ bool windowCloseAsks(App& app, HWND hwnd) {
     return false;
 }
 
-void tabActivate(App& app, HWND hwnd, int index) {
+bool tabActivate(App& app, HWND hwnd, int index) {
     tabsInit(app);
-    if (index < 0 || index >= (int)app.tabs.size()) return;
-    if (index == app.activeTab) return;
+    if (index < 0 || index >= (int)app.tabs.size()) return false;
+    if (index == app.activeTab) return true;
 
     // Resolve the destination before leaving the current tab. A failed
     // open must not attach the previous document to the destination tab.
@@ -309,7 +312,14 @@ void tabActivate(App& app, HWND hwnd, int index) {
     auto source = readViewerSource(destination.path);
     if (!source && app.keepDeletedTabs) source = destination.viewerSource;
     if (!source && destination.editMode) source = toUtf8(destination.editorText);
-    if (!destination.path.empty() && !source) return;
+    if (!destination.path.empty() && !source) return false;
+
+    // Even a readable file can fail to parse. Keep the current editor and
+    // selection intact until the destination has a usable document tree.
+    const auto path = toWide(destination.path);
+    const auto parsed = path.empty() ? parseDocument(app.parser, std::string(), path)
+                                     : parseDocument(app.parser, *source, path);
+    if (!parsed.success || !parsed.root) return false;
 
     // Leaving an embedded Learn document: an empty tab activated later
     // shows the launcher again
@@ -321,25 +331,21 @@ void tabActivate(App& app, HWND hwnd, int index) {
     App::DocTab& tab = app.tabs[index];
 
     if (!tab.path.empty()) {
-        // openDocumentInViewer saves the old reading position and restores
-        // the new one; parse + viewport-first layout makes this feel instant
-        openDocumentSourceInViewer(app, toWide(tab.path), *source);
+        tab.failedActivationWrite = {};
+        openDocumentSourceInViewer(app, path, *source, parsed);
         if (app.keepDeletedTabs) tab.viewerSource = std::move(source);
-        tab.fileMissing = GetFileAttributesW(toWide(tab.path).c_str()) ==
-                          INVALID_FILE_ATTRIBUTES;
+        tab.fileMissing = GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES;
     } else {
         // Untitled note: swap in an empty document so the preview pane
         // does not keep showing the previous tab's content. No file opens
         // to save the one being left's place on the way (#279).
         persistLeavingPosition(app);
         app.currentFile.clear();
+        syncCurrentFolder(app);
         app.sourceText.clear();
         app.annotations.clear();
-        auto result = parseDocument(app.parser, std::string(), app.currentFile);
-        if (result.success) {
-            app.root = result.root;
-            app.parseTimeUs = result.parseTimeUs;
-        }
+        app.root = parsed.root;
+        app.parseTimeUs = parsed.parseTimeUs;
         app.scrollY = app.targetScrollY = 0;
         app.scrollX = app.targetScrollX = 0;
         app.layoutDirty = true;
@@ -375,19 +381,18 @@ void tabActivate(App& app, HWND hwnd, int index) {
     }
     updateWindowTitle(app);
     InvalidateRect(hwnd, nullptr, FALSE);
+    return true;
 }
 
-void tabOpenPath(App& app, HWND hwnd, const std::string& utf8Path,
+bool tabOpenPath(App& app, HWND hwnd, const std::string& utf8Path,
                  bool activate, int insertBefore) {
     tabsInit(app);
-    // A path that is already open switches to its tab instead of duplicating
+    const auto target = absoluteFilePath(utf8Path);
     for (size_t i = 0; i < app.tabs.size(); i++) {
         const std::string& existing =
             (int)i == app.activeTab ? app.currentFile : app.tabs[i].path;
-        if (!utf8Path.empty() && _stricmp(existing.c_str(),
-                                          utf8Path.c_str()) == 0) {
-            if (activate) tabActivate(app, hwnd, (int)i);
-            return;
+        if (!target.empty() && samePathText(absoluteFilePath(existing), target)) {
+            return !activate || tabActivate(app, hwnd, (int)i);
         }
     }
     App::DocTab tab;
@@ -396,7 +401,7 @@ void tabOpenPath(App& app, HWND hwnd, const std::string& utf8Path,
     tab.title = titleForPath(app, utf8Path);
     tab.openModePending = !utf8Path.empty();  // placed when first shown (#322)
     cacheViewerSource(app, tab);
-    if (!utf8Path.empty() && !tab.viewerSource && !std::ifstream(toWide(utf8Path))) return;
+    if (!utf8Path.empty() && !tab.viewerSource && !std::ifstream(toWide(utf8Path))) return false;
     int index = insertBefore < 0 ? (int)app.tabs.size()
                                : std::min(insertBefore, (int)app.tabs.size());
     index = std::max(index, tabsPinnedCount(app));  // never among the pinned (#312)
@@ -405,10 +410,15 @@ void tabOpenPath(App& app, HWND hwnd, const std::string& utf8Path,
     // parks its editor buffer; insertion may have shifted that tab right.
     if (app.activeTab >= index) ++app.activeTab;
     if (activate) {
-        tabActivate(app, hwnd, index);
+        if (!tabActivate(app, hwnd, index)) {
+            app.tabs.erase(app.tabs.begin() + index);
+            if (app.activeTab > index) --app.activeTab;
+            return false;
+        }
     } else {
         InvalidateRect(hwnd, nullptr, FALSE);
     }
+    return true;
 }
 
 namespace {
@@ -589,6 +599,7 @@ void becomeStartPage(App& app, HWND hwnd) {
     app.sourceText.clear();
     app.annotations.clear();
     app.currentFile.clear();
+    syncCurrentFolder(app);
     auto result = parseDocument(app.parser, std::string(), app.currentFile);
     if (result.success) {
         app.root = result.root;
@@ -717,6 +728,7 @@ void tabOpenStartPage(App& app, HWND hwnd) {
     app.tabs.push_back(std::move(tab));
     app.activeTab = (int)app.tabs.size() - 1;
     app.currentFile.clear();
+    syncCurrentFolder(app);
     auto result = parseDocument(app.parser, std::string(), app.currentFile);
     if (result.success) {
         app.root = result.root;
@@ -749,6 +761,7 @@ void tabOpenQuickNote(App& app, HWND hwnd) {
     // The preview pane renders app.root: swap in an empty document so the
     // fresh note does not preview the previous tab's content
     app.currentFile.clear();
+    syncCurrentFolder(app);
     auto result = parseDocument(app.parser, std::string(), app.currentFile);
     if (result.success) {
         app.root = result.root;
@@ -776,13 +789,13 @@ struct StripMetrics {
     float tabsRight = 0.0f;   // before + / chevron / caption buttons
     float tabWidth = 0.0f;
     bool compressed = false;  // chevron shown
+    bool showPlus = true;
     float plusX = 0.0f;
     float chevronX = 0.0f;
     int firstVisible = 0;     // the first of the other tabs in view
     int visibleCount = 0;     // how many of them
-    // Pinned tabs (#312) lead the row, narrow and always in view; the
-    // others start after them
-    int pinnedCount = 0;
+    // Pinned tabs lead the row. Hidden pins remain in the switcher.
+    int pinnedCount = 0, firstPinned = 0, visiblePinned = 0;
     float pinnedWidth = 0.0f;
     float unpinnedLeft = 0.0f;
     float gap = 0.0f;
@@ -792,28 +805,43 @@ StripMetrics stripMetrics(const App& app) {
     StripMetrics m;
     m.height = chromeTopHeight(app);
     // Tabs clear the edit-mode tool rail instead of hiding under it
-    m.tabsLeft = std::max(dpi(app, 40.0f),
+    m.tabsLeft = std::max(filesButtonRect(app).right,
                           editRailWidth(app) + dpi(app, 8.0f));
     float plusW = dpi(app, 30.0f);
     float chevronW = dpi(app, 32.0f);
     float gap = m.gap = dpi(app, 2.0f);
     m.pinnedCount = tabsPinnedCount(app);
     m.pinnedWidth = dpi(app, 40.0f);
-    m.unpinnedLeft = m.tabsLeft + (m.pinnedWidth + gap) * (float)m.pinnedCount;
     const int total = (int)app.tabs.size();
-    const int unpinned = total - m.pinnedCount;
-    int count = std::max(unpinned, 1);
-
-    // The tab row ends where the title bar's drag gap begins
-    float rowRight = titleDragRect(app).left;
-    float available = std::max(0.0f, rowRight - m.unpinnedLeft - plusW - dpi(app, 4.0f));
-    float natural = dpi(app, 190.0f);
-    float minimum = dpi(app, 60.0f);
-    float per = (available - gap * (count - 1)) / (float)count;
-    m.compressed = count > 1 && per < dpi(app, 150.0f);
+    const int active = std::clamp(app.activeTab, 0, std::max(total - 1, 0));
+    int unpinned = total - m.pinnedCount;
+    const int count = std::max(unpinned, 1);
+    const float natural = dpi(app, 190.0f), minimum = dpi(app, 60.0f);
+    const float pitch = m.pinnedWidth + gap;
+    float room = titleDragRect(app).left - m.tabsLeft - plusW - dpi(app, 4.0f);
+    const float remaining = room - pitch * m.pinnedCount;
+    const float needed = unpinned > 1 ? count * dpi(app, 150) + gap * (count - 1) : (unpinned ? minimum : -gap);
+    m.compressed = total > 1 && remaining < needed;
+    m.visiblePinned = m.pinnedCount;
     if (m.compressed) {
-        available = std::max(0.0f, available - chevronW - gap);
+        room -= chevronW + gap;
+        if (room < dpi(app, 16)) {
+            m.showPlus = false;
+            room += plusW + gap;
+        }
+        const float pinRoom = room - (unpinned ? minimum : -gap);
+        m.visiblePinned = std::clamp((int)(pinRoom / pitch), 0, m.pinnedCount);
+        if (active < m.pinnedCount) {
+            if (!m.visiblePinned) {
+                m.visiblePinned = 1;
+                m.pinnedWidth = std::clamp(room, 0.0f, m.pinnedWidth);
+                unpinned = 0;
+            }
+            m.firstPinned = std::max(0, active + 1 - m.visiblePinned);
+        }
     }
+    m.unpinnedLeft = m.tabsLeft + (m.pinnedWidth + gap) * m.visiblePinned;
+    const float available = std::max(0.0f, room - pitch * m.visiblePinned);
     // Overflow uses the existing switcher rather than covering the drag
     // region or caption buttons. Keep the active tab in the visible range.
     m.visibleCount = unpinned <= 0 ? 0 : std::min(count, std::max(1, (int)((available + gap) / (minimum + gap))));
@@ -821,7 +849,6 @@ StripMetrics stripMetrics(const App& app) {
     // Half-pixel widths make the active tab's one-pixel border uneven.
     m.tabWidth = std::floor(std::max(0.0f, std::min(natural, (available - gap * (shown - 1)) / shown)));
     m.firstVisible = std::clamp(app.tabFirstVisible, m.pinnedCount, std::max(m.pinnedCount, total - m.visibleCount));
-    const int active = std::clamp(app.activeTab, 0, std::max(total - 1, 0));
     if (active >= m.pinnedCount && m.visibleCount > 0) {
         if (active < m.firstVisible) m.firstVisible = active;
         if (active >= m.firstVisible + m.visibleCount) m.firstVisible = active - m.visibleCount + 1;
@@ -829,13 +856,13 @@ StripMetrics stripMetrics(const App& app) {
     m.tabsRight = m.visibleCount > 0 ? m.unpinnedLeft + (m.tabWidth + gap) * m.visibleCount - gap
                                      : m.unpinnedLeft - (m.pinnedCount > 0 ? gap : 0.0f);
     m.plusX = m.tabsRight + dpi(app, 4.0f);
-    m.chevronX = m.plusX + plusW + gap;
+    m.chevronX = m.plusX + (m.showPlus ? plusW + gap : 0);
     return m;
 }
 
 // Where tab i sits in the row as laid out above, and how wide it is
 float tabLeftAt(const StripMetrics& m, int i) {
-    if (i < m.pinnedCount) return m.tabsLeft + (m.pinnedWidth + m.gap) * (float)i;
+    if (i < m.pinnedCount) return m.tabsLeft + (m.pinnedWidth + m.gap) * (float)(i - m.firstPinned);
     return m.unpinnedLeft + (m.tabWidth + m.gap) * (float)(i - m.firstVisible);
 }
 float tabWidthAt(const StripMetrics& m, int i) { return i < m.pinnedCount ? m.pinnedWidth : m.tabWidth; }
@@ -890,9 +917,7 @@ bool tabReceiveCopyData(App& app, HWND hwnd, const COPYDATASTRUCT& data) {
         if (!ScreenToClient(hwnd, &point)) return false;
         index = tabDropInsertionIndex(app, point);
     }
-    tabOpenPath(app, hwnd, std::string(path, length), true, index);
-    return app.activeTab >= 0 && app.activeTab < (int)app.tabs.size() &&
-           _stricmp(app.currentFile.c_str(), path) == 0;
+    return tabOpenPath(app, hwnd, std::string(path, length), true, index);
 }
 
 bool tabSendDrop(HWND target, const std::string& utf8Path, POINT screenPoint) {
@@ -922,6 +947,27 @@ D2D1_RECT_F pinButtonRect(const App& app) {
                        chromeTopHeight(app));
 }
 
+D2D1_RECT_F filesButtonRect(const App& app) {
+    const float left = appMenuButtonRect(app).right;
+    // Reserve the title's close and new-tab controls before the optional sidebar.
+    const bool fits = themeButtonRect(app).left - left >= dpi(app, 32 + 4 + 64);
+    const float width = app.editMode || app.currentFile.empty() || !fits ? 0 : dpi(app, 32);
+    return D2D1::RectF(left, 0, left + width, chromeTopHeight(app));
+}
+
+TablessButtons tablessButtons(const App& app, float left, float textRight, float right) {
+    TablessButtons result;
+    const bool document = !startPageActive(app);
+    const bool plus = right - left >= dpi(app, document ? 64.0f : 38.0f);
+    float next = textRight + dpi(app, 10);
+    if (document && right - left >= dpi(app, 20)) {
+        result.closeX = std::min(next, right - dpi(app, plus ? 64.0f : 20.0f));
+        next = result.closeX + dpi(app, 26);
+    }
+    if (plus) result.plusX = std::min(next, right - dpi(app, 38));
+    return result;
+}
+
 D2D1_RECT_F themeButtonRect(const App& app) {
     const float right = pinButtonRect(app).left;
     const float left = right - pinButtonWidth(app);
@@ -941,7 +987,7 @@ D2D1_RECT_F titleDragRect(const App& app) {
     right = std::max(appMenuButtonRect(app).right, right);
     // A very narrow split pane still needs a title/tab context target and
     // room for its controls. Reduce the gap only after that space runs out.
-    const float controlsLeft = std::max(dpi(app, 40.0f), editRailWidth(app) + dpi(app, 8.0f));
+    const float controlsLeft = std::max(filesButtonRect(app).right, editRailWidth(app) + dpi(app, 8.0f));
     const float gap = std::clamp(right - controlsLeft - dpi(app, 84.0f), 0.0f, dpi(app, 32.0f));
     return D2D1::RectF(right - gap, 0.0f, right, chromeTopHeight(app));
 }
@@ -1098,6 +1144,23 @@ void renderTabStrip(App& app) {
     }
 
     app.tabHits.clear();
+    const auto files = filesButtonRect(app);
+    if (files.right > files.left) {
+        const bool active = app.showFolderBrowser && app.folderFilesOnly;
+        const bool hover = app.mouseX >= files.left && app.mouseX < files.right &&
+                           app.mouseY >= files.top && app.mouseY < files.bottom;
+        const float cx = (files.left + files.right) / 2;
+        const float u = dpi(app, 1);
+        const auto ink = active ? themeUiAccent(app.theme) : hover ? text : muted;
+        if (active || hover)
+            paint::fillRound(app, D2D1::RectF(cx - 14*u, centre - 14*u, cx + 14*u, centre + 14*u),
+                             5*u, paint::alpha(ink, 0.12f));
+        paint::strokeRound(app, D2D1::RectF(cx - 8*u, centre - 6*u, cx + 8*u, centre + 6*u),
+                           2*u, ink, 1.4f*u);
+        paint::line(app, D2D1::Point2F(cx - 3*u, centre - 6*u),
+                    D2D1::Point2F(cx - 3*u, centre + 6*u), ink, 1.4f*u);
+        app.tabHits.push_back({files, -6});
+    }
 
     bool tabless = !tabStripVisible(app);
     if (tabless) {
@@ -1109,7 +1172,7 @@ void renderTabStrip(App& app) {
             title = app.tabs[0].title;
             if (app.unsavedNow()) title = L"* " + title;
         }
-        float textLeft = std::max(iconCell + dpi(app, 4.0f),
+        float textLeft = std::max(files.right + dpi(app, 4.0f),
                                   editRailWidth(app) + dpi(app, 8.0f));
         float textRight = textLeft;
         float maxRight = titleDragRect(app).left;
@@ -1135,11 +1198,10 @@ void renderTabStrip(App& app) {
         // A document's lone tab still closes: a small x after the title
         // lands on the start page. The launcher itself shows none - the
         // window's own close button is the way out there.
-        float nextX = textRight + dpi(app, 10.0f);
-        if (!startPageActive(app)) {
+        const auto buttons = tablessButtons(app, textLeft, textRight, maxRight);
+        if (buttons.closeX >= 0) {
             float cbSize = dpi(app, 20.0f);
-            float cbX = std::min(nextX, maxRight - dpi(app, 38.0f) -
-                                            cbSize - dpi(app, 6.0f));
+            float cbX = buttons.closeX;
             float cbY = centre - cbSize * 0.5f;
             D2D1_RECT_F cb =
                 D2D1::RectF(cbX, cbY, cbX + cbSize, cbY + cbSize);
@@ -1164,10 +1226,8 @@ void renderTabStrip(App& app) {
             hit.hasClose = true;
             hit.contextRect = D2D1::RectF(textLeft, 0, cb.right, stripH);
             app.tabHits.push_back(hit);
-            nextX = cb.right + dpi(app, 6.0f);
         }
-        float plusX = std::min(nextX, maxRight - dpi(app, 38.0f));
-        drawPlusButton(app, plusX, stripH, faint, muted);
+        if (buttons.plusX >= 0) drawPlusButton(app, buttons.plusX, stripH, faint, muted);
     } else {
         StripMetrics m = stripMetrics(app);
         app.tabFirstVisible = m.firstVisible;
@@ -1184,9 +1244,8 @@ void renderTabStrip(App& app) {
             D2D1::RectF(m.tabsLeft - haloReach, 0, m.tabsRight + haloReach, stripH),
             D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
 
-        // The pinned tabs, all of them, then the others in view (#312)
         std::vector<int> shown;
-        for (int i = 0; i < m.pinnedCount; i++) shown.push_back(i);
+        for (int i = m.firstPinned; i < m.firstPinned + m.visiblePinned; i++) shown.push_back(i);
         for (int i = m.firstVisible; i < m.firstVisible + m.visibleCount; i++) shown.push_back(i);
         for (int i : shown) {
             // Pulled clear of the strip: the slot stays as a gap while
@@ -1356,7 +1415,7 @@ void renderTabStrip(App& app) {
         app.renderTarget->PopAxisAlignedClip();
 
         // + new tab
-        drawPlusButton(app, m.plusX, stripH, faint, muted);
+        if (m.showPlus) drawPlusButton(app, m.plusX, stripH, faint, muted);
         float plusSize = dpi(app, 28.0f);
         float plusY = centre - plusSize * 0.5f;
 
@@ -1504,14 +1563,37 @@ void renderTabStrip(App& app) {
     }
 }
 
+static int switcherRows(const App& app) {
+    const float room = app.height - chromeTopHeight(app) - dpi(app, 4 + 26 + 8 + 4);
+    return std::min((int)app.tabs.size(), std::max(1, (int)(room / dpi(app, 32))));
+}
+
+void scrollTabSwitcher(App& app, int delta) {
+    app.tabSwitcherWheel += delta;
+    const int steps = app.tabSwitcherWheel / WHEEL_DELTA;
+    app.tabSwitcherWheel %= WHEEL_DELTA;
+    const int last = (int)app.tabs.size() - switcherRows(app);
+    const int first = std::clamp(app.tabSwitcherFirst - steps, 0, last);
+    if (first == app.tabSwitcherFirst) return;
+    app.tabSwitcherFirst = first;
+    app.tabSwitcherHover = -1;
+    // A click can arrive before the invalidated menu repaints.
+    int index = first;
+    for (auto& hit : app.tabSwitcherHits) hit.second = index++;
+    InvalidateRect(app.hwnd, nullptr, FALSE);
+}
+
 void renderTabSwitcher(App& app) {
     if (!app.showTabSwitcher || app.tabs.size() < 2) return;
     float stripH = chromeTopHeight(app);
-    float width = dpi(app, 280.0f);
+    float width = std::min(dpi(app, 280.0f), app.width - dpi(app, 16));
     float rowH = dpi(app, 32.0f);
     float headH = dpi(app, 26.0f);
     float padY = dpi(app, 4.0f);
-    float height = headH + padY * 2.0f + rowH * (float)app.tabs.size();
+    const int rows = switcherRows(app);
+    const int last = (int)app.tabs.size() - rows;
+    app.tabSwitcherFirst = std::clamp(app.tabSwitcherFirst, 0, last);
+    float height = headH + padY * 2.0f + rowH * rows;
     float x = (float)app.width - captionButtonWidth(app) * 3.0f - width -
               dpi(app, 8.0f);
     if (x < dpi(app, 8.0f)) x = dpi(app, 8.0f);
@@ -1550,10 +1632,18 @@ void renderTabSwitcher(App& app) {
             app.brush);
     }
 
-    for (size_t i = 0; i < app.tabs.size(); i++) {
+    if (last > 0) {
+        const float track = rowH * rows;
+        const float thumb = std::max(dpi(app, 12), track * rows / (float)app.tabs.size());
+        const float top = y + headH + padY + (track - thumb) * app.tabSwitcherFirst / last;
+        paint::fillRound(app, D2D1::RectF(x + width - dpi(app, 5), top, x + width - dpi(app, 2), top + thumb),
+                         dpi(app, 1.5f), paint::alpha(text, 0.4f));
+    }
+    for (int rowIndex = 0; rowIndex < rows; ++rowIndex) {
+        const int i = app.tabSwitcherFirst + rowIndex;
         bool active = (int)i == app.activeTab;
         bool hovered = (int)i == app.tabSwitcherHover;
-        float rowY = y + headH + padY + rowH * (float)i;
+        float rowY = y + headH + padY + rowH * rowIndex;
         D2D1_RECT_F row = D2D1::RectF(x + dpi(app, 4.0f), rowY,
                                       x + width - dpi(app, 4.0f),
                                       rowY + rowH - dpi(app, 2.0f));
@@ -1949,10 +2039,14 @@ bool tabStripMouseDown(App& app, HWND hwnd, int x, int y, bool middle) {
             y > hit.rect.bottom) {
             continue;
         }
-        if (hit.index == -5) {
+        if (hit.index == -6 || hit.index == -5) {
             if (middle || !appMenuAvailable(app) || app.showHelp || app.showThemeChooser) return true;
-            openThemeChooser(app, true);
-            InvalidateRect(hwnd, nullptr, FALSE);
+            if (hit.index == -6) {
+                toggleCurrentFolder(app, hwnd);
+            } else {
+                openThemeChooser(app, true);
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
             return true;
         }
         if (hit.index == -2) {
@@ -1965,6 +2059,8 @@ bool tabStripMouseDown(App& app, HWND hwnd, int x, int y, bool middle) {
             if (!middle) {
                 app.showTabSwitcher = !app.showTabSwitcher;
                 app.tabSwitcherHover = -1;
+                app.tabSwitcherFirst = app.tabSwitcherWheel = 0;
+                app.tabSwitcherHits.clear();
                 InvalidateRect(hwnd, nullptr, FALSE);
             }
             return true;
@@ -2505,8 +2601,9 @@ void tabDragMove(App& app, HWND hwnd, int x, int y) {
     StripMetrics m = stripMetrics(app);
     int slot;
     if (app.tabs[app.tabDragIndex].pinned) {
-        slot = (int)(((float)x - m.tabsLeft) / (m.pinnedWidth + m.gap));
-        slot = std::clamp(slot, 0, std::max(m.pinnedCount - 1, 0));
+        if (!m.visiblePinned) return;
+        slot = m.firstPinned + (int)(((float)x - m.tabsLeft) / (m.pinnedWidth + m.gap));
+        slot = std::clamp(slot, m.firstPinned, m.firstPinned + m.visiblePinned - 1);
     } else {
         slot = m.firstVisible + (int)(((float)x - m.unpinnedLeft) / (m.tabWidth + m.gap));
         slot = std::clamp(slot, m.firstVisible, m.firstVisible + std::max(m.visibleCount, 1) - 1);

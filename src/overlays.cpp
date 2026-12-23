@@ -30,7 +30,7 @@ static void promptChipShadow(App& app, const D2D1_RECT_F& r, float radius);
 #include <cmath>
 #include <utility>
 
-// Panel footers stay on one line even at the minimum panel width.
+// Panel labels and footers stay on one line even at the minimum panel width.
 void panelFooterText(App& app, const wchar_t* text, const D2D1_RECT_F& rect) {
     if (!app.signalSmallFormat || rect.right <= rect.left || rect.bottom <= rect.top) return;
     IDWriteTextLayout* layout = nullptr;
@@ -443,6 +443,28 @@ static void drawPageGlyph(App& app, float cx, float cy, float s,
     }
 }
 
+static void drawPeekPanel(App& app, const D2D1_RECT_F& p, const std::wstring& title, ID2D1Bitmap* bitmap);
+
+D2D1_RECT_F folderPreviewRect(const App& app) {
+    const auto& preview = app.folderPreview;
+    if (!app.showFolderBrowser || !app.folderFilesOnly || !preview.bitmap || !app.folderBrowserFormat ||
+        preview.row < 0 || preview.row >= (int)app.folderItems.size() ||
+        preview.generation != app.renderTargetGeneration) return {};
+    const auto g = folderBrowserMetrics(app);
+    const auto size = preview.bitmap->GetSize();
+    const float gap = dpi(app, 10);
+    const float titleH = dpi(app, 22);
+    const float room = app.height - g.cardTop - 2 * gap - titleH - 2;
+    const float width = documentViewportWidth(app) - 2 * gap - 2;
+    if (width < dpi(app, 48) || room <= 0) return {};
+    const float scale = std::min({1.0f, width / size.width, room / size.height});
+    const float x = documentViewportX(app) + gap;
+    const float h = size.height * scale + titleH + 2;
+    const float rowY = g.listStartY + folderItemContentY(g, preview.row) - app.folderBrowserScroll;
+    const float y = std::max(g.cardTop + gap, std::min(rowY, app.height - gap - h));
+    return D2D1::RectF(x, y, x + size.width * scale + 2, y + h);
+}
+
 void renderFolderBrowser(App& app) {
     // Animate in (slide from left) - only invalidate while progressing
     if (app.folderBrowserAnimation < 1.0f) {
@@ -747,13 +769,13 @@ void renderFolderBrowser(App& app) {
         // the list reads as a picker while clicking through documents
         std::wstring currentName;
         {
-            std::wstring wcur = toWide(app.currentFile);
+            std::wstring wcur = app.folderFilesOnly ? absoluteFilePath(app.currentFile) : toWide(app.currentFile);
             std::wstring wdir = app.folderBrowserPath;
             if (!wdir.empty() && wdir.back() != L'\\' && wdir.back() != L'/') {
                 wdir += L'\\';
             }
             if (wcur.size() > wdir.size() &&
-                _wcsnicmp(wcur.c_str(), wdir.c_str(), wdir.size()) == 0 &&
+                samePathText(std::wstring_view(wcur).substr(0, wdir.size()), wdir) &&
                 wcur.find_first_of(L"\\/", wdir.size()) == std::wstring::npos) {
                 currentName = wcur.substr(wdir.size());
             }
@@ -771,12 +793,9 @@ void renderFolderBrowser(App& app) {
             if (!app.signalSmallFormat) return;
             D2D1_COLOR_F lc = themeUiText(app.theme); lc.a = 0.45f * anim;
             app.brush->SetColor(lc);
-            const wchar_t* text = tr(app, key);
-            app.renderTarget->DrawText(text, (UINT32)wcslen(text),
-                app.signalSmallFormat,
+            panelFooterText(app, tr(app, key),
                 D2D1::RectF(rowLeft + dpi(app, 8.0f), y + dpi(app, 4.0f),
-                            rowRight, y + g.labelH),
-                app.brush);
+                            rowRight, y + g.labelH));
         };
         float contentBase = listStartY + namingOffset - app.folderBrowserScroll;
         if (g.hasDirs) drawLabel("browser.folders", contentBase);
@@ -801,7 +820,7 @@ void renderFolderBrowser(App& app) {
                               app.mouseY <= g.listBottom);
 
             bool isCurrent = !item.isDirectory && !currentName.empty() &&
-                             _wcsicmp(item.name.c_str(), currentName.c_str()) == 0;
+                             samePathText(item.name, currentName);
             bool isMd = !item.isDirectory &&
                         qmd::fileRefIsMarkdown(toUtf8(item.name));
 
@@ -822,8 +841,9 @@ void renderFolderBrowser(App& app) {
                     D2D1::RoundedRect(rowRect, dpi(app, uiscale::radiusControl), dpi(app, uiscale::radiusControl)),
                     app.brush, 1.0f);
             }
-            if (isHovered) {
-                app.hoveredFolderIndex = (int)i;
+            if (isHovered) app.hoveredFolderIndex = (int)i;
+            if (isHovered || (app.folderPreview.row == (int)i &&
+                              (app.folderPreview.bitmap || app.folderPreview.openOnly))) {
                 D2D1_COLOR_F hoverColor = themeUiText(app.theme);
                 hoverColor.a = 0.06f * anim;
                 app.brush->SetColor(hoverColor);
@@ -910,25 +930,28 @@ void renderFolderBrowser(App& app) {
         if (app.signalSmallFormat) {
             D2D1_COLOR_F hc = themeUiText(app.theme); hc.a = 0.48f * anim;
             app.brush->SetColor(hc);
-            wchar_t counts[96];
+            std::wstring counts;
             if (app.folderBrowserNaming != 0) {
-                wcscpy_s(counts, tr(app, app.folderBrowserNaming == 2
-                                             ? "browser.naming_folder"
-                                             : "browser.naming_file"));
+                counts = tr(app, app.folderBrowserNaming == 2 ? "browser.naming_folder" : "browser.naming_file");
+            } else if (app.folderFilesOnly && app.folderPreview.openOnly) {
+                counts = tr(app, "browser.open_only");
+                counts += L" " + app.folderItems[app.folderPreview.row].name;
+            } else if (app.folderFilesOnly) {
+                counts = std::wstring(tr(app, "browser.files")) + L"  " + std::to_wstring(app.folderItems.size());
             } else {
                 int dirs = g.dirCount;
                 for (const auto& it : app.folderItems) {
                     if (it.isDirectory && it.name == L"..") { dirs--; break; }
                 }
-                swprintf_s(counts, tr(app, "browser.counts"), dirs,
-                           (int)app.folderItems.size() - g.dirCount);
+                wchar_t text[96];
+                swprintf_s(text, tr(app, "browser.counts"), dirs, (int)app.folderItems.size() - g.dirCount);
+                counts = text;
             }
-            panelFooterText(app, counts,
+            panelFooterText(app, counts.c_str(),
                 D2D1::RectF(g.cardLeft + padding, footTop + dpi(app, 7.0f),
                             g.cardRight - padding, g.cardBottom));
-            const wchar_t* hint = tr(app, app.folderBrowserNaming != 0
-                                              ? "browser.naming_hint"
-                                              : "browser.hint");
+            const wchar_t* hint = app.folderBrowserNaming != 0 ? tr(app, "browser.naming_hint")
+                                  : app.folderFilesOnly ? L"Ctrl+B" : tr(app, "browser.hint");
             float hw = measureText(app, hint, app.signalSmallFormat);
             if (measureText(app, counts, app.signalSmallFormat) + hw + dpi(app, 12.0f) <
                 g.cardRight - g.cardLeft - padding * 2) {
@@ -941,6 +964,9 @@ void renderFolderBrowser(App& app) {
         }
     }
     renderSidePanelResizeGrip(app, SidePanel::Browser);
+    const auto preview = folderPreviewRect(app);
+    if (preview.right > preview.left)
+        drawPeekPanel(app, preview, app.folderItems[app.folderPreview.row].name, app.folderPreview.bitmap.Get());
 }
 
 D2D1_RECT_F tocListRect(const App& app) {
@@ -1422,7 +1448,10 @@ void renderLinkPeek(App& app) {
         app.hoveredLink != app.linkPeekUrl || !app.folderBrowserFormat) {
         return;
     }
-    const D2D1_RECT_F& p = app.linkPeekPanel;
+    drawPeekPanel(app, app.linkPeekPanel, app.linkPeekTitle, app.linkPeekBitmap);
+}
+
+static void drawPeekPanel(App& app, const D2D1_RECT_F& p, const std::wstring& title, ID2D1Bitmap* bitmap) {
     float titleH = dpi(app, 22.0f);
 
     // Soft drop shadow so the page reads as floating above the document
@@ -1443,7 +1472,7 @@ void renderLinkPeek(App& app) {
     D2D1_COLOR_F titleColor = themeUiAccent(app.theme);
     app.brush->SetColor(titleColor);
     app.renderTarget->DrawText(
-        app.linkPeekTitle.c_str(), (UINT32)app.linkPeekTitle.size(),
+        title.c_str(), (UINT32)title.size(),
         app.folderBrowserFormat,
         D2D1::RectF(p.left + dpi(app, 10.0f), p.top + dpi(app, 3.0f),
                     p.right - dpi(app, 10.0f), p.top + titleH),
@@ -1451,7 +1480,7 @@ void renderLinkPeek(App& app) {
 
     // The rendered page
     app.renderTarget->DrawBitmap(
-        app.linkPeekBitmap,
+        bitmap,
         D2D1::RectF(p.left + 1.0f, p.top + titleH, p.right - 1.0f,
                     p.bottom - 1.0f),
         1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, nullptr);
@@ -1623,6 +1652,7 @@ void closeThemeChooser(App& app) {
 }
 
 void openThemeChooser(App& app, bool compact) {
+    app.folderPreview = {};
     app.quickThemeMenu = compact;
     app.showThemeChooser = true;
     app.themeChooserAnimation = 0;

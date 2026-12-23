@@ -3,6 +3,7 @@
 #include "input.h"
 #include "keystroke.h"
 #include "editor.h"
+#include "sheet_ui.h"
 #include "overlays.h"
 #include "render.h"
 #include "settings.h"
@@ -17,6 +18,7 @@
 #include <functional>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <vector>
@@ -142,6 +144,8 @@ void quickThemes(App& app) {
     check(about(button.right, pinButtonRect(app).left) && titleDragRect(app).right <= button.left,
           "the theme button sits between the drag area and the pin");
     keystroke(app, VK_F1);
+    click(app, filesButtonRect(app));
+    check(app.showHelp && !app.showFolderBrowser, "Help blocks the current folder button");
     click(app, button);
     check(app.showHelp && !app.showThemeChooser, "Help owns the screen until dismissed");
     keystroke(app, VK_ESCAPE);
@@ -510,6 +514,392 @@ void menus(App& app) {
 // interface is semibold. Their rows are a list's rows now and their small
 // text the scale's smallest role.
 
+float inkCentre(const Frame& frame, const D2D1_RECT_F& box, D2D1_COLOR_F ground, float within);
+
+void currentFolder(App& app, const fs::path& fixtures) {
+    const auto dir = g_frames.parent_path() / L"Current folder-\u6587\u6863";
+    const auto other = dir / L"Other-\u6587\u6863";
+    fs::create_directories(other);
+    for (auto name : {"surfaces.md", "neighbors.md", "themes.ini"})
+        fs::copy_file(fixtures / name, dir / name, fs::copy_options::overwrite_existing);
+    std::ofstream(dir / "Data.canvas") << R"({"nodes":[{"id":"a","type":"text","text":"Card","x":0,"y":0,"width":200,"height":120}],"edges":[]})";
+    for (auto name : {"Notes.MARKDOWN", "Chart.mmd", "Model.puml", "Classes.plantuml",
+                      "summary.txt", "cover.png", "Z.smd"})
+        std::ofstream(dir / name) << "# Example";
+    std::ofstream(other / "Child.md") << "# Child";
+    std::ofstream(dir / "values.JSON") << std::string(256 * 1024, ' ');
+    const auto page = dir / "surfaces.md";
+    std::ofstream(page, std::ios::app) << "\n- [ ] Preview guard\n";
+    check(openDocumentInViewer(app, page.generic_wstring()), "open the file list fixture with forward slashes");
+    app.width = 1050;
+    app.height = 540;
+    auto frame = [&] {
+        return draw(app, [&] {
+            if (app.showFolderBrowser) renderFolderBrowser(app);
+            renderTabStrip(app);
+        });
+    };
+    frame();
+    const auto button = filesButtonRect(app);
+    check(about(button.left, appMenuButtonRect(app).right) && width(button) > 0,
+          "the file list sits immediately after the application icon");
+    keystroke(app, VK_TAB);
+    check(app.showToc && !app.tocPinned, "open a transient outline first");
+    keystroke(app, 'B', {true});
+    check(!app.showToc && app.showFolderBrowser, "Ctrl+B dismisses a transient outline before the first click");
+    click(app, button);
+    app.showToc = app.tocPinned = true;
+    click(app, button);
+    check(app.showToc && app.tocPinned, "opening files preserves a pinned outline");
+    app.showToc = app.tocPinned = false;
+    check(app.showFolderBrowser && app.folderFilesOnly && app.folderBrowserPath == dir.wstring(),
+          "the title button opens the document's folder");
+    std::vector<std::wstring> names;
+    for (const auto& file : app.folderItems) names.push_back(file.name);
+    check(names == std::vector<std::wstring>{L"Chart.mmd", L"Classes.plantuml", L"Data.canvas", L"Model.puml",
+                                             L"neighbors.md", L"Notes.MARKDOWN", L"summary.txt", L"surfaces.md",
+                                             L"themes.ini", L"values.JSON", L"Z.smd"},
+          "supported siblings including plain text in case-insensitive order, no directories or images");
+    app.folderBrowserAnimation = 1;
+    const auto list = frame();
+    shot(app, list, "current-folder-light");
+    // The 100-character section label must not wrap beside Chart.mmd.
+    const auto metrics = folderBrowserMetrics(app);
+    const float firstY = metrics.listStartY + folderItemContentY(metrics, 0);
+    const auto blank = D2D1::RectF(metrics.cardRight - dpi(app, 100), firstY,
+                                   metrics.cardRight - dpi(app, 20), firstY + metrics.itemHeight);
+    check(!list.empty() && inkCentre(list, blank, list.at(metrics.cardLeft + 3, firstY), 0.04f) < 0,
+          "the long section label stays above the first file");
+    auto pick = [&](int index) {
+        const auto g = folderBrowserMetrics(app);
+        const float y = g.listStartY + folderItemContentY(g, index) - app.folderBrowserScroll;
+        moveTo(app, (g.cardLeft + g.cardRight) / 2, y + g.itemHeight / 2);
+        click(app, D2D1::RectF(g.cardLeft, y, g.cardRight, y + g.itemHeight));
+    };
+    const auto original = app.currentFile;
+    const auto originalRoot = app.root;
+    const auto originalText = app.sourceText;
+    pick(4);
+    check(app.showFolderBrowser && app.folderPreview.bitmap && app.folderPreview.row == 4 &&
+          app.tabs.size() == 1 && app.currentFile == original && app.root == originalRoot &&
+          app.sourceText == originalText, "single-click previews without replacing the current page");
+    shot(app, frame(), "folder-preview-light");
+    const auto card = folderPreviewRect(app);
+    app.browserPinned = true;
+    for (const std::string mode : {"reader", "full screen", "go to line"}) {
+        app.zenMode = mode == "full screen";
+        if (!app.folderPreview.bitmap) pick(4);
+        if (mode == "go to line") keystroke(app, 'G', {true});
+        const auto popup = folderPreviewRect(app);
+        auto task = popup;
+        task.left -= documentViewportX(app);
+        task.right -= documentViewportX(app);
+        app.taskRects = {{task, originalText.find("[ ] Preview guard") + 1, false}};
+        moveTo(app, (popup.left + popup.right) / 2, (popup.top + popup.bottom) / 2);
+        app.lastClickTime = {};
+        click(app, popup);
+        std::ifstream after(page);
+        const std::string disk{std::istreambuf_iterator<char>(after), std::istreambuf_iterator<char>()};
+        check(width(popup) > 0 && !app.folderPreview.bitmap && !app.gotoLineOpen && disk == originalText,
+              mode + ": dismissing a pinned preview cannot toggle a covered task on disk");
+        app.taskRects.clear();
+    }
+    pick(4);
+    keystroke(app, 'T');
+    draw(app, [&] { renderThemeChooser(app); });
+    check(app.showThemeChooser && !app.folderPreview.bitmap, "the chooser takes priority over a pinned preview");
+    if (const auto* chosen = chooserHit(app, app.currentThemeIndex)) click(app, *chosen);
+    check(!app.showThemeChooser, "the first click reaches the chooser");
+    app.fitBlocks = {0x40000000u, 0x80000000u};
+    app.foldAll = true;
+    pick(4);
+    const auto fitted = frame();
+    check(app.fitBlocks == std::vector<unsigned>{0x40000000u, 0x80000000u} &&
+          app.folderPreview.bitmap && !fitted.empty(), "the reader keeps its table and diagram fit choices");
+    app.fitBlocks.clear();
+    app.folderPreview.time -= GetDoubleClickTime() + 1;
+    pick(4);
+    check(!fitted.differs(frame(), card), "the source's fit choices do not affect the preview");
+    check(about(height(folderPreviewRect(app)), height(card)) && app.foldAll,
+          "folding the source does not hide the sibling's body");
+    app.foldAll = false;
+    app.folderPreview.time -= GetDoubleClickTime() + 1;
+    app.showToc = app.tocPinned = true;
+    app.tocAnimation = 1;
+    for (int w : {1050, 430}) {
+        app.width = w;
+        for (bool left : {true, false}) {
+            app.tocOnLeft = left;
+            app.foldAll = true;
+            pick(4);
+            const auto box = folderPreviewRect(app);
+            check(width(box) > 0 && box.left >= documentViewportX(app) &&
+                  box.right <= documentViewportX(app) + documentViewportWidth(app) && app.foldAll,
+                  "preview fits beside either outline and preserves folds");
+            app.foldAll = false;
+            app.folderPreview.time -= GetDoubleClickTime() + 1;
+        }
+    }
+    app.width = 1050;
+    app.showToc = app.tocPinned = app.browserPinned = false;
+    app.tocAnimation = 0;
+    check(createRenderTarget(app) && app.folderPreview.row == -1 && !app.folderPreview.bitmap,
+          "target recreation drops both preview and double-click state");
+    pick(4);
+    app.folderPreview.time -= GetDoubleClickTime() + 1;
+    pick(4);
+    check(app.tabs.size() == 1 && app.folderPreview.bitmap, "a later click is still just a preview");
+    pick(4);
+    check(app.tabs.size() == 2 && app.activeTab == 1 && app.tabs.front().path == original &&
+          app.currentFile.find("neighbors.md") != std::string::npos && !app.folderPreview.bitmap,
+          "double-click opens the sibling in a second tab and dismisses its preview");
+    const auto sibling = app.currentFile;
+    applyTheme(app, 5);
+    app.width = 430;
+    pick(7);
+    pick(6);
+    check(app.currentFile == sibling && app.tabs.size() == 2 && app.folderPreview.row == 6 &&
+          app.folderPreview.bitmap, "different rows only change the preview, even in rapid succession");
+    shot(app, frame(), "current-folder-dark");
+    pick(6);
+    check(app.tabs.size() == 3 && app.currentFile.find("summary.txt") != std::string::npos,
+          "a third tab preserves both previous tabs");
+    pick(7);
+    pick(7);
+    check(app.tabs.size() == 3 && app.currentFile == original && app.activeTab == 0,
+          "double-clicking an open file returns to its existing tab");
+    app.width = 1050;
+    shot(app, frame(), "folder-tabs-dark");
+    for (auto hit : app.tabHits) {
+        if (hit.index != 1) continue;
+        click(app, hit.rect);
+        break;
+    }
+    check(app.currentFile == sibling && app.activeTab == 1 && app.tabs.size() == 3,
+          "the retained document is reachable by clicking its tab");
+    frame();
+    pick(4);
+    check(keystroke(app, 'B', {true}) && !app.showFolderBrowser && !app.folderPreview.bitmap,
+          "Ctrl+B closes the list and drops the preview");
+    check(keystroke(app, 'B', {true}) && app.showFolderBrowser && app.folderFilesOnly, "Ctrl+B opens the list");
+    app.folderBrowserAnimation = 1;
+    frame();
+    withKeysHeld({true}, [&] { pick(5); });
+    check(app.tabs.size() == 4 && app.currentFile.find("Notes.MARKDOWN") != std::string::npos,
+          "Ctrl-click opens a sibling in a new tab");
+    auto enterPath = [&](const fs::path& file) {
+        app.folderBrowserEditingPath = true;
+        app.folderBrowserInput = file.wstring();
+        keystroke(app, VK_RETURN);
+    };
+    enterPath(dir / "Model.puml");
+    check(app.tabs.size() == 5 && app.tabs[3].path == toUtf8((dir / "Notes.MARKDOWN").wstring()) &&
+          app.currentFile == toUtf8((dir / "Model.puml").wstring()) && !app.folderBrowserEditingPath,
+          "entering a file path in Ctrl+B preserves the active document in its tab");
+    enterPath(page);
+    check(app.tabs.size() == 5 && app.activeTab == 0 && app.currentFile == original,
+          "entering an already open path reuses its tab across slash styles");
+    enterPath(dir / "not-present.md");
+    check(app.folderBrowserEditingPath && app.folderBrowserInputError && app.activeTab == 0 &&
+          app.tabs.size() == 5 && app.currentFile == original,
+          "a bad path stays editable without changing tabs");
+    keystroke(app, VK_ESCAPE);
+    for (int length : {MAX_PATH - 1, MAX_PATH, MAX_PATH + 150}) {
+        const std::wstring input = L"C:\\" + std::wstring(length - 6, L'x') + L".md";
+        enterPath(input);
+        check(app.folderBrowserInputError && app.folderBrowserInput == input && app.currentFile == original,
+              "long nonexistent paths preserve the input and current document");
+        keystroke(app, VK_ESCAPE);
+    }
+    SetEnvironmentVariableW(L"TINTA_TEST_EXPANSION", std::wstring(400, L'x').c_str());
+    enterPath(L"%TINTA_TEST_EXPANSION%.md");
+    check(app.folderBrowserInputError && app.currentFile == original && app.tabs.size() == 5,
+          "an expansion beyond MAX_PATH cannot open a truncated path");
+    keystroke(app, VK_ESCAPE);
+    SetEnvironmentVariableW(L"TINTA_TEST_EXPANSION", nullptr);
+    check(wcslen(tr(app, "browser.files")) == 100, "the folder footer rendered the long translation");
+    pick(9);
+    check(!app.folderPreview.bitmap && app.folderPreview.row == 9 && !app.signalChips.empty(),
+          "a large document offers opening instead of synchronous preview");
+    app.showNotifications = false;
+    app.signalChips.clear();
+    const auto smallSource = app.sourceText;
+    app.sourceText.resize(200 * 1024, ' ');
+    pick(4);
+    check(app.folderPreview.openOnly && app.signalChips.empty(), "a large source leaves an inline hint even for a small target");
+    app.sourceText = smallSource;
+    pick(2);
+    check(app.folderPreview.openOnly && app.signalChips.empty(), "muted canvas hint stays in the sidebar");
+    pick(9);
+    check(app.folderPreview.openOnly && app.signalChips.empty(), "muted large-file hint stays in the sidebar");
+    moveTo(app, 800, 400);
+    shot(app, frame(), "folder-open-only");
+    app.showNotifications = true;
+    fs::remove(dir / "values.JSON");
+    withKeysHeld({true}, [&] { pick(9); });
+    check(app.folderItems.size() == 10 && app.folderItems.back().name == L"Z.smd" &&
+          !app.signalChips.empty() && app.signalChips.back().emph == L"values.JSON",
+          "a missing file is reported and removed from the list");
+    pick(2);
+    check(!app.folderPreview.bitmap && app.folderPreview.row == 2 && !app.signalChips.empty() &&
+          app.signalChips.back().emph == L"Data.canvas", "a canvas offers opening rather than a JSON preview");
+    pick(2);
+    auto* doc = activeSheet(app);
+    check(doc && doc->model.nodes.size() == 1, "a second click opens the actual canvas");
+    if (doc) {
+        doc->editing = SheetDoc::Edit::Card;
+        doc->editId = "a";
+        doc->edit.text = L"Card";
+        doc->edit.anchor = 0;
+        doc->edit.caret = 4;
+        frame();
+        click(app, themeButtonRect(app));
+        check(app.showThemeChooser, "the quick menu opens over the card");
+        keystroke(app, 'X');
+        keystroke(app, VK_ESCAPE);
+        check(!app.showThemeChooser && doc->edit.text == L"Card" && doc->edit.anchor == 0 && doc->edit.caret == 4,
+              "the menu protects the card selection and text");
+        app.browserPinned = true;
+        for (int naming : {0, 1, 2}) {
+            app.folderBrowserEditingPath = naming == 0;
+            app.folderBrowserNaming = naming;
+            app.folderBrowserInput.clear();
+            keystroke(app, 'X');
+            keystroke(app, VK_OEM_1, {false, true}, L':');
+            check(app.folderBrowserInput == L"x:" && !app.editMode && doc->edit.text == L"Card" && doc->edit.anchor == 0 &&
+                  doc->edit.caret == 4, "the folder field owns typing while a card selection exists");
+            keystroke(app, VK_ESCAPE);
+        }
+        app.browserPinned = false;
+    }
+    app.folderBrowserNaming = 1;
+    app.folderBrowserInput = L"unfinished";
+    tabOpenPath(app, app.hwnd, toUtf8((other / "Child.md").wstring()), true);
+    check(app.folderItems.size() == 1 && app.folderItems.front().name == L"Child.md" &&
+          !app.folderBrowserNaming && app.folderBrowserInput.empty(),
+          "switching folders cancels naming and refreshes the open file list");
+    {
+        std::ifstream canvas(dir / "Data.canvas");
+        const std::string saved{std::istreambuf_iterator<char>(canvas), std::istreambuf_iterator<char>()};
+        check(saved.find("Card") != std::string::npos, "leaving the sheet did not save sidebar typing into the card");
+    }
+    const auto added = other / L"\u00C9cole.md";
+    std::ofstream(added) << "# New sibling";
+    enterPath(added);
+    check(app.folderItems.size() == 2 && app.currentFile == toUtf8(added.wstring()),
+          "opening a new sibling refreshes the same directory");
+    const auto tabCount = app.tabs.size();
+    enterPath(other / L"Child.md");
+    enterPath(other / L"\u00E9cole.md");
+    check(app.tabs.size() == tabCount && app.currentFile == toUtf8(added.wstring()),
+          "Unicode case aliases reuse the existing tab");
+    enterPath(other / L"Child.md");
+    fs::remove(added);
+    std::ofstream(other / "Saved.md") << "# Child";
+    app.currentFile = toUtf8((other / "Saved.md").wstring());
+    syncCurrentFolder(app, true);
+    check(app.folderItems.size() == 2, "a same-directory Save As refreshes the list");
+    app.currentFile = toUtf8((other / "Child.md").wstring());
+    fs::remove(other / "Saved.md");
+    click(app, filesButtonRect(app));
+    check(!app.showFolderBrowser, "the button toggles the list closed");
+    keystroke(app, 'B');
+    check(app.showFolderBrowser && !app.folderFilesOnly && !app.folderItems.empty() && app.folderItems.front().isDirectory,
+          "B keeps its full directory browser");
+    const auto before = app.tabs.size();
+    enterPath(dir / "neighbors.md");
+    check(app.tabs.size() == before && app.currentFile == sibling,
+          "the ordinary B browser still opens a typed path in place");
+    keystroke(app, VK_ESCAPE);
+    keystroke(app, 'B', {true});
+    keystroke(app, 'T', {true});
+    check(startPageActive(app) && !app.showFolderBrowser && !app.folderFilesOnly,
+          "Ctrl+T closes a document-only sidebar");
+    app.tabs.resize(8);
+    for (int i = 0; i < 8; ++i) {
+        app.tabs[i].pinned = i < 6;
+        app.tabs[i].path = toUtf8((dir / names[i]).wstring());
+        app.tabs[i].title = names[i];
+    }
+    app.activeTab = 7;
+    check(openDocumentInViewer(app, page.wstring()), "open the unpinned document in the short window");
+    app.width = 580;
+    app.height = 200;
+    frame();
+    for (auto hit : app.tabHits) {
+        if (hit.index == -3) { click(app, hit.rect); break; }
+    }
+    draw(app, [&] { renderTabSwitcher(app); });
+    check(app.showTabSwitcher && app.tabSwitcherHits.size() == 3, "the switcher only exposes rows that fit");
+    wheel(app, -3, 180, 80);
+    shot(app, draw(app, [&] { renderTabStrip(app); renderTabSwitcher(app); }), "short-switcher");
+    for (auto hit : app.tabSwitcherHits) {
+        check(hit.first.bottom <= app.height, "scrolled switcher row stays in the client area");
+        if (hit.second == 5) { click(app, hit.first); break; }
+    }
+    check(app.activeTab == 5 && !app.showTabSwitcher, "the sixth pinned tab is reachable by mouse");
+    auto checkNarrowTabs = [&](float scale, int first, int last) {
+        app.contentScale = scale;
+        app.width = (int)(220 * scale);
+        app.height = (int)(360 * scale);
+        updateTextFormats(app);
+        for (int active : {first, last}) {
+            tabActivate(app, app.hwnd, active);
+            const auto narrow = frame();
+            if (scale == 1 && active == 7) shot(app, narrow, "narrow-overflow");
+            D2D1_RECT_F tab{}, overflow{};
+            for (const auto& hit : app.tabHits) {
+                if (hit.index == active) tab = hit.rect;
+                if (hit.index == -3) overflow = hit.rect;
+            }
+            check(width(tab) > 0 && width(overflow) > 0 && tab.right <= overflow.left &&
+                  overflow.right <= themeButtonRect(app).left, "narrow tabs and overflow clear the theme control");
+            click(app, overflow);
+            check(app.showTabSwitcher, "the narrow overflow button receives the click");
+            keystroke(app, VK_ESCAPE);
+        }
+    };
+    for (float scale : {1.0f, 1.5f, 2.0f}) checkNarrowTabs(scale, 5, 7);
+    tabActivate(app, app.hwnd, 0);
+    app.tabs.resize(2);
+    for (auto& tab : app.tabs) tab.pinned = false;
+    for (float scale : {1.0f, 1.5f, 2.0f}) checkNarrowTabs(scale, 0, 1);
+    app.contentScale = 1;
+    updateTextFormats(app);
+    tabActivate(app, app.hwnd, 0);
+    app.tabs.resize(1);
+    app.height = 540;
+    for (float scale : {1.0f, 1.5f, 2.0f}) {
+        app.contentScale = scale;
+        app.width = (int)(265 * scale);
+        updateTextFormats(app);
+        frame();
+        bool separate = false;
+        for (auto hit : app.tabHits)
+            if (hit.hasClose) separate = hit.closeRect.left >= filesButtonRect(app).right;
+        check(separate, "the 265-DIP close box stays clear of the files button");
+    }
+    for (auto hit : app.tabHits) {
+        if (hit.hasClose) { click(app, hit.closeRect); break; }
+    }
+    check(startPageActive(app) && !app.showFolderBrowser, "clicking the close box closes the file");
+    app.contentScale = 1;
+    app.width = 1050;
+    updateTextFormats(app);
+    check(openDocumentInViewer(app, page.wstring()), "reopen for the close shortcut");
+    keystroke(app, 'B', {true});
+    keystroke(app, 'W', {true});
+    check(startPageActive(app) && !app.showFolderBrowser && !app.folderFilesOnly,
+          "closing the last document clears its sidebar");
+    app.signalChips.clear();
+    app.signalTray.clear();
+    app.tabs.clear();
+    app.activeTab = 0;
+    applyTheme(app, 0);
+    app.width = 1050;
+    app.height = 900;
+}
+
 void sidePanels(App& app) {
     using namespace uiscale;
     const float s = app.contentScale;
@@ -821,6 +1211,7 @@ int runUiSurfacesTests(const char* fixtures) {
     settings.keyProfile = "windows";
     applyKeymap(app, settings);
     applyTheme(app, 0);
+    currentFolder(app, fixtures);
     check(openDocumentInViewer(app, (fs::path(fixtures) / "surfaces.md").wstring()), "the fixture opens behind the surfaces");
 
     quickThemes(app);

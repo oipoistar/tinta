@@ -28,8 +28,8 @@ void sessionKeep(Settings& settings, const App& app);
 int tabsPinnedCount(const App& app);
 void tabSetPinned(App& app, HWND hwnd, int index, bool pinned);
 void tabsPinPaths(App& app, const std::vector<std::string>& paths);
-void tabActivate(App& app, HWND hwnd, int index);
-void tabOpenPath(App& app, HWND hwnd, const std::string& utf8Path,
+bool tabActivate(App& app, HWND hwnd, int index);
+bool tabOpenPath(App& app, HWND hwnd, const std::string& utf8Path,
                  bool activate = true, int insertBefore = -1);
 // Cross-window drops use client-space tab midpoints; ordinary opens append.
 int tabDropInsertionIndex(const App& app, POINT clientPoint);
@@ -56,6 +56,11 @@ void tabCycle(App& app, HWND hwnd, int direction);
 D2D1_RECT_F captionButtonRect(const App& app, int button);  // 0 min 1 max 2 close
 D2D1_RECT_F pinButtonRect(const App& app);
 D2D1_RECT_F themeButtonRect(const App& app);
+D2D1_RECT_F filesButtonRect(const App& app);
+struct TablessButtons {
+    float closeX = -1, plusX = -1;
+};
+TablessButtons tablessButtons(const App& app, float left, float textRight, float right);
 float captionIslandLeft(const App& app);
 D2D1_RECT_F titleDragRect(const App& app); // reserved empty space beside tab controls
 int captionHitTest(const App& app, float x, float y);       // 0 none, 1..3
@@ -70,6 +75,7 @@ void tabBecomeStartPage(App& app, HWND hwnd);
 // Rendering (main_d2d render loop)
 void renderTabStrip(App& app);
 void renderTabSwitcher(App& app);
+void scrollTabSwitcher(App& app, int delta);
 
 // Tab row vs tabless title text (drag-out satellites force the row)
 bool tabStripVisible(const App& app);

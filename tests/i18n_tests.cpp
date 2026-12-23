@@ -102,6 +102,8 @@ int main() {
     int en = languageIndexById("en");
     int zh = languageIndexById("zh");
     int de = languageIndexById("de");
+    check(std::wstring(tr(de, "browser.open_only")).find(L"\u00D6ffnen") != std::wstring::npos,
+          "the German file preview hint preserves the capital O with umlaut");
     int fr = languageIndexById("fr");
     int it = languageIndexById("it");
     int ja = languageIndexById("ja");

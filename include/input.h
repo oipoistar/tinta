@@ -28,12 +28,15 @@ void handleCharInput(App& app, HWND hwnd, WPARAM wParam);
 // (wiki: or a file reference) as a tab, a heading, an address
 void followDocumentLink(App& app, HWND hwnd, const std::string& url);
 void handleDropFiles(App& app, HWND hwnd, WPARAM wParam);
+void toggleCurrentFolder(App& app, HWND hwnd);
+void syncCurrentFolder(App& app, bool refresh = false);
+void refreshFolderPreview(App& app);
 // Load a document into the viewer, saving the outgoing reading position
 // and restoring the incoming one (shared with tabs.cpp)
 bool openDocumentInViewer(App& app, const std::wstring& fullPath);
-// Same document setup for a tab's cached source when its file disappeared.
-bool openDocumentSourceInViewer(App& app, const std::wstring& fullPath,
-                                const std::string& source);
+// Install a successfully parsed document after the previous tab is parked.
+void openDocumentSourceInViewer(App& app, const std::wstring& fullPath,
+                                const std::string& source, const qmd::ParseResult& result);
 // Reading position memory (#77): the place the document is read at, which
 // is its saved place while the layout has not reached that yet
 float readingPlace(const App& app);

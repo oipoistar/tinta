@@ -6,6 +6,7 @@
 #include "d2d_init.h"
 #include "document.h"
 #include "export.h"
+#include "input.h"
 #include "overlays.h"
 #include "plantuml.h"
 #include "plantuml_app.h"
@@ -76,6 +77,40 @@ void fitOrdinals(App& app) {
           "the next diagram keeps its fit key when an earlier one lands");
     check(plantumlAfter && mermaidAfter && plantumlAfter->fitKey != mermaidAfter->fitKey,
           "each diagram has its own fit key");
+}
+
+void folderPreviewPicksUpRender(App& app, bool printing) {
+    const auto dir = std::filesystem::current_path();
+    const auto file = dir / "Pending.puml";
+    std::ofstream(file) << "@startuml\nFolder -> " << (printing ? "WhilePrinting" : "Preview") << "\n@enduml\n";
+    app.folderBrowserPath = dir.wstring();
+    app.folderItems = {{file.filename().wstring(), false}};
+    app.showFolderBrowser = app.folderFilesOnly = true;
+    app.folderBrowserAnimation = 1;
+    const auto g = folderBrowserMetrics(app);
+    const auto point = MAKELPARAM(60, (int)(g.listStartY + g.labelH + g.itemHeight / 2));
+    handleMouseDown(app, app.hwnd, MK_LBUTTON, point);
+    handleMouseUp(app, app.hwnd, 0, point);
+    const auto before = app.folderPreview.bitmap;
+    check(before && !app.folderPreview.pendingDiagrams.empty(), "a cold folder diagram records a pending render");
+    if (printing) {
+        openPrintPreview(app, app.hwnd);
+        check(app.showPrintPreview && !app.showFolderBrowser, "printing hides the pending diagram");
+    }
+    if (app.plantumlQueue) {
+        app.plantumlQueue->waitForIdle(10000);
+        app.plantumlQueue->drainFinished();
+    }
+    refreshFolderPreview(app);
+    if (printing) closePrintPreview(app, app.hwnd);
+    const auto after = app.folderPreview.bitmap;
+    check(after && after.Get() != before.Get() && app.folderPreview.pendingDiagrams.empty(),
+          "the folder preview refreshes when its PlantUML job completes");
+    refreshFolderPreview(app);
+    check(after.Get() == app.folderPreview.bitmap.Get(), "another reflow does not repaint the completed preview");
+    app.showFolderBrowser = app.folderFilesOnly = false;
+    app.folderPreview = {};
+    app.folderItems.clear();
 }
 
 // The preview lays out at print width in the print palette, so its render
@@ -215,6 +250,8 @@ int main(int argc, char** argv) {
     check(plantumlAvailable(app), "the fake PlantUML tool resolves");
 
     fitOrdinals(app);
+    folderPreviewPicksUpRender(app, false);
+    folderPreviewPicksUpRender(app, true);
     previewPicksUpRender(app);
     docxDarkDiagram(app, fs::current_path());
     settingsRow(app);

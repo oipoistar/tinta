@@ -1,6 +1,7 @@
 #include "d2d_init.h"
 #include "export.h"
 #include "input.h"
+#include "keystroke.h"
 #include "overlays.h"
 #include "print.h"
 #include "render.h"
@@ -392,9 +393,13 @@ void codeBlockPageBreak(App& app) {
         for (float marginMm : {19.05f, 25.4f}) {
             const std::string context = "theme " + std::to_string(theme) + ", margin " + std::to_string(marginMm);
             app.printMarginMm = marginMm;
-            openPrintPreview(app, app.hwnd);
+            app.showTabSwitcher = true;
+            keystroke(app, 'P', {true});
             const int pages = (int)app.printPreviewBounds.size() - 1;
             check(app.showPrintPreview && app.printLayout && pages >= 3, context + ": the fixture runs to three pages");
+            handleMouseWheel(app, app.hwnd, MAKEWPARAM(0, (WORD)-WHEEL_DELTA), 0);
+            check(!app.showTabSwitcher && app.printPreviewPage == 1, "print preview owns the wheel after Ctrl+P");
+            printPreviewSetPage(app, 0);
             const float margin = app.printPreviewMarginMm * 96.0f / 25.4f;
             const float pageW = app.printPreviewPageW, pageH = app.printPreviewPageH;
             const auto& bounds = app.printPreviewBounds;

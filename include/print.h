@@ -75,6 +75,8 @@ void drawLayoutRange(App& app, ID2D1DeviceContext* dc, ID2D1SolidColorBrush* bru
                      float yStart, float yEnd, float offsetX, float offsetY,
                      D2D1_DRAW_TEXT_OPTIONS textOptions = D2D1_DRAW_TEXT_OPTIONS_NONE);
 
+ID2D1Bitmap* renderPeekSource(App& app, const std::wstring& path, const std::string& source,
+                              float widthDips, float& heightDips, bool folderPreview = false);
 ID2D1Bitmap* renderPeekBitmap(App& app, const std::wstring& path,
                               float widthDips, float& heightDips);
 

@@ -74,7 +74,9 @@ bool runSaveFileDialog(OPENFILENAMEW& ofn) {
     return picked;
 }
 
-void populateFolderItems(App& app) {
+void populateFolderItems(App& app, bool filesOnly) {
+    app.folderPreview = {};
+    app.folderFilesOnly = filesOnly;
     app.folderItems.clear();
     app.hoveredFolderIndex = -1;
     app.folderBrowserScroll = 0.0f;
@@ -82,7 +84,7 @@ void populateFolderItems(App& app) {
     if (app.folderBrowserPath.empty()) return;
 
     // Add ".." entry if not at root
-    if (!isRootPath(app.folderBrowserPath)) {
+    if (!filesOnly && !isRootPath(app.folderBrowserPath)) {
         app.folderItems.push_back({L"..", true});
     }
 
@@ -110,7 +112,7 @@ void populateFolderItems(App& app) {
         if (findData.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN) continue;
 
         if (findData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
-            folders.push_back({name, true});
+            if (!filesOnly) folders.push_back({name, true});
         } else if (isSupportedDocumentPath(name)) {
             files.push_back({name, false});
         }

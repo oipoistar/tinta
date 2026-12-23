@@ -5,6 +5,7 @@
 
 void renderSearchOverlay(App& app);
 void renderFolderBrowser(App& app);
+D2D1_RECT_F folderPreviewRect(const App& app);
 // Folder-browser item under a client point (-1 = none); shares the
 // renderer's geometry so click handling never trusts stale hover state
 int folderItemIndexAt(const App& app, float x, float y);

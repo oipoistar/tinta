@@ -5,6 +5,8 @@ file(REMOVE_RECURSE "${TEST_DIR}/themes")
 file(MAKE_DIRECTORY "${TEST_DIR}")
 file(COPY "${TEST_BINARY}" DESTINATION "${TEST_DIR}")
 file(WRITE "${TEST_DIR}/settings.ini" "[Settings]\nhasAskedFileAssociation=1\ncheckUpdates=0\nfollowSystemTheme=0\nlanguage=en\n")
+string(REPEAT "X" 100 long_label)
+file(WRITE "${TEST_DIR}/languages.ini" "[en]\nbrowser.files=${long_label}\n")
 file(REMOVE "${TEST_DIR}/themes.ini")
 get_filename_component(TEST_NAME "${TEST_BINARY}" NAME)
 execute_process(COMMAND "${TEST_DIR}/${TEST_NAME}" --ui-surfaces-tests "${TEST_FIXTURES}"

@@ -14,6 +14,10 @@ Try selecting this paragraph in the rendered preview after moving the window.
 | Click the icon | Menu opens on release |
 | Drag the icon | Window moves without opening the menu |
 | Drag the empty title area | Window moves |
+| Click the document close button at 265 logical pixels wide | The file closes without opening the sidebar |
+| Scroll the tab switcher in a short window | Hidden pinned tabs can be selected |
+| Narrow two tabs to 220 logical pixels | The active tab and overflow button remain separate and clickable |
+| Press Ctrl+P with the tab switcher open | The switcher closes and the wheel turns print pages |
 | Many tabs | Active tab and overflow switcher remain accessible |
 | Inline math | $a^2+b^2=c^2$ |
 

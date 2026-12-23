@@ -209,6 +209,7 @@ ID2D1Bitmap* createAppIconBitmap(ID2D1RenderTarget* rt, int size) {
 
 void applyTheme(App& app, int themeIndex) {
     if (themeIndex < 0 || themeIndex >= themeCount()) return;
+    app.folderPreview = {};
 
     // In the faces it will draw with, so the check below compares like
     // with like
@@ -1016,6 +1017,7 @@ bool createRenderTarget(App& app) {
         app.clearLayoutCache();
         app.layoutDirty = true;
     }
+    app.folderPreview = {};
     ++app.renderTargetGeneration;
     if (app.lightboxBitmap) {
         app.lightboxBitmap->Release();

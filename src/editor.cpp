@@ -1831,6 +1831,7 @@ static void enterEditModeWithContent(App& app, const std::string& content,
     app.searchScope = {};  // rendered offsets cannot index the source
     app.hasSelection = false;
     app.searchPanelRestoreToc = false;
+    app.folderPreview = {};
     app.showFolderBrowser = false;
     app.folderBrowserAnimation = 0.0f;
     app.folderBrowserEditingPath = false;
@@ -2726,6 +2727,7 @@ void saveFileAs(App& app, HWND hwnd) {
         tabsInit(app);
         App::DocTab& tab = app.tabs[app.activeTab];
         tab.path = app.currentFile;
+        syncCurrentFolder(app, true);
         if (app.keepDeletedTabs) tab.viewerSource = app.sourceText;
         size_t slash = app.currentFile.find_last_of("/\\");
         tab.title = toWide(slash == std::string::npos

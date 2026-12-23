@@ -1797,6 +1797,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             if (wParam == TIMER_IMAGE_REFLOW && app) {
                 // One relayout for however many images arrived since armed
                 KillTimer(hwnd, TIMER_IMAGE_REFLOW);
+                refreshFolderPreview(*app);
                 app->layoutDirty = true;
                 // Notes on a sheet that show the new image draw again
                 sheetImagesArrived(*app);
