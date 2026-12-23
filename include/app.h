@@ -798,6 +798,7 @@ struct App {
     // Hovering a card live-previews it; themeChooserPreviewBase remembers
     // the committed theme to restore on leave/close (-1 = not previewing).
     bool showThemeChooser = false;
+    bool quickThemeMenu = false;  // Compact chooser anchored to the title strip
     int hoveredThemeIndex = -1;
     float themeChooserAnimation = 0.0f;  // 0 to 1 for fade in
     std::vector<std::pair<D2D1_RECT_F, int>> themeChooserHits;
@@ -866,7 +867,7 @@ struct App {
     D2D1_RECT_F tabStripRects[3] = {};  // min, max, close
     struct TabHit {
         D2D1_RECT_F rect{};
-        int index = -1;    // tab index; -2 = plus, -3 = chevron
+        int index = -1;    // tab index; -2 = plus, -3 = chevron, -4 = pin, -5 = themes
         D2D1_RECT_F closeRect{};
         bool hasClose = false;
         // The lone title accepts right-clicks while remaining draggable.

@@ -1086,8 +1086,7 @@ static void settingsAction(App& app, HWND hwnd, int action) {
             break;
         case SET_OPEN_THEMES:
             app.showSettings = false;
-            app.showThemeChooser = true;
-            app.themeChooserAnimation = 0;
+            openThemeChooser(app);
             break;
         case SET_NEW_THEME:
             openThemeEditor(app, false);
@@ -1485,6 +1484,23 @@ void handleMouseMove(App& app, HWND hwnd, LPARAM lParam) {
         setPrintPreviewCursor(app, (float)app.mouseX, (float)app.mouseY);
         return;
     }
+    // Handle the chooser before the strip so moving back to its button
+    // also ends a card preview.
+    if (app.showThemeChooser) {
+        TRACKMOUSEEVENT tracking{sizeof(tracking), TME_LEAVE, hwnd, 0};
+        TrackMouseEvent(&tracking);
+        setThemeChooserCursor(app, (float)app.mouseX, (float)app.mouseY);
+        const int hit = themeChooserHitAt(app, (float)app.mouseX, (float)app.mouseY);
+        if (hit >= 0 && hit != app.currentThemeIndex) {
+            if (app.themeChooserPreviewBase < 0) app.themeChooserPreviewBase = app.currentThemeIndex;
+            applyTheme(app, hit);
+            InvalidateRect(hwnd, nullptr, FALSE);
+        } else if (hit < 0 && app.themeChooserPreviewBase >= 0) {
+            restoreThemePreview(app);
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        return;
+    }
     // An open text menu lights its rows and has the arrow wherever the pointer goes
     if (liveMenuMouseMove(app, hwnd, app.mouseX, app.mouseY) ||
         (sheetActive(app) && sheetTextMenuMouseMove(app, hwnd, app.mouseX, app.mouseY))) {
@@ -1751,28 +1767,6 @@ void handleMouseMove(App& app, HWND hwnd, LPARAM lParam) {
             if (inside) InvalidateRect(hwnd, nullptr, FALSE);  // row hover
             return;
         }
-    }
-    if (app.showThemeChooser) {
-        setThemeChooserCursor(app, (float)app.mouseX, (float)app.mouseY);
-        // Hover live-preview (design 12b): resting on a card repaints the
-        // app behind the scrim in that theme; leaving restores the
-        // committed one. The chooser chrome itself stays on the committed
-        // theme via themeChooserPreviewBase.
-        int hit = themeChooserHitAt(app, (float)app.mouseX,
-                                    (float)app.mouseY);
-        int hoverTheme = hit >= 0 ? hit : -1;
-        if (hoverTheme >= 0 && hoverTheme != app.currentThemeIndex) {
-            if (app.themeChooserPreviewBase < 0) {
-                app.themeChooserPreviewBase = app.currentThemeIndex;
-            }
-            applyTheme(app, hoverTheme);
-            InvalidateRect(hwnd, nullptr, FALSE);
-        } else if (hoverTheme < 0 && app.themeChooserPreviewBase >= 0) {
-            applyTheme(app, app.themeChooserPreviewBase);
-            app.themeChooserPreviewBase = -1;
-            InvalidateRect(hwnd, nullptr, FALSE);
-        }
-        return;
     }
 
     // Annotation editor: hand over its buttons, beam over the note field
@@ -2179,8 +2173,7 @@ static void invokeContextMenuAction(App& app, HWND hwnd, int item) {
         }
         case CTX_THEME:
             closeSearchIfOpen(app);
-            app.showThemeChooser = true;
-            app.themeChooserAnimation = 0;
+            openThemeChooser(app);
             break;
         case CTX_SETTINGS:
             closeSearchIfOpen(app);
@@ -2290,11 +2283,7 @@ static void toggleApplicationMenu(App& app, HWND hwnd, bool keyboard = false) {
         app.editCtxOpen = false;
         app.showHelp = false;
         app.showSettings = false;
-        if (app.themeChooserPreviewBase >= 0) {
-            applyTheme(app, app.themeChooserPreviewBase);
-            app.themeChooserPreviewBase = -1;
-        }
-        app.showThemeChooser = false;
+        closeThemeChooser(app);
         tableEditCommit(app);
         openContextMenu(app, dpi(app, 4.0f), chromeTopHeight(app), true);
         if (keyboard) {
@@ -2321,6 +2310,8 @@ void handleMouseDown(App& app, HWND hwnd, WPARAM, LPARAM lParam, bool touchTap) 
         InvalidateRect(hwnd, nullptr, FALSE);
     }
     tabHoverCardDismiss(app, hwnd);
+    // The drop-down owns the release, including a second click on its button.
+    if (app.showThemeChooser && app.quickThemeMenu) return;
     // An open text menu (Live's, or a sheet card's) takes the press: a row
     // runs, and anywhere else puts the menu away
     if (liveMenuMouseDown(app, hwnd, GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)) ||
@@ -3734,16 +3725,23 @@ void handleMouseUp(App& app, HWND hwnd, WPARAM, LPARAM lParam) {
         float clickY = (float)GET_Y_LPARAM(lParam);
         int hit = themeChooserHitAt(app, clickX, clickY);
 
-        auto restorePreview = [&]() {
-            if (app.themeChooserPreviewBase >= 0) {
-                applyTheme(app, app.themeChooserPreviewBase);
-                app.themeChooserPreviewBase = -1;
-            }
-        };
-
+        if (hit == -4) {
+            restoreThemePreview(app);
+            const bool dark = !app.theme.isDark;
+            (app.theme.isDark ? app.darkThemeIndex : app.lightThemeIndex) = app.currentThemeIndex;
+            int& next = dark ? app.darkThemeIndex : app.lightThemeIndex;
+            if (next < 0 || next >= themeCount() || themeAt(next).isDark != dark)
+                next = dark ? 5 : 0;
+            app.followSystemTheme = false;
+            applyTheme(app, next);
+            persistThemeChoice(app);
+            openThemeChooser(app, true);
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return;
+        }
         if (hit == -1) {
             // "Follow Windows" toggle
-            restorePreview();
+            restoreThemePreview(app);
             app.followSystemTheme = !app.followSystemTheme;
             if (app.followSystemTheme) {
                 // Adopt the current theme as this mode's preference, then
@@ -3758,9 +3756,7 @@ void handleMouseUp(App& app, HWND hwnd, WPARAM, LPARAM lParam) {
         }
         if (hit == -3) {
             // Footer: open the theme editor on the committed theme
-            restorePreview();
-            app.showThemeChooser = false;
-            app.themeChooserAnimation = 0;
+            closeThemeChooser(app);
             openThemeEditor(app, true);
             InvalidateRect(hwnd, nullptr, FALSE);
             return;
@@ -3771,21 +3767,14 @@ void handleMouseUp(App& app, HWND hwnd, WPARAM, LPARAM lParam) {
             app.themeChooserPreviewBase = -1;
             // While auto mode is on, picking a card records it as the
             // preference for that card's light/dark class
-            if (app.followSystemTheme) {
+            if (app.followSystemTheme || app.quickThemeMenu) {
                 if (themeAt(hit).isDark) app.darkThemeIndex = hit;
                 else app.lightThemeIndex = hit;
             }
             // New windows spawned from here on come up in this theme
             persistThemeChoice(app);
-            app.showThemeChooser = false;
-            app.themeChooserAnimation = 0;
-        } else {
-            // Close (x) or a click on empty panel / outside: put the
-            // committed theme back and dismiss
-            restorePreview();
-            app.showThemeChooser = false;
-            app.themeChooserAnimation = 0;
         }
+        closeThemeChooser(app);
         InvalidateRect(hwnd, nullptr, FALSE);
         return;
     }
@@ -4276,7 +4265,7 @@ bool handleKeyDown(App& app, HWND hwnd, WPARAM wParam) {
     if (app.gotoLineOpen) return gotoLineKeyDown(app, hwnd, wParam);
     if (ctrl && wParam == 'G' && !(GetKeyState(VK_SHIFT) & 0x8000) &&
         !(GetKeyState(VK_MENU) & 0x8000) && !app.showLightbox && !app.showSettings &&
-        !app.showHelp && !app.showPrintPreview && !app.showThemeEditor &&
+        !app.showHelp && !app.showThemeChooser && !app.showPrintPreview && !app.showThemeEditor &&
         !app.showShortcutEditor && !app.annotEditorOpen && !app.confirmExitPending &&
         !app.createRefPending && !startPageActive(app) && !sheetActive(app)) {
         gotoLineOpenPrompt(app);
@@ -4423,11 +4412,7 @@ bool handleKeyDown(App& app, HWND hwnd, WPARAM wParam) {
         if (wParam == VK_ESCAPE ||
             (!ctrl && app.showHelp && keyBindingMatches(app.keymap[KA_HELP], (unsigned)wParam, false)) ||
             (!ctrl && app.showThemeChooser && keyBindingMatches(app.keymap[KA_THEME], (unsigned)wParam, false))) {
-            if (app.themeChooserPreviewBase >= 0) {
-                applyTheme(app, app.themeChooserPreviewBase);
-                app.themeChooserPreviewBase = -1;
-            }
-            app.showThemeChooser = false;
+            closeThemeChooser(app);
             app.showHelp = false;
             InvalidateRect(hwnd, nullptr, FALSE);
             return true;
@@ -4847,12 +4832,7 @@ bool handleKeyDown(App& app, HWND hwnd, WPARAM wParam) {
                         app.tocAnimation = 0;
                     }
                 } else if (app.showThemeChooser) {
-                    if (app.themeChooserPreviewBase >= 0) {
-                        applyTheme(app, app.themeChooserPreviewBase);
-                        app.themeChooserPreviewBase = -1;
-                    }
-                    app.showThemeChooser = false;
-                    app.themeChooserAnimation = 0;
+                    closeThemeChooser(app);
                 } else if (app.zenMode) {
                     toggleZenMode(app, hwnd);
                 } else if (app.escapeToExit) {
@@ -4928,16 +4908,8 @@ bool handleKeyDown(App& app, HWND hwnd, WPARAM wParam) {
                 break;
             case 'T':
                 if (!app.showSearch) {
-                    if (app.showThemeChooser &&
-                        app.themeChooserPreviewBase >= 0) {
-                        // Closing mid-preview: the committed theme returns
-                        applyTheme(app, app.themeChooserPreviewBase);
-                        app.themeChooserPreviewBase = -1;
-                    }
-                    app.showThemeChooser = !app.showThemeChooser;
-                    if (app.showThemeChooser) {
-                        app.themeChooserAnimation = 0;
-                    }
+                    if (app.showThemeChooser) closeThemeChooser(app);
+                    else openThemeChooser(app);
                 }
                 InvalidateRect(hwnd, nullptr, FALSE);
                 break;
@@ -5035,6 +5007,8 @@ void handleCharInput(App& app, HWND hwnd, WPARAM wParam) {
         return;
     }
 
+    if (app.showThemeChooser) return;
+
     // A sheet's text box types what the keys did not take
     if (sheetActive(app) && !app.showSettings && !app.showThemeEditor && !app.showHelp &&
         sheetCharInput(app, hwnd, (wchar_t)wParam)) {
@@ -5092,7 +5066,7 @@ void handleCharInput(App& app, HWND hwnd, WPARAM wParam) {
         return;
     }
 
-    if (app.showContextMenu || app.showSettings || app.showThemeChooser) return;
+    if (app.showContextMenu || app.showSettings) return;
     if (app.showHelp) {
         if (translateActionKey(app.keymap, (unsigned)wParam, true) == '?') {
             app.showHelp = false;
@@ -5331,6 +5305,8 @@ static bool scholarFilesChanged(App& app) {
 void reloadThemesIniIfChanged(App& app, HWND hwnd) {
     // The theme editor holds a theme of its own; its save reads the file first
     if (app.showThemeEditor || !customThemesChangedOnDisk()) return;
+    // The old card indices become invalid when themes move or disappear.
+    if (app.showThemeChooser) closeThemeChooser(app);
     // Names before the reload: the themes they point into are replaced
     auto nameOf = [](int index) {
         return index >= THEME_COUNT && index < themeCount() ? std::wstring(themeAt(index).name) : std::wstring();

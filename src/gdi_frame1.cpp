@@ -1280,6 +1280,20 @@ void renderTablessStripGdi(App& app, GdiFrame1Surface& surf) {
         }
     }
 
+    // Match the half-filled theme button on the first frame.
+    if (const auto r = themeButtonRect(app); r.right > r.left) {
+        const float cx = (r.left + r.right) / 2;
+        const float radius = dpi(app, 7);
+        auto glyph = text;
+        glyph.a = 0.65f;
+        surf.fillEllipse(cx, centre, radius, radius, glyph);
+        surf.fillRect(cx, centre - radius, cx + radius, centre + radius, stripBg);
+        surf.drawEllipse(cx, centre, radius, radius, glyph, dpi(app, 1.3f));
+        App::TabHit hit;
+        hit.rect = r;
+        hit.index = -5;
+        app.tabHits.push_back(hit);
+    }
     // Always-on-top pushpin
     {
         const D2D1_RECT_F r = pinButtonRect(app);

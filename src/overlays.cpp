@@ -1598,66 +1598,80 @@ bool themeChooserWheel(App& app, float notches) {
     return true;
 }
 
+void restoreThemePreview(App& app) {
+    if (app.themeChooserPreviewBase < 0) return;
+    applyTheme(app, app.themeChooserPreviewBase);
+    app.themeChooserPreviewBase = -1;
+}
+
 void themeChooserScrollTo(App& app, float y) {
     const float before = app.themeChooserScroll;
     app.themeChooserScroll = std::clamp(y, 0.0f, std::max(0.0f, app.themeChooserScrollMax));
     if (app.themeChooserScroll != before) {
         // Another card is under the pointer now: the theme it was showing
         // goes, and the next move of the mouse shows the one that is there
-        if (app.themeChooserPreviewBase >= 0) {
-            applyTheme(app, app.themeChooserPreviewBase);
-            app.themeChooserPreviewBase = -1;
-        }
+        restoreThemePreview(app);
         InvalidateRect(app.hwnd, nullptr, FALSE);
     }
 }
 
-void renderThemeChooser(App& app) {
-    using namespace uiscale;
-    // Preview formats are created lazily on first open (not at startup)
-    ensureThemePreviewFormats(app);
+void closeThemeChooser(App& app) {
+    restoreThemePreview(app);
+    app.showThemeChooser = app.quickThemeMenu = false;
+    app.themeChooserAnimation = 0;
     app.themeChooserHits.clear();
+}
 
-    // Animate in - only invalidate while progressing
-    const bool opening = app.themeChooserAnimation <= 0.0f;
-    if (app.themeChooserAnimation < 1.0f) {
-        float prev = app.themeChooserAnimation;
-        app.themeChooserAnimation = std::min(1.0f, app.themeChooserAnimation + 0.15f);
-        if (app.themeChooserAnimation != prev)
-            InvalidateRect(app.hwnd, nullptr, FALSE);
-    }
-    float anim = app.themeChooserAnimation;
+void openThemeChooser(App& app, bool compact) {
+    app.quickThemeMenu = compact;
+    app.showThemeChooser = true;
+    app.themeChooserAnimation = 0;
+    app.themeChooserHits.clear();
+}
 
-    // The panel chrome follows the COMMITTED theme: while a hover preview
-    // repaints the app behind the scrim, the chooser itself stays put
-    // (design 12b)
-    const int committed = app.themeChooserPreviewBase >= 0 ? app.themeChooserPreviewBase
-                                                           : app.currentThemeIndex;
-    const D2DTheme& chrome = themeAt(committed);
+static ChooserLayout quickThemeLayout(const App& app, bool dark) {
+    using namespace uiscale;
+    ChooserLayout g;
+    const float pad = dpi(app, sp16);
+    const float margin = dpi(app, sp4);
+    const float w = std::min(dpi(app, 432), app.width - 2 * margin);
+    const auto anchor = themeButtonRect(app);
+    const float x = std::max(margin, anchor.right - w), y = anchor.bottom + margin;
+    const float top = y + dpi(app, sp8 + rowMenu + sp12);
+    int rows = 0;
+    for (int i = 0; i < themeCount(); ++i)
+        if (themeAt(i).isDark == dark) ++rows;
+    g.gridH = dpi(app, rows * kChooserPitch - sp8);
+    const float room = std::clamp(app.height - top - pad - margin, 0.0f, g.gridH);
+    g.panel = D2D1::RectF(x, y, x + w, top + room + pad);
+    g.view = D2D1::RectF(x + pad, top, x + w - pad, top + room);
+    g.cardW = g.view.right - g.view.left;
+    g.colX[dark ? 1 : 0] = g.view.left;
+    return g;
+}
 
-    // Scrim: dim the live app but keep it recognizable for hover preview
-    float backdropAlpha = (chrome.isDark ? 0.45f : 0.3f) * anim;
+static void renderQuickThemeHeader(App& app, const ChooserLayout& g, const D2DTheme& chrome) {
+    using namespace uiscale;
+    paint::menuPanel(app, g.panel);
+    const float y = g.panel.top + dpi(app, sp8);
+    const auto header = D2D1::RectF(g.view.left, y, g.view.right, y + dpi(app, rowMenu));
+    const auto sw = paint::toggle(app, D2D1::RectF(header.right - dpi(app, 40), y, header.right, header.bottom),
+                                  chrome.isDark, chrome, 1);
+    paint::label(app, tr(app, "theme.editor.dark"), Type::Strong,
+                 D2D1::RectF(header.left, paint::lineTop(app, y, header.bottom - y, Type::Strong),
+                             sw.left - dpi(app, sp8), header.bottom), themeUiText(app.theme));
+    app.themeChooserHits.push_back({header, -4});
+}
+
+static void renderThemeDialog(App& app, const ChooserLayout& g, const D2DTheme& chrome, float anim) {
+    using namespace uiscale;
+    const float backdropAlpha = (chrome.isDark ? 0.45f : 0.3f) * anim;
     app.brush->SetColor(D2D1::ColorF(0, 0, 0, backdropAlpha));
-    app.renderTarget->FillRectangle(
-        D2D1::RectF(0, 0, (float)app.width, (float)app.height), app.brush);
-
-    const ChooserLayout g = chooserLayout(app, anim);
+    app.renderTarget->FillRectangle(D2D1::RectF(0, 0, (float)app.width, (float)app.height), app.brush);
     const float pad = dpi(app, sp24);
     const float panelX = g.panel.left, panelY = g.panel.top;
     const float panelWidth = g.panel.right - g.panel.left;
     const float panelHeight = g.panel.bottom - g.panel.top;
-    app.themeChooserPanel = g.panel;
-    app.themeChooserViewport = g.view;
-    const float room = g.view.bottom - g.view.top;
-    app.themeChooserScrollMax = std::max(0.0f, g.gridH - room);
-    if (opening) {
-        // Opened anew: the theme in use is in sight
-        int col = 0, row = 0;
-        themeChooserCell(committed, col, row);
-        const float top = row * dpi(app, kChooserPitch);
-        app.themeChooserScroll = top + dpi(app, kChooserCard) > room ? top + dpi(app, kChooserCard) - room : 0.0f;
-    }
-    app.themeChooserScroll = std::clamp(app.themeChooserScroll, 0.0f, app.themeChooserScrollMax);
 
     // Panel: the active theme's strip color as an acrylic-ish sheet
     D2D1_ROUNDED_RECT panelRect = D2D1::RoundedRect(g.panel, dpi(app, radiusDialog), dpi(app, radiusDialog));
@@ -1742,7 +1756,49 @@ void renderThemeChooser(App& app) {
     paint::sectionLabel(app, tr(app, "theme.chooser.dark"), g.colX[1] + cardPad, labelY, g.cardW - cardPad,
                         paint::ink(chrome, inkSecondary, anim));
 
+    const float line = dpi(app, lineHeight(Type::Small));
+    const float fy = g.panel.bottom - pad - line;
+    std::wstring edit = std::wstring(L"\x270E ") + tr(app, "settings.edit") + L" - themes.ini";
+    paint::label(app, edit.c_str(), Type::Small,
+                 D2D1::RectF(panelX + pad + cardPad, fy, panelX + panelWidth * 0.6f, fy + line),
+                 paint::ink(chrome, inkSecondary, anim));
+    const float ew = paint::labelWidth(app, edit.c_str(), Type::Small);
+    app.themeChooserHits.push_back(
+        {D2D1::RectF(panelX + pad + cardPad - dpi(app, sp4), fy - dpi(app, sp4),
+                     panelX + pad + cardPad + ew + dpi(app, sp4), fy + line + dpi(app, sp4)), -3});
+}
+
+void renderThemeChooser(App& app) {
+    using namespace uiscale;
+    ensureThemePreviewFormats(app);
+    app.themeChooserHits.clear();
+    const bool opening = app.themeChooserAnimation <= 0.0f;
+    if (app.quickThemeMenu) app.themeChooserAnimation = 1.0f;
+    if (app.themeChooserAnimation < 1.0f) {
+        app.themeChooserAnimation = std::min(1.0f, app.themeChooserAnimation + 0.15f);
+        InvalidateRect(app.hwnd, nullptr, FALSE);
+    }
+    const float anim = app.themeChooserAnimation;
+    const int committed = app.themeChooserPreviewBase >= 0 ? app.themeChooserPreviewBase : app.currentThemeIndex;
+    const D2DTheme& chrome = themeAt(committed);
+    const auto g = app.quickThemeMenu ? quickThemeLayout(app, chrome.isDark) : chooserLayout(app, anim);
+    app.themeChooserPanel = g.panel;
+    app.themeChooserViewport = g.view;
+    const float room = g.view.bottom - g.view.top;
+    app.themeChooserScrollMax = std::max(0.0f, g.gridH - room);
+    if (opening) {
+        // Opened anew: the theme in use is in sight
+        int col = 0, row = 0;
+        themeChooserCell(committed, col, row);
+        const float top = row * dpi(app, kChooserPitch);
+        app.themeChooserScroll = top + dpi(app, kChooserCard) > room ? top + dpi(app, kChooserCard) - room : 0.0f;
+    }
+    app.themeChooserScroll = std::clamp(app.themeChooserScroll, 0.0f, app.themeChooserScrollMax);
+    if (app.quickThemeMenu) renderQuickThemeHeader(app, g, chrome);
+    else renderThemeDialog(app, g, chrome, anim);
+
     app.hoveredThemeIndex = -1;
+    const float cardPad = dpi(app, sp12);
     const float cardH = dpi(app, kChooserCard);
     // The shorter column stops with its last card at the foot of the room
     // while the longer one scrolls on: no half of the dialog goes empty
@@ -1762,6 +1818,7 @@ void renderThemeChooser(App& app) {
 
     for (int i = 0; i < themeCount(); i++) {
         const D2DTheme& t = themeAt(i);
+        if (app.quickThemeMenu && t.isDark != chrome.isDark) continue;
         int col, row;
         themeChooserCell(i, col, row);
         float x = g.colX[col];
@@ -1981,21 +2038,6 @@ void renderThemeChooser(App& app) {
             app.brush);
     }
 
-    // Footer: edit-theme entry
-    {
-        const float line = dpi(app, lineHeight(Type::Small));
-        const float fy = g.panel.bottom - pad - line;
-        std::wstring edit = std::wstring(L"\x270E ") + tr(app, "settings.edit");
-        edit += L" - themes.ini";
-        paint::label(app, edit.c_str(), Type::Small,
-                     D2D1::RectF(panelX + pad + cardPad, fy, panelX + panelWidth * 0.6f, fy + line),
-                     paint::ink(chrome, inkSecondary, anim));
-        const float ew = paint::labelWidth(app, edit.c_str(), Type::Small);
-        app.themeChooserHits.push_back(
-            {D2D1::RectF(panelX + pad + cardPad - dpi(app, sp4), fy - dpi(app, sp4),
-                         panelX + pad + cardPad + ew + dpi(app, sp4), fy + line + dpi(app, sp4)),
-             -3});
-    }
 }
 
 // Centred text in a rect, aligned on its own layout: the shared formats it

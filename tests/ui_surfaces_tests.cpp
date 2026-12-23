@@ -1,6 +1,8 @@
 #include "d2d_init.h"
 #include "i18n.h"
 #include "input.h"
+#include "keystroke.h"
+#include "editor.h"
 #include "overlays.h"
 #include "render.h"
 #include "settings.h"
@@ -65,7 +67,7 @@ const D2D1_RECT_F* chooserHit(const App& app, int id) {
 Frame chooser(App& app, int w, int h, bool opening = false) {
     app.width = w;
     app.height = h;
-    app.showThemeChooser = true;
+    openThemeChooser(app);
     app.themeChooserAnimation = opening ? 0.0f : 1.0f;
     Frame frame = draw(app, [&] { renderThemeChooser(app); });
     if (opening) {
@@ -115,6 +117,94 @@ void chooserStructure(App& app, const std::string& name) {
           name + ": the dialog keeps to the window");
 }
 
+void quickThemes(App& app) {
+    app.width = 1050;
+    app.height = 600;
+    auto frame = [&] {
+        return draw(app, [&] {
+            renderTabStrip(app);
+            if (app.showThemeChooser) renderThemeChooser(app);
+        });
+    };
+    auto pick = [&](int id) {
+        const auto* box = chooserHit(app, id);
+        check(box != nullptr, "quick theme item present: " + std::to_string(id));
+        if (box) click(app, *box);
+    };
+    auto hover = [&](int id) {
+        const auto* box = chooserHit(app, id);
+        check(box && about(height(*box), dpi(app, 72)) && width(*box) >= dpi(app, 300),
+              "the quick chooser uses a full-size specimen card");
+        if (box) moveTo(app, box->left + 12, box->top + 12);
+    };
+    frame();
+    const auto button = themeButtonRect(app);
+    check(about(button.right, pinButtonRect(app).left) && titleDragRect(app).right <= button.left,
+          "the theme button sits between the drag area and the pin");
+    keystroke(app, VK_F1);
+    click(app, button);
+    check(app.showHelp && !app.showThemeChooser, "Help owns the screen until dismissed");
+    keystroke(app, VK_ESCAPE);
+    click(app, button);
+    shot(app, frame(), "quick-light");
+    check(app.showThemeChooser && app.quickThemeMenu && app.themeChooserHits.size() == 6 &&
+          chooserHit(app, 0) && !chooserHit(app, 5), "one switch and five light themes");
+    const int saved = loadSettings().themeIndex;
+    hover(1);
+    keystroke(app, 'G', {true});
+    check(app.showThemeChooser && !app.gotoLineOpen && app.currentThemeIndex == 1,
+          "Ctrl+G cannot open a second prompt while previewing a theme");
+    shot(app, frame(), "quick-light-hover");
+    check(app.currentThemeIndex == 1 && app.themeChooserPreviewBase == 0 && loadSettings().themeIndex == saved,
+          "hover previews Sakura without saving it");
+    hover(2);
+    moveTo(app, button.left + 4, button.bottom / 2);
+    check(app.currentThemeIndex == 0 && app.themeChooserPreviewBase < 0,
+          "moving across cards and back to the strip restores the original");
+    hover(1);
+    keystroke(app, VK_ESCAPE);
+    check(!app.showThemeChooser && app.currentThemeIndex == 0, "Escape cancels a quick preview");
+    click(app, button);
+    frame();
+    pick(-4);
+    app.width = 430;
+    shot(app, frame(), "quick-dark");
+    check(app.theme.isDark && app.showThemeChooser && !chooserHit(app, 0) && chooserHit(app, 5) &&
+          app.themeChooserPanel.left >= 0 && app.themeChooserPanel.right <= app.width,
+          "the switch applies dark mode and keeps only dark themes on screen");
+    hover(6);
+    frame();
+    check(app.currentThemeIndex == 6 && app.themeChooserPreviewBase == 5 && !chooserHit(app, 0) &&
+          loadSettings().themeIndex == 5, "a dark preview stays in the dark list without committing");
+    pick(6);
+    check(!app.showThemeChooser && app.currentThemeIndex == 6 && loadSettings().themeIndex == 6,
+          "a quick choice applies, saves and closes");
+    click(app, themeButtonRect(app));
+    frame();
+    pick(-4);
+    frame();
+    check(app.currentThemeIndex == 0, "the previous light theme returns");
+    pick(-4);
+    frame();
+    check(app.currentThemeIndex == 6, "the chosen dark theme returns");
+    click(app, themeButtonRect(app));
+    check(!app.showThemeChooser, "a second button press dismisses the menu");
+    applyTheme(app, 0);
+    app.editMode = app.editorDirty = true;
+    openThemeChooser(app, true);
+    frame();
+    hover(1);
+    closeThemeChooser(app);
+    check(windowCloseAsks(app, app.hwnd), "closing over a dirty document asks before exit");
+    app.confirmExitOpenedAt -= std::chrono::seconds(1);
+    keystroke(app, VK_ESCAPE);
+    check(!app.confirmExitPending && !app.pendingWindowClose && !app.showThemeChooser &&
+          app.themeChooserHits.empty() && app.currentThemeIndex == 0 && app.editorDirty,
+          "one Escape cancels closing without reviving the menu or its hover");
+    app.editMode = app.editorDirty = false;
+    frame();
+}
+
 void themeChooser(App& app) {
     using namespace uiscale;
     const float s = app.contentScale;
@@ -146,6 +236,32 @@ void themeChooser(App& app) {
     updateOverlayFormats(app);  // the cards' specimens are made anew
     check(themeCount() == 28 && themeChooserRows() == 20, "the fixture's themes make twenty rows of light cards");
     applyTheme(app, 0);
+    persistThemeChoice(app);
+    const auto ini = g_frames.parent_path() / "themes.ini";
+    const auto stamp = fs::last_write_time(ini);
+    chooser(app, 1050, 800, true);
+    if (const auto* custom = chooserHit(app, 10)) moveTo(app, custom->left + 8, custom->top + 8);
+    check(app.currentThemeIndex == 10 && app.themeChooserPreviewBase == 0, "preview a custom theme before reload");
+    {
+        std::ofstream updated(ini);
+        updated << "[theme]\nname=Inserted\ndark=0\n\n" << std::ifstream(g_frames.parent_path() / "fixture-themes.ini").rdbuf();
+    }
+    fs::last_write_time(ini, stamp + std::chrono::seconds(5));
+    reloadThemesIniIfChanged(app, app.hwnd);
+    check(themeCount() == 29 && !app.showThemeChooser && app.themeChooserPreviewBase < 0 &&
+          app.currentThemeIndex == 0 && loadSettings().themeIndex == 0, "reload never commits a hovered theme");
+    fs::copy_file(g_frames.parent_path() / "fixture-themes.ini", ini, fs::copy_options::overwrite_existing);
+    reloadThemesIniIfChanged(app, app.hwnd);
+    app.height = 460;
+    openThemeChooser(app, true);
+    draw(app, [&] { renderThemeChooser(app); });
+    const auto viewport = app.themeChooserViewport;
+    wheel(app, -30, viewport.left + 20, viewport.top + 20);
+    draw(app, [&] { renderThemeChooser(app); });
+    check(app.themeChooserScrollMax > 0 && about(app.themeChooserScroll, app.themeChooserScrollMax) &&
+          !chooserHit(app, 0) && chooserHit(app, -4), "custom themes scroll under the fixed switch");
+    keystroke(app, VK_ESCAPE);
+    check(!app.showThemeChooser && app.currentThemeIndex == 0, "Escape dismisses the quick menu without a choice");
     Frame many = chooser(app, 1050, 800, true);
     chooserStructure(app, "28 themes");
     const D2D1_RECT_F view = app.themeChooserViewport;
@@ -707,6 +823,7 @@ int runUiSurfacesTests(const char* fixtures) {
     applyTheme(app, 0);
     check(openDocumentInViewer(app, (fs::path(fixtures) / "surfaces.md").wstring()), "the fixture opens behind the surfaces");
 
+    quickThemes(app);
     themeChooser(app);
     menus(app);
     sidePanels(app);

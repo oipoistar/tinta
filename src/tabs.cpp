@@ -763,7 +763,10 @@ void tabOpenQuickNote(App& app, HWND hwnd) {
 
 namespace {
 
-float captionButtonWidth(const App& app) { return dpi(app, 46.0f); }
+float captionButtonWidth(const App& app) {
+    // Keep room for the active tab, switcher and drag gap on narrow windows.
+    return dpi(app, app.width < dpi(app, 360) ? 28.0f : app.width < dpi(app, 680) ? 34.0f : 46.0f);
+}
 // Always-on-top pin, left of the caption buttons
 float pinButtonWidth(const App& app) { return dpi(app, 34.0f); }
 
@@ -815,7 +818,8 @@ StripMetrics stripMetrics(const App& app) {
     // region or caption buttons. Keep the active tab in the visible range.
     m.visibleCount = unpinned <= 0 ? 0 : std::min(count, std::max(1, (int)((available + gap) / (minimum + gap))));
     const int shown = std::max(m.visibleCount, 1);
-    m.tabWidth = std::max(0.0f, std::min(natural, (available - gap * (shown - 1)) / shown));
+    // Half-pixel widths make the active tab's one-pixel border uneven.
+    m.tabWidth = std::floor(std::max(0.0f, std::min(natural, (available - gap * (shown - 1)) / shown)));
     m.firstVisible = std::clamp(app.tabFirstVisible, m.pinnedCount, std::max(m.pinnedCount, total - m.visibleCount));
     const int active = std::clamp(app.activeTab, 0, std::max(total - 1, 0));
     if (active >= m.pinnedCount && m.visibleCount > 0) {
@@ -918,14 +922,22 @@ D2D1_RECT_F pinButtonRect(const App& app) {
                        chromeTopHeight(app));
 }
 
-// Left edge of the caption controls: the pin and the window buttons
+D2D1_RECT_F themeButtonRect(const App& app) {
+    const float right = pinButtonRect(app).left;
+    const float left = right - pinButtonWidth(app);
+    // Without the plus button, the active tab needs 16 DIPs and the
+    // overflow control and its gaps need 36. T still opens the chooser.
+    const float start = std::max(appMenuButtonRect(app).right, editRailWidth(app) + dpi(app, 8));
+    const bool fits = !tabStripVisible(app) || left - start >= dpi(app, 16 + 36);
+    return D2D1::RectF(fits ? left : right, 0, right, chromeTopHeight(app));
+}
+
 float captionIslandLeft(const App& app) {
-    return (float)app.width - captionButtonWidth(app) * 3.0f -
-           pinButtonWidth(app) - dpi(app, 8.0f);
+    return themeButtonRect(app).left - dpi(app, 8.0f);
 }
 
 D2D1_RECT_F titleDragRect(const App& app) {
-    float right = pinButtonRect(app).left;
+    float right = themeButtonRect(app).left;
     right = std::max(appMenuButtonRect(app).right, right);
     // A very narrow split pane still needs a title/tab context target and
     // room for its controls. Reduce the gap only after that space runs out.
@@ -1427,6 +1439,27 @@ void renderTabStrip(App& app) {
         }
     }
 
+    if (const auto r = themeButtonRect(app); r.right > r.left) {
+        const bool active = app.showThemeChooser && app.quickThemeMenu;
+        const bool hover = app.mouseX >= r.left && app.mouseX < r.right &&
+                           app.mouseY >= r.top && app.mouseY < r.bottom;
+        if (hover || active) {
+            app.brush->SetColor(paint::alpha(text, 0.07f));
+            app.renderTarget->FillRectangle(r, app.brush);
+        }
+        const float cx = (r.left + r.right) / 2;
+        const float radius = dpi(app, 7);
+        const auto circle = D2D1::Ellipse(D2D1::Point2F(cx, centre), radius, radius);
+        app.brush->SetColor(active ? themeUiAccent(app.theme) : paint::alpha(text, hover ? 1.0f : 0.65f));
+        app.renderTarget->DrawEllipse(circle, app.brush, dpi(app, 1.3f));
+        app.renderTarget->PushAxisAlignedClip(D2D1::RectF(r.left, r.top, cx, r.bottom), D2D1_ANTIALIAS_MODE_ALIASED);
+        app.renderTarget->FillEllipse(circle, app.brush);
+        app.renderTarget->PopAxisAlignedClip();
+        App::TabHit hit;
+        hit.rect = r;
+        hit.index = -5;
+        app.tabHits.push_back(hit);
+    }
     // Always-on-top pin: an upright pushpin, accent-filled while pinned
     {
         D2D1_RECT_F r = pinButtonRect(app);
@@ -1915,6 +1948,12 @@ bool tabStripMouseDown(App& app, HWND hwnd, int x, int y, bool middle) {
         if (x < hit.rect.left || x > hit.rect.right || y < hit.rect.top ||
             y > hit.rect.bottom) {
             continue;
+        }
+        if (hit.index == -5) {
+            if (middle || !appMenuAvailable(app) || app.showHelp || app.showThemeChooser) return true;
+            openThemeChooser(app, true);
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return true;
         }
         if (hit.index == -2) {
             // + = new tab on the start page, as Ctrl+T: pick a recent
