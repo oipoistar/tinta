@@ -20,3 +20,7 @@ PR and tools/benchmark_startup.py with isolated portable settings, fresh
 processes and all six default inputs. The first 23 runs per input and build
 overlapped compilation. All layout hashes and run counts matched but the
 timings were noisy, so use an idle rerun for performance decisions.
+
+The wider window_drag_and_title_space matrix also found 30 cases where the
+first adjustment left too little space to drag the title bar. The final
+layout reserves drag space before offering either optional button.
