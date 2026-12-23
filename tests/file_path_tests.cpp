@@ -141,8 +141,15 @@ void titleMenuCases(bool testClipboard) {
                         }
                         app.tabs.resize(1);  // last companion closed
                         renderStrip(app);
-                        int x = (int)dpi(app, edit ? 60.0f : 48.0f);
-                        int y = (int)dpi(app, 20);
+                        // The optional Files button now occupies the old 48-DIP
+                        // test point. Aim inside the name, including when a
+                        // narrow caption hides the button.
+                        const auto files = filesButtonRect(app);
+                        const int x = (int)(edit ? dpi(app, 60) : files.right + dpi(app, 8));
+                        const int y = (int)dpi(app, 20);
+                        if (files.right > files.left)
+                            check(tabContextMenuIndexAt(app, (files.left + files.right) / 2, (float)y) == -1,
+                                  "the Files button stays separate from the title menu");
                         check(!tabStripVisible(app) && tabContextMenuIndexAt(app, (float)x, (float)y) == 0,
                               "the lone title has a tab context target after closing a companion");
                         for (const auto& hit : app.tabHits)
@@ -172,7 +179,8 @@ void titleMenuCases(bool testClipboard) {
                         app.zenMode = false;
                         app.forceTabStrip = true;
                         renderStrip(app);
-                        rightClick(app, (int)dpi(app, 60), y);
+                        const int tabX = (int)(edit ? dpi(app, 60) : filesButtonRect(app).right + dpi(app, 8));
+                        rightClick(app, tabX, y);
                         check(app.showTabMenu && app.tabMenuIndex == 0,
                               "a detached single-tab window retains its tab menu");
                     }

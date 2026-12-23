@@ -24,3 +24,12 @@ timings were noisy, so use an idle rerun for performance decisions.
 The wider window_drag_and_title_space matrix also found 30 cases where the
 first adjustment left too little space to drag the title bar. The final
 layout reserves drag space before offering either optional button.
+
+The first complete Windows run passed 96 of 97 tests. copy_file_path
+right-clicked fixed coordinates at 48 and 60 DIPs. In reading mode these
+landed on the new Files button. The same 80 assertions failed locally.
+Probe the caption past Files instead, verify that Files itself cannot open
+the tab menu, and repeat for a detached tab. Both cases passed locally in
+the default read-only mode with the clipboard sequence unchanged. This
+follow-up changes only test code and this record. The application remains
+the build measured at 79d8959.
