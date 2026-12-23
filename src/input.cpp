@@ -3591,15 +3591,30 @@ static void clickFolderFile(App& app, HWND hwnd, int row, int x, int y, const st
         signalPushKey(app, SIG_INFO, SIGI_FILE, "browser.open_only", name, path);
         return;
     }
-    std::ifstream file(path);
-    std::string source(maxPeekBytes + 1, '\0');
-    file.read(source.data(), source.size());
-    if (file.bad() || (file.fail() && !file.eof())) {
-        signalPushKey(app, SIG_ERROR, SIGI_FILE, "toast.file_open_failed", name, path);
-        return;
+    // A parked tab owns its unsaved text. Use the same path comparison as
+    // tabOpenPath so a single click and a double click show the same draft.
+    const std::wstring* draft = nullptr;
+    for (const auto& tab : app.tabs) {
+        if (tab.editMode && tab.editorDirty && samePathText(absoluteFilePath(tab.path), path)) {
+            draft = &tab.editorText;
+            break;
+        }
     }
-    source.resize(file.gcount());
-    if (source.size() > maxPeekBytes) {
+    std::string source;
+    if (draft) {
+        // Reject huge buffers before conversion, then check actual UTF-8 bytes.
+        if (draft->size() <= maxPeekBytes) source = toUtf8(*draft);
+    } else {
+        std::ifstream file(path);
+        source.resize(maxPeekBytes + 1);
+        file.read(source.data(), source.size());
+        if (file.bad() || (file.fail() && !file.eof())) {
+            signalPushKey(app, SIG_ERROR, SIGI_FILE, "toast.file_open_failed", name, path);
+            return;
+        }
+        source.resize(file.gcount());
+    }
+    if ((draft && draft->size() > maxPeekBytes) || source.size() > maxPeekBytes) {
         preview.openOnly = true;
         signalPushKey(app, SIG_INFO, SIGI_FILE, "browser.open_only", name, path);
         return;

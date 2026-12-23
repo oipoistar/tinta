@@ -1,0 +1,22 @@
+# Reader previews (#377)
+
+Compared the two commits through 45ce597 with the follow-up on Windows x64,
+VS 2022 Release, SSE2 and link-time optimization. The executable grew from
+5,713,920 bytes in v4.3.0 to 5,736,960 bytes with the PR.
+
+The native ui_surfaces test uses the mixed neighbors.md and surfaces.md
+fixtures. With the new assertions and the original PR code, the view showed
+the saved text of a dirty tab, missed the open-only hint for a 135,000-byte
+UTF-8 draft and crowded the filename at 265 DIPs at 100%, 150% and 200%.
+All five assertions failed. With both fixes the group passed. Checked the
+light 1050 px preview, dark 430 px preview and the 220 px overflow image.
+The harness checks that the current document and the parked buffer survive.
+The large active document, oversized destination, canvas, pending image and
+PlantUML cases exercise fallbacks. Network paths and touch hardware were
+not tested manually.
+
+For the comparison use tools/instrument_startup.py on the release and the
+PR and tools/benchmark_startup.py with isolated portable settings, fresh
+processes and all six default inputs. The first 23 runs per input and build
+overlapped compilation. All layout hashes and run counts matched but the
+timings were noisy, so use an idle rerun for performance decisions.

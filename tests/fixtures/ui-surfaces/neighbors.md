@@ -19,6 +19,7 @@ app icon, or press `Ctrl+B`. The list highlights this page.
 - Repeat in full screen (F11) and with the Ctrl+G prompt open. Click the preview outside the prompt.
 - While a preview image or diagram is loading, press Ctrl+P. After it finishes, press Escape. The preview should show the result.
 - Pin Contents on either side and resize the window. The preview stays inside the document.
+- Leave **unsaved** edits in surfaces.md, return to this file and preview surfaces.md. The edits should be visible without saving them.
 - Try the shortcut again to close the panel.
 - Press `B` to navigate folders instead.
 - With Help open, click the files button. The sidebar should stay closed.

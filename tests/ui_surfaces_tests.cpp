@@ -654,6 +654,27 @@ void currentFolder(App& app, const fs::path& fixtures) {
           app.currentFile.find("neighbors.md") != std::string::npos && !app.folderPreview.bitmap,
           "double-click opens the sibling in a second tab and dismisses its preview");
     const auto sibling = app.currentFile;
+    // A parked editor has newer contents than the folder entry on disk.
+    pick(7);
+    const auto diskFrame = frame();
+    const auto peek = folderPreviewRect(app);
+    auto& parked = app.tabs.front();
+    parked.editMode = parked.editorDirty = true;
+    parked.editorText = L"# Draft\n\nOnly in the editor";
+    app.folderPreview.time -= GetDoubleClickTime() + 1;
+    pick(7);
+    check(app.folderPreview.bitmap && diskFrame.differs(frame(), peek) &&
+          parked.editorText == L"# Draft\n\nOnly in the editor" && parked.editorDirty &&
+          app.currentFile == sibling, "preview uses unsaved text without changing either tab");
+    parked.editorText.assign(45000, L'\u6587'); // fits in UTF-16 units, exceeds 128 KiB in UTF-8
+    app.folderPreview.time -= GetDoubleClickTime() + 1;
+    pick(7);
+    check(app.folderPreview.openOnly && !app.folderPreview.bitmap && parked.editorDirty,
+          "oversized unsaved text offers opening instead of previewing stale disk content");
+    parked.editMode = parked.editorDirty = false;
+    parked.editorText.clear();
+    app.folderPreview = {};
+    app.signalChips.clear();
     applyTheme(app, 5);
     app.width = 430;
     pick(7);
@@ -874,6 +895,8 @@ void currentFolder(App& app, const fs::path& fixtures) {
         app.width = (int)(265 * scale);
         updateTextFormats(app);
         frame();
+        check(width(themeButtonRect(app)) == 0 && width(filesButtonRect(app)) == 0,
+              "a narrow document keeps its filename ahead of optional title controls");
         bool separate = false;
         for (auto hit : app.tabHits)
             if (hit.hasClose) separate = hit.closeRect.left >= filesButtonRect(app).right;

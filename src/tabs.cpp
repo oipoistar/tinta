@@ -949,8 +949,8 @@ D2D1_RECT_F pinButtonRect(const App& app) {
 
 D2D1_RECT_F filesButtonRect(const App& app) {
     const float left = appMenuButtonRect(app).right;
-    // Reserve the title's close and new-tab controls before the optional sidebar.
-    const bool fits = themeButtonRect(app).left - left >= dpi(app, 32 + 4 + 64);
+    // Keep at least 48 DIPs for the filename as well as close and new-tab.
+    const bool fits = themeButtonRect(app).left - left >= dpi(app, 32 + 4 + 48 + 74);
     const float width = app.editMode || app.currentFile.empty() || !fits ? 0 : dpi(app, 32);
     return D2D1::RectF(left, 0, left + width, chromeTopHeight(app));
 }
@@ -974,7 +974,8 @@ D2D1_RECT_F themeButtonRect(const App& app) {
     // Without the plus button, the active tab needs 16 DIPs and the
     // overflow control and its gaps need 36. T still opens the chooser.
     const float start = std::max(appMenuButtonRect(app).right, editRailWidth(app) + dpi(app, 8));
-    const bool fits = !tabStripVisible(app) || left - start >= dpi(app, 16 + 36);
+    const float minimum = tabStripVisible(app) ? 16.0f + 36 : 4.0f + 48 + 74;
+    const bool fits = left - start >= dpi(app, minimum);
     return D2D1::RectF(fits ? left : right, 0, right, chromeTopHeight(app));
 }
 
@@ -988,7 +989,8 @@ D2D1_RECT_F titleDragRect(const App& app) {
     // A very narrow split pane still needs a title/tab context target and
     // room for its controls. Reduce the gap only after that space runs out.
     const float controlsLeft = std::max(filesButtonRect(app).right, editRailWidth(app) + dpi(app, 8.0f));
-    const float gap = std::clamp(right - controlsLeft - dpi(app, 84.0f), 0.0f, dpi(app, 32.0f));
+    const float reserved = tabStripVisible(app) ? 84.0f : 4 + 48 + 74;
+    const float gap = std::clamp(right - controlsLeft - dpi(app, reserved), 0.0f, dpi(app, 32.0f));
     return D2D1::RectF(right - gap, 0.0f, right, chromeTopHeight(app));
 }
 
