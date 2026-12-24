@@ -1,4 +1,5 @@
 #include "print.h"
+#include "input.h"
 #include "export.h"
 #include "render.h"
 #include "d2d_init.h"
@@ -1065,6 +1066,8 @@ static void detectDefaultFormat(App& app) {
 
 void openPrintPreview(App& app, HWND hwnd) {
     if (app.showPrintPreview || !app.root || !app.deviceContext) return;
+    app.showTabSwitcher = false;
+    app.tabSwitcherHits.clear();
     if (app.editMode) {
         editorReparse(app);  // include unsaved edits in the preview and printout
     }
@@ -1133,6 +1136,8 @@ void closePrintPreview(App& app, HWND hwnd) {
     if (!app.showPrintPreview) return;
     app.showPrintPreview = false;
     leavePrintLayout(app, app.printSaved);
+    // The image reflow timer may have fired while the sidebar was hidden.
+    refreshFolderPreview(app);
     app.printPreviewPixels.clear();
     app.printPreviewPixels.shrink_to_fit();
     app.printPreviewBounds.clear();
@@ -1331,7 +1336,13 @@ ID2D1Bitmap* renderPeekBitmap(App& app, const std::wstring& path,
     if (!file) return nullptr;
     std::stringstream buffer;
     buffer << file.rdbuf();
-    auto parsed = parseDocument(app.parser, buffer.str(), path);
+    return renderPeekSource(app, path, buffer.str(), widthDips, heightDips);
+}
+
+ID2D1Bitmap* renderPeekSource(App& app, const std::wstring& path, const std::string& source,
+                              float widthDips, float& heightDips, bool folderPreview) {
+    if (!app.deviceContext || !app.root) return nullptr;
+    auto parsed = parseDocument(app.parser, source, path);
     if (!parsed.success || !parsed.root) return nullptr;
 
     qmd::ElementPtr savedRoot = app.root;
@@ -1353,7 +1364,25 @@ ID2D1Bitmap* renderPeekBitmap(App& app, const std::wstring& path,
     // Plain-text targets drop the whole-file code block's card: the peek
     // panel is already the frame
     app.peekFrameless = isPlainTextDocumentPath(std::wstring_view(path));
-    layoutAtPrintWidth(app, widthDips);
+    const bool savedFolding = app.foldSections;
+    app.foldSections = false;
+    // Fit keys are ordinals local to the document being laid out.
+    std::vector<unsigned> savedFit;
+    savedFit.swap(app.fitBlocks);
+    app.width = (int)widthDips;
+    app.height = (int)std::ceil(heightDips + chromeTopHeight(app));
+    app.scrollY = 0;
+    const float savedPending = app.pendingScrollRestore;
+    app.pendingScrollRestore = -1;
+    // Record only dependencies of the visible preview, never the source
+    // document that leavePrintLayout lays out again below.
+    app.folderPreview.collecting = folderPreview;
+    layoutDocumentViewportFirst(app);
+    app.folderPreview.collecting = false;
+    computeShrinkBands(app, widthDips);
+    app.pendingScrollRestore = savedPending;
+    savedFit.swap(app.fitBlocks);
+    app.foldSections = savedFolding;
     app.peekFrameless = false;
     // The layout starts below the (invisible) title strip; the peek slice
     // begins there and shrinks to short targets

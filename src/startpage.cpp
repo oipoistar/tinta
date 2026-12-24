@@ -12,6 +12,7 @@
 #include "i18n.h"
 #include "settings.h"
 #include "sheet_ui.h"
+#include "input.h"
 #include "tabs.h"
 #include "utils.h"
 
@@ -424,6 +425,7 @@ void startPageOpenEmbedded(App& app, HWND hwnd, int card) {
     app.sourceText = content;
     annotationsParseSource(app);
     app.currentFile.clear();
+    syncCurrentFolder(app);
     app.scrollY = 0;
     app.scrollX = 0;
     app.targetScrollY = 0;

@@ -259,6 +259,7 @@ commands in the reader and type text in the editor. See
 | --- | --- |
 | `F1` or `?` | Show help and current shortcuts |
 | `B` | Toggle the folder browser |
+| `Ctrl+B` | Toggle the current folder's documents in reading mode. Click to preview, double-click or Ctrl-click to open in a tab. An open file switches to its existing tab. |
 | `Tab` | Toggle Contents. Type to filter and press `Enter` to jump |
 | `↓` / `↑` or `J` / `K` | Scroll down or up |
 | `←` / `→` | Scroll sideways when content is wider than the window |

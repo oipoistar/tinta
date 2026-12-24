@@ -455,6 +455,11 @@ std::wstring absoluteFilePath(const std::string& path) {
     return full;
 }
 
+bool samePathText(std::wstring_view a, std::wstring_view b) {
+    return a.size() == b.size() && (a.empty() ||
+        CompareStringOrdinal(a.data(), (int)a.size(), b.data(), (int)b.size(), TRUE) == CSTR_EQUAL);
+}
+
 void copyFilePath(App& app, HWND hwnd, const std::string& path) {
     bool held = false;
     if (copyToClipboard(hwnd, absoluteFilePath(path), &held))

@@ -118,7 +118,12 @@ void stripLayout(App& app) {
     for (const auto& hit : app.tabHits) {
         check(hit.rect.right <= drag.left + 0.1f || hit.rect.left >= drag.right - 0.1f,
               "interactive controls never cover the reserved drag area");
-        if (hit.index == -4) continue; // pin belongs to the caption island
+        if (hit.index == -4 || hit.index == -5) {
+            const auto box = hit.index == -4 ? pinButtonRect(app) : themeButtonRect(app);
+            check(hit.rect.left == box.left && hit.rect.right == box.right && box.left >= drag.right,
+                  "pin and themes occupy their own caption buttons");
+            continue;
+        }
         check(hit.rect.left >= appMenuButtonRect(app).right && hit.rect.right <= drag.left + 0.1f,
               "tabs and controls stay between icon and drag area");
         if (hit.index == -3) overflow = true;
@@ -127,6 +132,8 @@ void stripLayout(App& app) {
         ++visible;
         active |= hit.index == app.activeTab;
         if (tabStripVisible(app)) {
+            check(hit.rect.right > hit.rect.left, "every visible tab has a usable hit rectangle");
+            if (app.tabs[hit.index].pinned) continue;
             const int mid = (int)((hit.rect.left + hit.rect.right) / 2);
             check(tabDropInsertionIndex(app, {mid - 2, (LONG)dpi(app, 20)}) == hit.index &&
                   tabDropInsertionIndex(app, {mid + 2, (LONG)dpi(app, 20)}) == hit.index + 1,
@@ -166,7 +173,7 @@ int runWindowDragTests() {
             for (float scale : {1.0f, 1.5f, 2.0f}) {
                 app.contentScale = scale;
                 updateTextFormats(app);
-                for (int width : {325, 500, 650, 1050}) {
+                for (int width : {325, 375, 500, 650, 1050}) {
                     app.width = (int)(width * scale);
                     app.height = (int)(700 * scale);
                     // Reader, docked split editor (#245), and the full-width
@@ -183,6 +190,13 @@ int runWindowDragTests() {
                             for (int i = 0; i < count; ++i) app.tabs[i].title = L"Document " + std::to_wstring(i);
                             for (int active : {0, count / 2, count - 1}) {
                                 app.activeTab = active;
+                                stripLayout(app);
+                            }
+                            if (count > 1 && width == 375) {
+                                const int pins = count == 3 ? 1 : count - 2;
+                                for (int i = 0; i < pins; ++i) app.tabs[i].pinned = true;
+                                stripLayout(app);
+                                app.activeTab = pins - 1;
                                 stripLayout(app);
                             }
                         }

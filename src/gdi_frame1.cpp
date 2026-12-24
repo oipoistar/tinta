@@ -1166,13 +1166,21 @@ void renderTablessStripGdi(App& app, GdiFrame1Surface& surf) {
     }
 
     app.tabHits.clear();
+    const auto files = filesButtonRect(app);
+    if (files.right > files.left) {
+        const float cx = (files.left + files.right) / 2;
+        const float u = dpi(app, 1);
+        surf.drawRoundedRect(cx - 8*u, centre - 6*u, cx + 8*u, centre + 6*u, 2*u, muted, 1.4f*u);
+        surf.drawLine(cx - 3*u, centre - 6*u, cx - 3*u, centre + 6*u, muted, 1.4f*u);
+        app.tabHits.push_back({files, -6});
+    }
 
     std::wstring title = L"Tinta";
     if (!app.tabs.empty() && !app.tabs[0].title.empty() && !startPageActive(app)) {
         title = app.tabs[0].title;
         if (app.unsavedNow()) title = L"* " + title;
     }
-    const float textLeft = std::max(iconCell + dpi(app, 4.0f),
+    const float textLeft = std::max(files.right + dpi(app, 4.0f),
                                     editRailWidth(app) + dpi(app, 8.0f));
     float textRight = textLeft;
     const float maxRight = titleDragRect(app).left;
@@ -1194,10 +1202,10 @@ void renderTablessStripGdi(App& app, GdiFrame1Surface& surf) {
         }
     }
 
-    float nextX = textRight + dpi(app, 10.0f);
-    if (!startPageActive(app)) {
+    const auto buttons = tablessButtons(app, textLeft, textRight, maxRight);
+    if (buttons.closeX >= 0) {
         const float cbSize = dpi(app, 20.0f);
-        const float cbX = std::min(nextX, maxRight - dpi(app, 38.0f) - cbSize - dpi(app, 6.0f));
+        const float cbX = buttons.closeX;
         const float cbY = centre - cbSize * 0.5f;
         const D2D1_RECT_F cb = D2D1::RectF(cbX, cbY, cbX + cbSize, cbY + cbSize);
         const bool closeHover = app.mouseX >= cb.left && app.mouseX <= cb.right &&
@@ -1216,12 +1224,11 @@ void renderTablessStripGdi(App& app, GdiFrame1Surface& surf) {
         hit.hasClose = true;
         hit.contextRect = D2D1::RectF(textLeft, 0.0f, cb.right, stripH);
         app.tabHits.push_back(hit);
-        nextX = cb.right + dpi(app, 6.0f);
     }
 
     // + new-tab button
-    {
-        const float plusX = std::min(nextX, maxRight - dpi(app, 38.0f));
+    if (buttons.plusX >= 0) {
+        const float plusX = buttons.plusX;
         const float plusSize = dpi(app, 28.0f);
         const float plusY = centre - plusSize * 0.5f;
         const D2D1_RECT_F plusRect = D2D1::RectF(plusX, plusY, plusX + plusSize, plusY + plusSize);
@@ -1280,6 +1287,20 @@ void renderTablessStripGdi(App& app, GdiFrame1Surface& surf) {
         }
     }
 
+    // Match the half-filled theme button on the first frame.
+    if (const auto r = themeButtonRect(app); r.right > r.left) {
+        const float cx = (r.left + r.right) / 2;
+        const float radius = dpi(app, 7);
+        auto glyph = text;
+        glyph.a = 0.65f;
+        surf.fillEllipse(cx, centre, radius, radius, glyph);
+        surf.fillRect(cx, centre - radius, cx + radius, centre + radius, stripBg);
+        surf.drawEllipse(cx, centre, radius, radius, glyph, dpi(app, 1.3f));
+        App::TabHit hit;
+        hit.rect = r;
+        hit.index = -5;
+        app.tabHits.push_back(hit);
+    }
     // Always-on-top pushpin
     {
         const D2D1_RECT_F r = pinButtonRect(app);

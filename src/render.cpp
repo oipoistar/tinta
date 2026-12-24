@@ -3129,7 +3129,14 @@ static void layoutCodeBlock(App& app, const ElementPtr& elem, float& y, float in
                     // key, so a relayout pass never enqueues twice.
                     plantumlEnsureQueue(app);
                     if (app.plantumlQueue) {
-                        app.plantumlQueue->request(elem->sourceOffset, key,
+                        // The queue coalesces edits by block. A preview at the
+                        // same offset must not supersede the document's job.
+                        size_t block = elem->sourceOffset;
+                        if (app.folderPreview.collecting) {
+                            app.folderPreview.pendingDiagrams.push_back(key);
+                            block = ~block;
+                        }
+                        app.plantumlQueue->request(block, key,
                                                    sourceWithPreamble, 0,
                                                    app.plantumlTool,
                                                    app.plantumlWorkRoot);
@@ -4020,6 +4027,8 @@ static App::ImageEntry& getOrLoadImage(App& app, const std::string& src, bool fr
     const std::string key = isUrl ? src : wideToUtf8(widePath);
     auto it = app.imageCache.find(key);
     if (it != app.imageCache.end()) {
+        if (app.folderPreview.collecting && it->second.pending)
+            app.folderPreview.pendingImages.push_back(key);
         app.touchImageCacheEntry(it->second);
         return it->second;
     }
@@ -4046,6 +4055,8 @@ static App::ImageEntry& getOrLoadImage(App& app, const std::string& src, bool fr
             failed.pending = false;
             failed.failed = true;
         }
+        if (app.folderPreview.collecting && app.imageCache.at(src).pending)
+            app.folderPreview.pendingImages.push_back(src);
         return app.imageCache[src];
     }
 

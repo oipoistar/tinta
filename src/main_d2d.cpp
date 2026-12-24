@@ -1314,6 +1314,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             break;
 
         case WM_KILLFOCUS:
+            if (app && app->showThemeChooser && app->quickThemeMenu) {
+                closeThemeChooser(*app);
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
             if (app) app->touch.handles = TouchTarget::None;
             if (app) touchCancel(*app, hwnd);
             if (app) tabHoverCardDismiss(*app, hwnd);
@@ -1410,6 +1414,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             break;
 
         case WM_CLOSE:
+            if (app && app->showThemeChooser) closeThemeChooser(*app);
             if (app) tableEditCommit(*app);
             if (app) sheetLeave(*app);
             // A print preview puts the editor aside: closed first, what
@@ -1650,6 +1655,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
         case WM_MOUSELEAVE:
             if (app && GetCapture() != hwnd) {
+                if (app->showThemeChooser) restoreThemePreview(*app);
                 app->mouseX = app->mouseY = -1;
                 app->scrollbarHovered = app->hScrollbarHovered = false;
                 // The Read button fades out and the seam hairline dims (#245)
@@ -1791,6 +1797,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             if (wParam == TIMER_IMAGE_REFLOW && app) {
                 // One relayout for however many images arrived since armed
                 KillTimer(hwnd, TIMER_IMAGE_REFLOW);
+                refreshFolderPreview(*app);
                 app->layoutDirty = true;
                 // Notes on a sheet that show the new image draw again
                 sheetImagesArrived(*app);

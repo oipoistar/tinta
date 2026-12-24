@@ -60,6 +60,8 @@ std::string composeFontCss(const std::string& style);
 std::wstring codeCopyText(const std::wstring& code);
 // Resolve UTF-8 document paths without a MAX_PATH-sized buffer (#203).
 std::wstring absoluteFilePath(const std::string& path);
+// Compare normalized Windows paths or individual components independent of the CRT locale.
+bool samePathText(std::wstring_view a, std::wstring_view b);
 void copyFilePath(App& app, HWND hwnd, const std::string& path);
 void extractText(const ElementPtr& elem, std::wstring& out);
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- Preview themes from the title bar and switch between light and dark favorites. By @herbertyeung (#377)
+- Press Ctrl+B in reading view to preview nearby files and open them in tabs. Previews include unsaved edits from open tabs. By @herbertyeung (#377)
+
 ## [v4.3.0] - 2026-12-17
 
 Find patterns across your notes and replace text in a selection or the whole document.

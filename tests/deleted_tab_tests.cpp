@@ -166,8 +166,11 @@ int runDeletedTabTests() {
     fs::remove(empty);
     tabActivate(app, app.hwnd, 2);
     check(app.activeTab == 2 && app.sourceText.empty(), "empty file has a valid cached copy");
-    tabOpenPath(app, app.hwnd, toUtf8((dir / "Never-existed.md").wstring()));
-    check(app.activeTab == 2 && app.currentFile == toUtf8(empty.wstring()),
+    const auto tabCount = app.tabs.size();
+    const auto emptyRoot = app.root;
+    check(!tabOpenPath(app, app.hwnd, toUtf8((dir / "Never-existed.md").wstring())) &&
+          app.tabs.size() == tabCount && app.activeTab == 2 && app.root == emptyRoot &&
+          app.currentFile == toUtf8(empty.wstring()),
           "uncached failed open cannot steal the current document");
     // Session-seeded inactive tabs must be cached before their first activation.
     std::ofstream(a) << source;
@@ -197,8 +200,9 @@ int runDeletedTabTests() {
     const int disabledTab = app.activeTab;
     tabActivate(app, app.hwnd, 1);
     fs::remove(a);
-    tabActivate(app, app.hwnd, disabledTab);
-    check(app.activeTab == 1 && app.currentFile == toUtf8(b.wstring()),
+    const auto beforeFailedSwitch = app.root;
+    check(!tabActivate(app, app.hwnd, disabledTab) && app.activeTab == 1 &&
+          app.root == beforeFailedSwitch && app.currentFile == toUtf8(b.wstring()),
           "disabled retention does not reopen a deleted file");
     for (const auto& tab : app.tabs) check(!tab.viewerSource, "disabled tabs keep no source copies");
     const auto removedFolder = dir / "Removed-folder";

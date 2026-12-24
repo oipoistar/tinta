@@ -5,10 +5,14 @@
 
 void renderSearchOverlay(App& app);
 void renderFolderBrowser(App& app);
+D2D1_RECT_F folderPreviewRect(const App& app);
 // Folder-browser item under a client point (-1 = none); shares the
 // renderer's geometry so click handling never trusts stale hover state
 int folderItemIndexAt(const App& app, float x, float y);
 void renderToc(App& app);
+void openThemeChooser(App& app, bool compact = false);
+void restoreThemePreview(App& app);
+void closeThemeChooser(App& app);
 void renderThemeChooser(App& app);
 // Chooser grid geometry, shared between render and hit-testing: rows in the
 // taller column (never below the built-in 5), and a theme's cell position

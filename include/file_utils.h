@@ -11,7 +11,7 @@ void updateFileWriteTime(App& app);
 bool isRootPath(const std::wstring& path);
 std::wstring getParentPath(const std::wstring& path);
 std::wstring getDirectoryFromFile(const std::string& filePath);
-void populateFolderItems(App& app);
+void populateFolderItems(App& app, bool filesOnly = false);
 
 // The folder Tinta was started in, captured before the process first
 // leaves it. Relative arguments, the file browser's fallback and an

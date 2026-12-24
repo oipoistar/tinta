@@ -293,6 +293,48 @@ void handleSelectScrollTimer(App& app, HWND hwnd) {
     InvalidateRect(hwnd, nullptr, FALSE);
 }
 
+static void closeFolderBrowserInput(App& app);
+
+static bool folderInputActive(const App& app) {
+    return app.showFolderBrowser && (app.folderBrowserEditingPath || app.folderBrowserNaming != 0);
+}
+
+void syncCurrentFolder(App& app, bool refresh) {
+    if (!app.showFolderBrowser || !app.folderFilesOnly) return;
+    app.folderPreview = {};
+    const auto path = absoluteFilePath(app.currentFile);
+    if (path.empty()) {
+        app.showFolderBrowser = app.folderFilesOnly = false;
+        app.folderBrowserAnimation = 0;
+        closeFolderBrowserInput(app);
+        return;
+    }
+    const auto folder = getParentPath(path);
+    const auto name = path.substr(path.find_last_of(L"\\/") + 1);
+    const auto matches = [&](const App::FolderItem& item) { return samePathText(item.name, name); };
+    if (!refresh && samePathText(app.folderBrowserPath, folder) &&
+        std::none_of(app.folderItems.begin(), app.folderItems.end(), matches) && isSupportedDocumentPath(name)) {
+        // A new sibling may have been created since the panel opened.
+        const DWORD attrs = GetFileAttributesW(path.c_str());
+        refresh = attrs != INVALID_FILE_ATTRIBUTES && !(attrs & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_DIRECTORY));
+    }
+    if (refresh || !samePathText(app.folderBrowserPath, folder)) {
+        closeFolderBrowserInput(app);
+        app.folderBrowserPath = folder;
+        populateFolderItems(app, true);
+    }
+    // Reveal the current row without jumping back to the top on each pick.
+    const auto g = folderBrowserMetrics(app);
+    const float room = std::max(g.itemHeight, g.listBottom - g.listStartY);
+    for (int i = 0; i < (int)app.folderItems.size(); ++i) {
+        if (!matches(app.folderItems[i])) continue;
+        const float top = folderItemContentY(g, i);
+        app.folderBrowserScroll = std::clamp(app.folderBrowserScroll,
+            std::max(0.0f, top + g.itemHeight - room), top);
+        break;
+    }
+}
+
 // Loads a document into the viewer and resets per-document state.
 // Shared by the folder browser's item clicks, path input, and new-file flow.
 bool openDocumentInViewer(App& app, const std::wstring& fullPath) {
@@ -301,7 +343,11 @@ bool openDocumentInViewer(App& app, const std::wstring& fullPath) {
     std::stringstream buffer;
     buffer << file.rdbuf();
     if (file.bad()) return false;
-    return openDocumentSourceInViewer(app, fullPath, buffer.str());
+    const auto source = buffer.str();
+    const auto result = parseDocument(app.parser, source, fullPath);
+    if (!result.success || !result.root) return false;
+    openDocumentSourceInViewer(app, fullPath, source, result);
+    return true;
 }
 
 float readingPlace(const App& app) {
@@ -316,11 +362,8 @@ void persistLeavingPosition(App& app) {
     app.pendingScrollRestore = -1.0f;  // it belonged to the document left
 }
 
-bool openDocumentSourceInViewer(App& app, const std::wstring& fullPath,
-                                const std::string& source) {
-    auto result = parseDocument(app.parser, source, fullPath);
-    if (!result.success) return false;
-
+void openDocumentSourceInViewer(App& app, const std::wstring& fullPath,
+                                const std::string& source, const qmd::ParseResult& result) {
     // Review annotations (#126): keep the raw source and derive marks from it
     app.sourceText = source;
     annotationsParseSource(app);
@@ -339,6 +382,7 @@ bool openDocumentSourceInViewer(App& app, const std::wstring& fullPath,
     int utf8Len = WideCharToMultiByte(CP_UTF8, 0, fullPath.c_str(), -1, nullptr, 0, nullptr, nullptr);
     app.currentFile.resize(utf8Len - 1);
     WideCharToMultiByte(CP_UTF8, 0, fullPath.c_str(), -1, &app.currentFile[0], utf8Len, nullptr, nullptr);
+    syncCurrentFolder(app);
     // Start page recents: every open (including tab switches) refreshes
     // the document's spot at the head of the list
     persistRecentFile(app.currentFile);
@@ -378,7 +422,6 @@ bool openDocumentSourceInViewer(App& app, const std::wstring& fullPath,
     app.layoutDirty = true;
     updateFileWriteTime(app);
     updateWindowTitle(app);
-    return true;
 }
 
 // Spawns a second Tinta window, offset from this one, showing the given
@@ -424,7 +467,28 @@ static void closeFolderBrowserInput(App& app) {
     app.folderBrowserInput.clear();
     app.folderBrowserInputSelectAll = false;
     app.folderBrowserInputError = false;
+    app.folderInputJustOpened = false;
     updateBlinkTimer(app);
+}
+
+void toggleCurrentFolder(App& app, HWND hwnd) {
+    if (app.editMode || app.currentFile.empty()) return;
+    app.folderBrowserAnimation = 0;
+    if (app.showFolderBrowser && app.folderFilesOnly) {
+        app.folderPreview = {};
+        app.showFolderBrowser = app.folderFilesOnly = false;
+        closeFolderBrowserInput(app);
+    } else {
+        if (app.showSearch) closeSearchInput(app);
+        if (app.showToc && !app.tocPinned) {
+            app.showToc = false;
+            app.tocAnimation = 0;
+            app.tocFilter.clear();
+        }
+        app.showFolderBrowser = app.folderFilesOnly = true;
+        syncCurrentFolder(app, true);
+    }
+    InvalidateRect(hwnd, nullptr, FALSE);
 }
 
 // Single-line clipboard text: newlines and tabs become spaces
@@ -467,10 +531,17 @@ static void commitFolderBrowserPath(App& app) {
         closeFolderBrowserInput(app);
         return;
     }
-    wchar_t expanded[MAX_PATH];
-    if (ExpandEnvironmentStringsW(path.c_str(), expanded, MAX_PATH) > 0) {
-        path = expanded;
+    // The required size includes the terminator. The environment can change
+    // between sizing and expansion, so never consume a short buffer.
+    const DWORD capacity = ExpandEnvironmentStringsW(path.c_str(), nullptr, 0);
+    std::wstring expanded(capacity, L'\0');
+    const DWORD written = capacity ? ExpandEnvironmentStringsW(path.c_str(), expanded.data(), capacity) : 0;
+    if (!written || written > capacity) {
+        app.folderBrowserInputError = true;
+        return;
     }
+    expanded.resize(written - 1);
+    path.swap(expanded);
 
     DWORD attrs = GetFileAttributesW(path.c_str());
     if (attrs == INVALID_FILE_ATTRIBUTES) {
@@ -488,9 +559,12 @@ static void commitFolderBrowserPath(App& app) {
         return;
     }
     if (isSupportedDropPath(path)) {
-        if (app.tabNewTabIntent) {
+        if (app.folderFilesOnly || app.tabNewTabIntent) {
+            if (!tabOpenPath(app, app.hwnd, toUtf8(path), true)) {
+                app.folderBrowserInputError = true;
+                return;
+            }
             app.tabNewTabIntent = false;
-            tabOpenPath(app, app.hwnd, toUtf8(path), true);
             closeFolderBrowserInput(app);
         } else if (openDocumentInViewer(app, path)) {
             // Preview mode: the browser stays open beside the document —
@@ -1086,8 +1160,7 @@ static void settingsAction(App& app, HWND hwnd, int action) {
             break;
         case SET_OPEN_THEMES:
             app.showSettings = false;
-            app.showThemeChooser = true;
-            app.themeChooserAnimation = 0;
+            openThemeChooser(app);
             break;
         case SET_NEW_THEME:
             openThemeEditor(app, false);
@@ -1164,6 +1237,10 @@ void handleMouseWheel(App& app, HWND hwnd, WPARAM wParam, LPARAM lParam) {
         return;
     }
 
+    if (app.showTabSwitcher) {
+        scrollTabSwitcher(app, GET_WHEEL_DELTA_WPARAM(wParam));
+        return;
+    }
     if (app.showThemeChooser) {
         themeChooserWheel(app, (float)GET_WHEEL_DELTA_WPARAM(wParam) / WHEEL_DELTA);
         return;
@@ -1485,6 +1562,23 @@ void handleMouseMove(App& app, HWND hwnd, LPARAM lParam) {
         setPrintPreviewCursor(app, (float)app.mouseX, (float)app.mouseY);
         return;
     }
+    // Handle the chooser before the strip so moving back to its button
+    // also ends a card preview.
+    if (app.showThemeChooser) {
+        TRACKMOUSEEVENT tracking{sizeof(tracking), TME_LEAVE, hwnd, 0};
+        TrackMouseEvent(&tracking);
+        setThemeChooserCursor(app, (float)app.mouseX, (float)app.mouseY);
+        const int hit = themeChooserHitAt(app, (float)app.mouseX, (float)app.mouseY);
+        if (hit >= 0 && hit != app.currentThemeIndex) {
+            if (app.themeChooserPreviewBase < 0) app.themeChooserPreviewBase = app.currentThemeIndex;
+            applyTheme(app, hit);
+            InvalidateRect(hwnd, nullptr, FALSE);
+        } else if (hit < 0 && app.themeChooserPreviewBase >= 0) {
+            restoreThemePreview(app);
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        return;
+    }
     // An open text menu lights its rows and has the arrow wherever the pointer goes
     if (liveMenuMouseMove(app, hwnd, app.mouseX, app.mouseY) ||
         (sheetActive(app) && sheetTextMenuMouseMove(app, hwnd, app.mouseX, app.mouseY))) {
@@ -1751,28 +1845,6 @@ void handleMouseMove(App& app, HWND hwnd, LPARAM lParam) {
             if (inside) InvalidateRect(hwnd, nullptr, FALSE);  // row hover
             return;
         }
-    }
-    if (app.showThemeChooser) {
-        setThemeChooserCursor(app, (float)app.mouseX, (float)app.mouseY);
-        // Hover live-preview (design 12b): resting on a card repaints the
-        // app behind the scrim in that theme; leaving restores the
-        // committed one. The chooser chrome itself stays on the committed
-        // theme via themeChooserPreviewBase.
-        int hit = themeChooserHitAt(app, (float)app.mouseX,
-                                    (float)app.mouseY);
-        int hoverTheme = hit >= 0 ? hit : -1;
-        if (hoverTheme >= 0 && hoverTheme != app.currentThemeIndex) {
-            if (app.themeChooserPreviewBase < 0) {
-                app.themeChooserPreviewBase = app.currentThemeIndex;
-            }
-            applyTheme(app, hoverTheme);
-            InvalidateRect(hwnd, nullptr, FALSE);
-        } else if (hoverTheme < 0 && app.themeChooserPreviewBase >= 0) {
-            applyTheme(app, app.themeChooserPreviewBase);
-            app.themeChooserPreviewBase = -1;
-            InvalidateRect(hwnd, nullptr, FALSE);
-        }
-        return;
     }
 
     // Annotation editor: hand over its buttons, beam over the note field
@@ -2179,8 +2251,7 @@ static void invokeContextMenuAction(App& app, HWND hwnd, int item) {
         }
         case CTX_THEME:
             closeSearchIfOpen(app);
-            app.showThemeChooser = true;
-            app.themeChooserAnimation = 0;
+            openThemeChooser(app);
             break;
         case CTX_SETTINGS:
             closeSearchIfOpen(app);
@@ -2290,11 +2361,7 @@ static void toggleApplicationMenu(App& app, HWND hwnd, bool keyboard = false) {
         app.editCtxOpen = false;
         app.showHelp = false;
         app.showSettings = false;
-        if (app.themeChooserPreviewBase >= 0) {
-            applyTheme(app, app.themeChooserPreviewBase);
-            app.themeChooserPreviewBase = -1;
-        }
-        app.showThemeChooser = false;
+        closeThemeChooser(app);
         tableEditCommit(app);
         openContextMenu(app, dpi(app, 4.0f), chromeTopHeight(app), true);
         if (keyboard) {
@@ -2321,6 +2388,8 @@ void handleMouseDown(App& app, HWND hwnd, WPARAM, LPARAM lParam, bool touchTap) 
         InvalidateRect(hwnd, nullptr, FALSE);
     }
     tabHoverCardDismiss(app, hwnd);
+    // The drop-down owns the release, including a second click on its button.
+    if (app.showThemeChooser && app.quickThemeMenu) return;
     // An open text menu (Live's, or a sheet card's) takes the press: a row
     // runs, and anywhere else puts the menu away
     if (liveMenuMouseDown(app, hwnd, GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)) ||
@@ -2516,6 +2585,21 @@ void handleMouseDown(App& app, HWND hwnd, WPARAM, LPARAM lParam, bool touchTap) 
 
     // The chooser acts on release; do not place an editor caret under it.
     if (app.showThemeChooser) return;
+
+    // Higher overlays have had their press. The preview covers the page
+    // even in full screen, where the title-bar menu is unavailable.
+    if (app.folderPreview.row >= 0) {
+        const float x = (float)GET_X_LPARAM(lParam), y = (float)GET_Y_LPARAM(lParam);
+        if (folderItemIndexAt(app, x, y) != app.folderPreview.row) {
+            const auto rect = folderPreviewRect(app);
+            app.folderPreview = {};
+            InvalidateRect(hwnd, nullptr, FALSE);
+            if (rect.right > rect.left && cursorPointInRect(x, y, rect)) {
+                app.swallowNextMouseUp = true;
+                return;
+            }
+        }
+    }
 
     // The editor menu can cross the pane boundary. Its action or dismissal
     // consumes both halves of the click, including over preview content.
@@ -3046,8 +3130,7 @@ static bool openFileRefTarget(App& app, HWND hwnd, const std::string& url) {
     }
     const auto fromPath = app.currentFile;
     const float fromScroll = app.scrollY;
-    tabOpenPath(app, hwnd, path, true);
-    if (_stricmp(app.currentFile.c_str(), path.c_str()) != 0) return false;
+    if (!tabOpenPath(app, hwnd, path, true)) return false;
     const bool changedFile = _stricmp(fromPath.c_str(), path.c_str()) != 0;
     bool jumped = false;
     if (target.hasFragment) {
@@ -3441,6 +3524,107 @@ static void jumpFromContents(App& app, size_t index) {
     app.tocSpyOverrideScroll = app.targetScrollY;
 }
 
+static void drawFolderSnapshot(App& app, const std::wstring& path) {
+    auto& preview = app.folderPreview;
+    preview.pendingImages.clear();
+    preview.pendingDiagrams.clear();
+    const float width = std::clamp(documentViewportWidth(app) - dpi(app, 20) - 2, dpi(app, 200), dpi(app, 520));
+    float height = std::clamp(app.height - chromeTopHeight(app) - dpi(app, 48), dpi(app, 60), dpi(app, 460));
+    preview.bitmap.Attach(renderPeekSource(app, path, preview.source, width, height, true));
+    if (preview.pendingImages.empty() && preview.pendingDiagrams.empty())
+        std::string().swap(preview.source);
+}
+
+void refreshFolderPreview(App& app) {
+    const auto& preview = app.folderPreview;
+    if (!app.showFolderBrowser || !app.folderFilesOnly || !preview.bitmap ||
+        preview.generation != app.renderTargetGeneration || preview.row < 0 ||
+        preview.row >= (int)app.folderItems.size()) return;
+    // Worker notifications are coalesced by TIMER_IMAGE_REFLOW. A completion
+    // from a previous selection is irrelevant unless this snapshot needs it.
+    const auto ready = [&](const std::string& key) {
+        auto it = app.imageCache.find(key);
+        return it != app.imageCache.end() && !it->second.pending;
+    };
+    const auto rendered = [&](uint64_t key) {
+        return app.plantumlQueue && app.plantumlQueue->lookup(key);
+    };
+    if (std::any_of(preview.pendingImages.begin(), preview.pendingImages.end(), ready) ||
+        std::any_of(preview.pendingDiagrams.begin(), preview.pendingDiagrams.end(), rendered)) {
+        const auto target = std::filesystem::path(app.folderBrowserPath) / app.folderItems[preview.row].name;
+        drawFolderSnapshot(app, target.wstring());
+    }
+}
+
+static void clickFolderFile(App& app, HWND hwnd, int row, int x, int y, const std::wstring& path) {
+    auto& preview = app.folderPreview;
+    // Use event time: rendering the first click can delay dispatch of the second.
+    const DWORD now = (DWORD)GetMessageTime();
+    const bool doubleClick = preview.row == row && now - preview.time <= GetDoubleClickTime() &&
+        2 * std::abs(x - preview.click.x) <= GetSystemMetrics(SM_CXDOUBLECLK) &&
+        2 * std::abs(y - preview.click.y) <= GetSystemMetrics(SM_CYDOUBLECLK);
+    preview = {};
+    if (doubleClick || app.tabNewTabIntent || (GetKeyState(VK_CONTROL) & 0x8000)) {
+        app.tabNewTabIntent = false;
+        if (!tabOpenPath(app, hwnd, toUtf8(path), true)) {
+            const bool missing = GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES &&
+                                 GetLastError() == ERROR_FILE_NOT_FOUND;
+            signalPushKey(app, SIG_ERROR, SIGI_FILE, missing ? "toast.file_missing" : "toast.file_open_failed",
+                          app.folderItems[row].name, path);
+            populateFolderItems(app, app.folderFilesOnly);
+        }
+        return;
+    }
+    if (!app.folderFilesOnly) {
+        if (openDocumentInViewer(app, path)) applyOpenMode(app);
+        return;
+    }
+    preview.row = row;
+    preview.click = {x, y};
+    preview.time = now;
+    preview.generation = app.renderTargetGeneration;
+    // The peek borrows the reader layout and must rebuild it before returning.
+    constexpr size_t maxPeekBytes = 128 * 1024;
+    const auto& name = app.folderItems[row].name;
+    if (isSheetPath(path) || app.sourceText.size() > maxPeekBytes) {
+        preview.openOnly = true;
+        signalPushKey(app, SIG_INFO, SIGI_FILE, "browser.open_only", name, path);
+        return;
+    }
+    // A parked tab owns its unsaved text. Use the same path comparison as
+    // tabOpenPath so a single click and a double click show the same draft.
+    const std::wstring* draft = nullptr;
+    for (const auto& tab : app.tabs) {
+        if (tab.editMode && tab.editorDirty && samePathText(absoluteFilePath(tab.path), path)) {
+            draft = &tab.editorText;
+            break;
+        }
+    }
+    std::string source;
+    if (draft) {
+        // Reject huge buffers before conversion, then check actual UTF-8 bytes.
+        if (draft->size() <= maxPeekBytes) source = toUtf8(*draft);
+    } else {
+        std::ifstream file(path);
+        source.resize(maxPeekBytes + 1);
+        file.read(source.data(), source.size());
+        if (file.bad() || (file.fail() && !file.eof())) {
+            signalPushKey(app, SIG_ERROR, SIGI_FILE, "toast.file_open_failed", name, path);
+            return;
+        }
+        source.resize(file.gcount());
+    }
+    if ((draft && draft->size() > maxPeekBytes) || source.size() > maxPeekBytes) {
+        preview.openOnly = true;
+        signalPushKey(app, SIG_INFO, SIGI_FILE, "browser.open_only", name, path);
+        return;
+    }
+    preview.source = std::move(source);
+    drawFolderSnapshot(app, path);
+    if (!preview.bitmap)
+        signalPushKey(app, SIG_ERROR, SIGI_FILE, "toast.file_open_failed", app.folderItems[row].name, path);
+}
+
 void handleMouseUp(App& app, HWND hwnd, WPARAM, LPARAM lParam) {
     if (app.appMenuPressed) {
         const bool click = GetCapture() == hwnd && appMenuAvailable(app) &&
@@ -3734,16 +3918,23 @@ void handleMouseUp(App& app, HWND hwnd, WPARAM, LPARAM lParam) {
         float clickY = (float)GET_Y_LPARAM(lParam);
         int hit = themeChooserHitAt(app, clickX, clickY);
 
-        auto restorePreview = [&]() {
-            if (app.themeChooserPreviewBase >= 0) {
-                applyTheme(app, app.themeChooserPreviewBase);
-                app.themeChooserPreviewBase = -1;
-            }
-        };
-
+        if (hit == -4) {
+            restoreThemePreview(app);
+            const bool dark = !app.theme.isDark;
+            (app.theme.isDark ? app.darkThemeIndex : app.lightThemeIndex) = app.currentThemeIndex;
+            int& next = dark ? app.darkThemeIndex : app.lightThemeIndex;
+            if (next < 0 || next >= themeCount() || themeAt(next).isDark != dark)
+                next = dark ? 5 : 0;
+            app.followSystemTheme = false;
+            applyTheme(app, next);
+            persistThemeChoice(app);
+            openThemeChooser(app, true);
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return;
+        }
         if (hit == -1) {
             // "Follow Windows" toggle
-            restorePreview();
+            restoreThemePreview(app);
             app.followSystemTheme = !app.followSystemTheme;
             if (app.followSystemTheme) {
                 // Adopt the current theme as this mode's preference, then
@@ -3758,9 +3949,7 @@ void handleMouseUp(App& app, HWND hwnd, WPARAM, LPARAM lParam) {
         }
         if (hit == -3) {
             // Footer: open the theme editor on the committed theme
-            restorePreview();
-            app.showThemeChooser = false;
-            app.themeChooserAnimation = 0;
+            closeThemeChooser(app);
             openThemeEditor(app, true);
             InvalidateRect(hwnd, nullptr, FALSE);
             return;
@@ -3771,21 +3960,14 @@ void handleMouseUp(App& app, HWND hwnd, WPARAM, LPARAM lParam) {
             app.themeChooserPreviewBase = -1;
             // While auto mode is on, picking a card records it as the
             // preference for that card's light/dark class
-            if (app.followSystemTheme) {
+            if (app.followSystemTheme || app.quickThemeMenu) {
                 if (themeAt(hit).isDark) app.darkThemeIndex = hit;
                 else app.lightThemeIndex = hit;
             }
             // New windows spawned from here on come up in this theme
             persistThemeChoice(app);
-            app.showThemeChooser = false;
-            app.themeChooserAnimation = 0;
-        } else {
-            // Close (x) or a click on empty panel / outside: put the
-            // committed theme back and dismiss
-            restorePreview();
-            app.showThemeChooser = false;
-            app.themeChooserAnimation = 0;
         }
+        closeThemeChooser(app);
         InvalidateRect(hwnd, nullptr, FALSE);
         return;
     }
@@ -3970,18 +4152,7 @@ void handleMouseUp(App& app, HWND hwnd, WPARAM, LPARAM lParam) {
                     }
                     fullPath += item.name;
 
-                    // Preview mode: open the file but keep the browser up,
-                    // so the list doubles as a file picker — the current
-                    // file is highlighted, and the browser closes on a
-                    // document click, B, or Esc. A Ctrl+click (or a pending
-                    // Ctrl+T / + intent) opens into a new tab instead.
-                    bool ctrlHeld = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
-                    if (app.tabNewTabIntent || ctrlHeld) {
-                        app.tabNewTabIntent = false;
-                        tabOpenPath(app, hwnd, toUtf8(fullPath), true);
-                    } else if (openDocumentInViewer(app, fullPath)) {
-                        applyOpenMode(app);  // in the editor, if files open there (#322)
-                    }
+                    clickFolderFile(app, hwnd, clickedItem, clickX, clickY, fullPath);
                 }
             }
             InvalidateRect(hwnd, nullptr, FALSE);
@@ -4276,7 +4447,7 @@ bool handleKeyDown(App& app, HWND hwnd, WPARAM wParam) {
     if (app.gotoLineOpen) return gotoLineKeyDown(app, hwnd, wParam);
     if (ctrl && wParam == 'G' && !(GetKeyState(VK_SHIFT) & 0x8000) &&
         !(GetKeyState(VK_MENU) & 0x8000) && !app.showLightbox && !app.showSettings &&
-        !app.showHelp && !app.showPrintPreview && !app.showThemeEditor &&
+        !app.showHelp && !app.showThemeChooser && !app.showPrintPreview && !app.showThemeEditor &&
         !app.showShortcutEditor && !app.annotEditorOpen && !app.confirmExitPending &&
         !app.createRefPending && !startPageActive(app) && !sheetActive(app)) {
         gotoLineOpenPrompt(app);
@@ -4423,11 +4594,7 @@ bool handleKeyDown(App& app, HWND hwnd, WPARAM wParam) {
         if (wParam == VK_ESCAPE ||
             (!ctrl && app.showHelp && keyBindingMatches(app.keymap[KA_HELP], (unsigned)wParam, false)) ||
             (!ctrl && app.showThemeChooser && keyBindingMatches(app.keymap[KA_THEME], (unsigned)wParam, false))) {
-            if (app.themeChooserPreviewBase >= 0) {
-                applyTheme(app, app.themeChooserPreviewBase);
-                app.themeChooserPreviewBase = -1;
-            }
-            app.showThemeChooser = false;
+            closeThemeChooser(app);
             app.showHelp = false;
             InvalidateRect(hwnd, nullptr, FALSE);
             return true;
@@ -4463,9 +4630,7 @@ bool handleKeyDown(App& app, HWND hwnd, WPARAM wParam) {
     // Tab shortcuts work everywhere except modal capture states: Ctrl+Tab
     // cycles, Ctrl+W closes, Ctrl+T opens the browser into a new tab,
     // Ctrl+1..9 jumps (a dirty editor parks its buffer in the tab)
-    if (ctrl && !app.confirmExitPending &&
-        !(app.showFolderBrowser &&
-          (app.folderBrowserEditingPath || app.folderBrowserNaming != 0))) {
+    if (ctrl && !app.confirmExitPending && !folderInputActive(app)) {
         bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
         if (wParam == VK_TAB) {
             tabCycle(app, hwnd, shift ? -1 : 1);
@@ -4526,8 +4691,7 @@ bool handleKeyDown(App& app, HWND hwnd, WPARAM wParam) {
 
     // A sheet's keys: its text box, the arrow-key walk, the mind-map keys
     // and its commands; what it leaves goes on to the window's keys
-    if (sheetActive(app) && !app.confirmExitPending &&
-        !(app.showFolderBrowser && (app.folderBrowserEditingPath || app.folderBrowserNaming != 0))) {
+    if (sheetActive(app) && !app.confirmExitPending && !folderInputActive(app)) {
         bool handled = false;
         bool consumed = sheetKeyDown(app, hwnd, wParam, handled);
         if (handled) return consumed;
@@ -4616,8 +4780,7 @@ bool handleKeyDown(App& app, HWND hwnd, WPARAM wParam) {
 
     // Folder browser path/name input captures the keyboard while active
     // (printable characters arrive separately via WM_CHAR)
-    if (app.showFolderBrowser &&
-        (app.folderBrowserEditingPath || app.folderBrowserNaming != 0)) {
+    if (folderInputActive(app)) {
         if ((ctrl && wParam == 'V') ||
             clipboardKeyLetter(static_cast<unsigned>(wParam), ctrl, (GetKeyState(VK_SHIFT) & 0x8000) != 0) == 'V') {
             std::wstring pasted = clipboardLine(hwnd);
@@ -4659,6 +4822,12 @@ bool handleKeyDown(App& app, HWND hwnd, WPARAM wParam) {
 
     if (ctrl) {
         switch (wParam) {
+            case 'B':
+                if (!shiftDown && !app.confirmExitPending && !app.currentFile.empty()) {
+                    toggleCurrentFolder(app, hwnd);
+                    return true;
+                }
+                break;
             case 'E':
                 // Ctrl+E edits, as E does; in Live the same key reads (#308)
                 if (!app.showSearch && (!app.showFolderBrowser || app.browserPinned) &&
@@ -4837,6 +5006,7 @@ bool handleKeyDown(App& app, HWND hwnd, WPARAM wParam) {
                 } else if (app.showSearch) {
                     closeSearchInput(app);
                 } else if (app.showFolderBrowser) {
+                    app.folderPreview = {};
                     app.showFolderBrowser = false;
                     app.folderBrowserAnimation = 0;
                 } else if (app.showToc) {
@@ -4847,12 +5017,7 @@ bool handleKeyDown(App& app, HWND hwnd, WPARAM wParam) {
                         app.tocAnimation = 0;
                     }
                 } else if (app.showThemeChooser) {
-                    if (app.themeChooserPreviewBase >= 0) {
-                        applyTheme(app, app.themeChooserPreviewBase);
-                        app.themeChooserPreviewBase = -1;
-                    }
-                    app.showThemeChooser = false;
-                    app.themeChooserAnimation = 0;
+                    closeThemeChooser(app);
                 } else if (app.zenMode) {
                     toggleZenMode(app, hwnd);
                 } else if (app.escapeToExit) {
@@ -4885,6 +5050,7 @@ bool handleKeyDown(App& app, HWND hwnd, WPARAM wParam) {
                 // blocks it; an unpinned TOC swallows B as filter input
                 // before this switch anyway
                 if (!app.showSearch && !app.showThemeChooser) {
+                    app.folderPreview = {};
                     app.showFolderBrowser = !app.showFolderBrowser;
                     closeFolderBrowserInput(app);
                     if (app.showFolderBrowser) {
@@ -4928,16 +5094,8 @@ bool handleKeyDown(App& app, HWND hwnd, WPARAM wParam) {
                 break;
             case 'T':
                 if (!app.showSearch) {
-                    if (app.showThemeChooser &&
-                        app.themeChooserPreviewBase >= 0) {
-                        // Closing mid-preview: the committed theme returns
-                        applyTheme(app, app.themeChooserPreviewBase);
-                        app.themeChooserPreviewBase = -1;
-                    }
-                    app.showThemeChooser = !app.showThemeChooser;
-                    if (app.showThemeChooser) {
-                        app.themeChooserAnimation = 0;
-                    }
+                    if (app.showThemeChooser) closeThemeChooser(app);
+                    else openThemeChooser(app);
                 }
                 InvalidateRect(hwnd, nullptr, FALSE);
                 break;
@@ -5035,8 +5193,10 @@ void handleCharInput(App& app, HWND hwnd, WPARAM wParam) {
         return;
     }
 
+    if (app.showThemeChooser) return;
+
     // A sheet's text box types what the keys did not take
-    if (sheetActive(app) && !app.showSettings && !app.showThemeEditor && !app.showHelp &&
+    if (sheetActive(app) && !folderInputActive(app) && !app.showSettings && !app.showThemeEditor && !app.showHelp &&
         sheetCharInput(app, hwnd, (wchar_t)wParam)) {
         return;
     }
@@ -5092,7 +5252,7 @@ void handleCharInput(App& app, HWND hwnd, WPARAM wParam) {
         return;
     }
 
-    if (app.showContextMenu || app.showSettings || app.showThemeChooser) return;
+    if (app.showContextMenu || app.showSettings) return;
     if (app.showHelp) {
         if (translateActionKey(app.keymap, (unsigned)wParam, true) == '?') {
             app.showHelp = false;
@@ -5117,6 +5277,26 @@ void handleCharInput(App& app, HWND hwnd, WPARAM wParam) {
         }
         handleEditorCharInput(app, hwnd, wParam);
         editorCompletionFollow(app, true);  // a key typed after an @ opens the citation list
+        return;
+    }
+
+    if (folderInputActive(app)) {
+        if (app.folderInputJustOpened) {
+            // The keystroke that opened this input must not type into it
+            app.folderInputJustOpened = false;
+            return;
+        }
+        wchar_t ch = (wchar_t)wParam;
+        if (ch >= 32 && ch != 127) {
+            if (app.folderBrowserInputSelectAll) {
+                app.folderBrowserInput.clear();
+                app.folderBrowserInputSelectAll = false;
+            }
+            app.folderBrowserInput += ch;
+            app.folderBrowserInputError = false;
+            resetCursorBlink(app);
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
         return;
     }
 
@@ -5161,27 +5341,6 @@ void handleCharInput(App& app, HWND hwnd, WPARAM wParam) {
             openSearchInput(app);
             return;
         }
-    }
-
-    if (app.showFolderBrowser &&
-        (app.folderBrowserEditingPath || app.folderBrowserNaming != 0)) {
-        if (app.folderInputJustOpened) {
-            // The keystroke that opened this input must not type into it
-            app.folderInputJustOpened = false;
-            return;
-        }
-        wchar_t ch = (wchar_t)wParam;
-        if (ch >= 32 && ch != 127) {
-            if (app.folderBrowserInputSelectAll) {
-                app.folderBrowserInput.clear();
-                app.folderBrowserInputSelectAll = false;
-            }
-            app.folderBrowserInput += ch;
-            app.folderBrowserInputError = false;
-            resetCursorBlink(app);
-            InvalidateRect(hwnd, nullptr, FALSE);
-        }
-        return;
     }
 
     if (app.showSearch && app.searchActive) {
@@ -5331,6 +5490,8 @@ static bool scholarFilesChanged(App& app) {
 void reloadThemesIniIfChanged(App& app, HWND hwnd) {
     // The theme editor holds a theme of its own; its save reads the file first
     if (app.showThemeEditor || !customThemesChangedOnDisk()) return;
+    // The old card indices become invalid when themes move or disappear.
+    if (app.showThemeChooser) closeThemeChooser(app);
     // Names before the reload: the themes they point into are replaced
     auto nameOf = [](int index) {
         return index >= THEME_COUNT && index < themeCount() ? std::wstring(themeAt(index).name) : std::wstring();
@@ -5435,13 +5596,18 @@ void handleFileWatchTimer(App& app, HWND hwnd) {
             FILETIME& stored =
                 isActive ? app.lastFileWriteTime : app.tabs[i].lastWrite;
             if (CompareFileTime(&current, &stored) != 0) {
-                stored = current;  // one prompt per external change
+                if (!isActive && CompareFileTime(&current, &app.tabs[i].failedActivationWrite) == 0) continue;
                 // The prompt asks over the document, not over a print preview of it
                 if (app.showPrintPreview) closePrintPreview(app, hwnd);
                 if (!isActive) {
-                    tabActivate(app, hwnd, (int)i);
-                    app.lastFileWriteTime = current;
+                    if (!tabActivate(app, hwnd, (int)i)) {
+                        app.tabs[i].failedActivationWrite = current;
+                        signalPushKey(app, SIG_ERROR, SIGI_FILE, "toast.file_open_failed",
+                                      app.tabs[i].title, toWide(path));
+                        continue;
+                    }
                 }
+                stored = app.lastFileWriteTime = current;  // only the active document owns the prompt
                 app.confirmExitPending = true;
                 app.confirmExitExternal = true;
                 app.confirmExitOpenedAt = std::chrono::steady_clock::now();

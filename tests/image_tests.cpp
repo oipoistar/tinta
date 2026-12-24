@@ -544,6 +544,59 @@ void lightboxDismissal(App& app) {
     check(!app.showLightbox, "a plain click on the zoomed image still closes it");
 }
 
+// Stage a pending URL in the cache so the native preview and reflow paths
+// run deterministically without relying on a network connection.
+void folderImages(App& app) {
+    const std::string url = "https://example.invalid/preview.png";
+    const auto dir = std::filesystem::current_path();
+    std::ofstream(dir / "with-image.md") << "![Image](" << url << ")\n";
+    std::ofstream(dir / "without-image.md") << "# A different document\n";
+    app.currentFile = "reader.md";
+    app.sourceText = "# Reading\n";
+    app.root = app.parser.parse(app.sourceText).root;
+    app.width = 1050;
+    app.height = 800;
+    app.folderBrowserPath = dir.wstring();
+    app.folderItems = {{L"with-image.md", false}, {L"without-image.md", false}};
+    app.showFolderBrowser = app.folderFilesOnly = true;
+    app.folderBrowserAnimation = 1;
+    const auto g = folderBrowserMetrics(app);
+    auto pick = [&](int i) {
+        click(app, 60, g.listStartY + folderItemContentY(g, i) + g.itemHeight / 2);
+    };
+    App::ImageEntry pending;
+    pending.pending = true;
+    app.storeImageCacheEntry(url, std::move(pending));
+    pick(0);
+    check(app.folderPreview.bitmap && !app.folderPreview.pendingImages.empty(), "preview waits for the pending image");
+    pick(1);
+    const auto other = app.folderPreview.bitmap;
+    app.storeImageCacheEntry(url, bitmapEntry(app, 160, 120));
+    refreshFolderPreview(app);
+    check(other && app.folderPreview.bitmap.Get() == other.Get() && app.folderPreview.row == 1,
+          "a late image cannot replace another file's preview");
+    for (bool printing : {false, true}) {
+        App::ImageEntry again;
+        again.pending = true;
+        app.storeImageCacheEntry(url, std::move(again));
+        pick(0);
+        const auto before = app.folderPreview.bitmap;
+        if (printing) {
+            openPrintPreview(app, app.hwnd);
+            check(app.showPrintPreview && !app.showFolderBrowser, "printing temporarily hides the pending preview");
+        }
+        app.storeImageCacheEntry(url, bitmapEntry(app, 160, 120));
+        refreshFolderPreview(app);
+        if (printing) closePrintPreview(app, app.hwnd);
+        check(before && app.folderPreview.bitmap && app.folderPreview.bitmap.Get() != before.Get() &&
+              app.folderPreview.pendingImages.empty(), "image completion refreshes the selected preview");
+        if (!printing) pick(1);
+    }
+    toggleCurrentFolder(app, app.hwnd);
+    refreshFolderPreview(app);
+    check(!app.folderPreview.bitmap, "a reflow cannot revive a dismissed preview");
+}
+
 void remoteImages(App& app, const char* base) {
     app.clearLayoutCache();
     app.releaseImageCache();
@@ -587,6 +640,7 @@ int runImageTests(const char* remoteBase) {
     encodedImagePaths(app);
     imagesPerDocument(app);
     networkPaths(app);
+    folderImages(app);
     if (remoteBase) remoteImages(app, remoteBase);
     pageKeepsItsImages(app);
     DestroyWindow(app.hwnd);

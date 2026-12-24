@@ -15,6 +15,16 @@ theme chooser eighteen more themes than it has room for.
 
 ## Theme chooser
 
+Click the half-filled circle beside the pin. Hover over **Sakura** to
+preview this page, then move back to the title bar to restore the original.
+Switch **Dark theme** on. Only dark cards should appear, with the same
+type samples and swatches as the full chooser. Click Dracula to keep it.
+Try a narrow window, scroll the cards and press Escape during a preview.
+Press `Ctrl+G` over a theme card. The line prompt should stay closed and
+one Escape should restore the original theme.
+While previewing a custom theme, reorder the themes in the portable
+configuration. The preview should close without saving a new selection.
+
 Press `T`. Every card is the same size whatever the number of themes; with
 more than fit, the two columns scroll with the wheel and the title, the
 columns' labels and the footer stay. The theme in use is in sight when the
