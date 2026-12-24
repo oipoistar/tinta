@@ -46,10 +46,25 @@ After following a link in reading view, press the mouse **Back** button or
 heading in the same file and for links between files. Use **Forward** or
 `Alt+→` to revisit the destination.
 
+Turn on **Settings → Appearance → Source line numbers** to see where
+each rendered block begins in the Markdown source. Wrapping a paragraph
+keeps its number. Press `Ctrl+G` to jump to a source line. The numbers
+stay out of printouts and exports.
+
 ### Folders and tabs
 
 Press `B` to browse files. Click the path at the top to paste a folder path,
 then press `Enter`. Use `Ctrl+click` on a file to open it in a new tab.
+
+Press `Ctrl+B` in reading view to see nearby documents. Click a file to
+preview it, including any unsaved edits in another tab. Double-click or
+`Ctrl+click` to open it. For canvases, or when either document exceeds
+128 KiB, open the file directly.
+
+Turn on **Settings → General → Vertical tabs** for a left sidebar in
+reading view. Switch between **Tabs** and **Files** at the top. Drag the
+divider to resize the sidebar. A solid dot marks unsaved edits and a ring
+marks a pinned tab. Editing uses the horizontal strip.
 
 - **Switch tabs.** Roll the wheel anywhere along the tab strip, including the empty space. Drag the empty space to move the window.
 - **Organize tabs.** Drag a tab to reorder it. Pull it out for a new window or drop it on another Tinta window. Right-click to pin it or close a group of tabs.
@@ -63,7 +78,9 @@ Press `Ctrl+F` and type a phrase. Marks on the scrollbar show where it occurs.
 Press `F3` to continue the last search, even after closing the bar.
 
 Select text before pressing `Ctrl+F` or `Ctrl+H` to limit Find and Replace
-to that range. Clear **Selection** in the bar to include the whole document.
+to that range. Replace keeps the range highlighted. To work on another
+passage, select it in the editor while Replace stays open.
+Clear **Selection** in the bar to include the whole document.
 Replace All changes every match in the chosen range, including spaces in
 Markdown headings. If Tinta cannot match a reading selection to a unique
 passage in the Markdown, select it in the editor and press `Ctrl+H` again.

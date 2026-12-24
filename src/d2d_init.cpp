@@ -715,6 +715,20 @@ void updateTextFormats(App& app) {
     app.layoutDirty = true;
 }
 
+// The reader's line numbers and vertical tabs share the small UI label
+// with signal chips. Only this one format is needed on their first frame.
+static void createSmallLabelFormat(App& app) {
+    if (!app.signalSmallFormat) {
+        app.dwriteFactory->CreateTextFormat(paint::uiFace(), nullptr,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+            11.0f * app.contentScale, L"en-us", &app.signalSmallFormat);
+        if (app.signalSmallFormat) {
+            app.signalSmallFormat->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+            useUiFontFallback(app, app.signalSmallFormat);
+        }
+    }
+}
+
 static void createSecondaryOverlayFormats(App& app) {
     if (!app.dwriteFactory) return;
     float scale = app.contentScale;
@@ -727,17 +741,7 @@ static void createSecondaryOverlayFormats(App& app) {
         useUiFontFallback(app, app.searchTextFormat);
     }
 
-    // Signal chips: subtitles, badges and the small state labels, in the
-    // scale's smallest role (Micro, ui_scale.h); it was 10
-    if (!app.signalSmallFormat) {
-        app.dwriteFactory->CreateTextFormat(paint::uiFace(), nullptr,
-            DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
-            11.0f * scale, L"en-us", &app.signalSmallFormat);
-        if (app.signalSmallFormat) {
-            app.signalSmallFormat->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-            useUiFontFallback(app, app.signalSmallFormat);
-        }
-    }
+    createSmallLabelFormat(app);
 
     // A dialog's title, in the scale's Title role (ui_scale.h): 20 semibold,
     // where it was 28 light
@@ -882,6 +886,8 @@ void updateOverlayFormats(App& app) {
 
     if (!app.deferSecondaryFormats) {
         createSecondaryOverlayFormats(app);
+    } else if (app.readerLines || app.verticalTabs) {
+        createSmallLabelFormat(app);
     }
 }
 

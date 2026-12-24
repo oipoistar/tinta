@@ -4,6 +4,11 @@
 #include "app.h"
 
 void renderSearchOverlay(App& app);
+void renderReaderLines(App& app);
+void renderVerticalTabs(App& app);
+int verticalTabAt(const App& app, float x, float y);
+void scrollVerticalTabs(App& app, float delta);
+bool verticalTabPress(App& app, HWND hwnd, float x, float y);
 void renderFolderBrowser(App& app);
 D2D1_RECT_F folderPreviewRect(const App& app);
 // Folder-browser item under a client point (-1 = none); shares the
@@ -33,7 +38,7 @@ enum SettingsAction {
     SET_NONE = 0,
     SET_SECTION_GENERAL, SET_SECTION_APPEARANCE, SET_SECTION_EDITOR, SET_SECTION_FRONTMATTER,
     SET_TOGGLE_FOLLOW, SET_TOGGLE_FOLDERSEARCH, SET_TOGGLE_BROWSEFOCUS,
-    SET_TOGGLE_OPENTABS, SET_TOGGLE_REOPENTABS, SET_TOGGLE_KEEPDELETED, SET_TOGGLE_HEADRULES, SET_TOGGLE_WRAPCODE, SET_TOGGLE_NOTIFICATIONS,
+    SET_TOGGLE_OPENTABS, SET_TOGGLE_REOPENTABS, SET_TOGGLE_KEEPDELETED, SET_TOGGLE_VERTICAL, SET_TOGGLE_READERLINES, SET_TOGGLE_HEADRULES, SET_TOGGLE_WRAPCODE, SET_TOGGLE_NOTIFICATIONS,
     SET_TOGGLE_WRAP, SET_TOGGLE_PREVIEW, SET_TOGGLE_ASSISTS, SET_TOGGLE_HIGHLIGHT,
     SET_TOGGLE_WORDCOUNT, SET_TOGGLE_CLOSE_DRAFTS,
     SET_LOCATE_PANDOC,

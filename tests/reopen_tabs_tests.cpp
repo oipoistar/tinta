@@ -553,16 +553,21 @@ void settingsRow() {
             const D2D1_RECT_F* toggle = hitOf(app, SET_TOGGLE_REOPENTABS);
             const D2D1_RECT_F* tabs = hitOf(app, SET_TOGGLE_OPENTABS);
             const D2D1_RECT_F* deleted = hitOf(app, SET_TOGGLE_KEEPDELETED);
-            check(toggle && tabs && deleted, where + ": the row's toggle is on the page");
-            if (!toggle || !tabs || !deleted) continue;
-            const App::SettingsRowBox* row = rowOf(app, *toggle);
-            const App::SettingsRowBox* above = rowOf(app, *tabs);
-            const App::SettingsRowBox* below = rowOf(app, *deleted);
-            check(row && above && below, where + ": each toggle is in a row");
-            if (!row || !above || !below) continue;
-            check(row->group == 1 && above->group == 1 && below->group == 1, where + ": in the files and tabs group");
-            check(uiframe::about(above->row.bottom, row->row.top) && uiframe::about(row->row.bottom, below->row.top),
-                  where + ": right under Open files in tabs, over the row that followed it");
+            const auto* vertical = hitOf(app, SET_TOGGLE_VERTICAL);
+            check(toggle && tabs && vertical && deleted, where + ": all four tab toggles are on the page");
+            if (!toggle || !tabs || !vertical || !deleted) continue;
+            const auto* first = rowOf(app, *tabs);
+            const auto* above = rowOf(app, *vertical);
+            const auto* row = rowOf(app, *toggle);
+            const auto* below = rowOf(app, *deleted);
+            check(first && row && above && below, where + ": each toggle is in a row");
+            if (!first || !row || !above || !below) continue;
+            check(first->group == 1 && above->group == 1 && row->group == 1 && below->group == 1,
+                  where + ": in the files and tabs group");
+            check(uiframe::about(first->row.bottom, above->row.top) &&
+                      uiframe::about(above->row.bottom, row->row.top) &&
+                      uiframe::about(row->row.bottom, below->row.top),
+                  where + ": Vertical tabs sits between Open files in tabs and Reopen tabs");
             check(inside(row->row, panel) && inside(*toggle, row->row) && uiframe::overlap(*toggle, row->control),
                   where + ": inside the dialog, the toggle in the row's control");
             check(uiframe::about(uiframe::width(*toggle), uiframe::width(*tabs)) &&

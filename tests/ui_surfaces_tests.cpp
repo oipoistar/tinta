@@ -10,6 +10,7 @@
 #include "startpage.h"
 #include "editrail.h"
 #include "tabs.h"
+#include "sidepanels.h"
 #include "ui_frame.h"
 #include "ui_scale.h"
 
@@ -536,11 +537,22 @@ void currentFolder(App& app, const fs::path& fixtures) {
     auto frame = [&] {
         return draw(app, [&] {
             if (app.showFolderBrowser) renderFolderBrowser(app);
+            else if (verticalTabsVisible(app)) renderVerticalTabs(app);
             renderTabStrip(app);
         });
     };
     frame();
+    const auto single = frame();
     const auto button = filesButtonRect(app);
+    // Compare the strongest title stroke with the contrast of full-strength UI text.
+    if (!single.empty()) {
+        const auto bg = single.at(2, 4), fg = themeUiText(app.theme);
+        float contrast = 0;
+        for (int y = 8; y < 32; ++y)
+            for (int x = (int)button.right + 4; x < (int)button.right + 70; ++x)
+                contrast = std::max(contrast, std::abs(single.at((float)x, (float)y).g - bg.g));
+        check(contrast > 0.74f * std::abs(bg.g - fg.g), "a single document title uses active ink");
+    }
     check(about(button.left, appMenuButtonRect(app).right) && width(button) > 0,
           "the file list sits immediately after the application icon");
     keystroke(app, VK_TAB);
@@ -702,6 +714,93 @@ void currentFolder(App& app, const fs::path& fixtures) {
     pick(4);
     check(keystroke(app, 'B', {true}) && !app.showFolderBrowser && !app.folderPreview.bitmap,
           "Ctrl+B closes the list and drops the preview");
+    check(!app.verticalTabs && !app.readerLines, "the reader defaults to horizontal tabs without numbers");
+    app.verticalTabs = true;
+    const auto savedSidebarWidth = app.browserWidth;
+    app.browserWidth = 250;
+    auto reader = [&] {
+        layoutDocument(app);
+        return draw(app, [&] {
+            app.renderTarget->SetTransform(D2D1::Matrix3x2F::Translation(documentViewportX(app), 0));
+            for (const auto& run : app.layoutTextRuns) {
+                if (!run.layout) continue;
+                app.brush->SetColor(run.color);
+                app.renderTarget->DrawTextLayout(run.pos, run.layout, app.brush);
+            }
+            renderReaderLines(app);
+            app.renderTarget->SetTransform(D2D1::Matrix3x2F::Identity());
+            if (verticalTabsVisible(app)) renderVerticalTabs(app);
+            renderTabStrip(app);
+        });
+    };
+    shot(app, reader(), "tabs-sidebar-dark");
+    check(!tabStripVisible(app) && about(documentViewportX(app), 250) &&
+          about(documentViewportWidth(app), 800), "vertical tabs occupy one reading column");
+    check(sidePanelResizeAt(app, 250, 168) == SidePanel::Browser, "the tab list is resizable");
+    for (const auto& hit : app.tabHits) {
+        if (hit.hasClose) check(hit.index == 1, "the single caption closes the active vertical tab");
+    }
+    const float top = chromeTopHeight(app);
+    auto press = [&](float x, float y) {
+        moveTo(app, x, top + y);
+        click(app, D2D1::RectF(x - 1, top + y - 1, x + 1, top + y + 1));
+    };
+    press(60, 58);
+    check(app.activeTab == 0 && app.currentFile == original, "selecting the first vertical tab");
+    frame();
+    press(180, 20);
+    check(app.showFolderBrowser && app.folderFilesOnly && about(documentViewportX(app), 250),
+          "switching to Files shares the tab list width");
+    app.readerLines = true;
+    frame();
+    pick(4);
+    check(app.folderPreview.bitmap && app.readerLines && app.verticalTabs &&
+          about(documentViewportWidth(app), 800) && app.currentFile == original,
+          "a neighboring file borrows neither the tab list nor the number gutter");
+    app.readerLines = false;
+    press(60, 20);
+    check(verticalTabsVisible(app), "switching back to Tabs");
+    frame();
+    press(60, 90);
+    check(app.activeTab == 1 && app.currentFile == sibling, "another tab restores its document");
+    app.height = 140;
+    frame();
+    scrollVerticalTabs(app, -1);
+    check(verticalTabAt(app, 40, top + 58) == 2, "short panel scrolls to the final tab");
+    app.height = 540;
+    app.width = 430;
+    applyTheme(app, 0);
+    shot(app, reader(), "tabs-sidebar-narrow");
+    check(documentViewportWidth(app) >= 258 && about(app.browserWidth, 250),
+          "a narrow window gives the page at least 60 percent without changing the saved tab width");
+    app.width = 1050;
+    check(about(folderBrowserPanelWidth(app), 250), "the sidebar regains its width on a wider screen");
+    app.verticalTabs = false;
+    app.browserWidth = savedSidebarWidth;
+    app.readerLines = true;
+    for (int widthPx : {1050, 430}) {
+        app.width = widthPx;
+        applyTheme(app, widthPx == 1050 ? 0 : 5);
+        app.scrollY = app.scrollX = 0;
+        layoutDocument(app);
+        check(!app.readerLineMarks.empty(), "the Markdown fixture has source numbers");
+        for (const auto& a : app.readerLineMarks) {
+            check(a.sourceOffset <= app.sourceText.size() &&
+                  a.sourceLine == 1 + std::count(app.sourceText.begin(), app.sourceText.begin() + a.sourceOffset, '\n'),
+                  "line label follows source newlines at both widths");
+        }
+        auto panel = draw(app, [&] { renderReaderLines(app); });
+        auto plain = draw(app, [] {});
+        auto sample = reader();
+        shot(app, sample, widthPx == 1050 ? "numbers-light" : "numbers-dark");
+        check(!panel.empty() && panel.differs(plain, D2D1::RectF(0, top, app.layoutIndent, (float)app.height)),
+              "the reader paints visible labels in its margin");
+    }
+    app.readerLines = false;
+    app.width = 1050;
+    layoutDocument(app);
+    check(tabStripVisible(app) && !app.scrollAnchors.empty() && app.readerLineMarks.empty(),
+          "turning both options off restores the default layout");
     check(keystroke(app, 'B', {true}) && app.showFolderBrowser && app.folderFilesOnly, "Ctrl+B opens the list");
     app.folderBrowserAnimation = 1;
     frame();

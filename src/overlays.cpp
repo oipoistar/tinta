@@ -2,8 +2,10 @@
 #include "search.h"
 #include "frontmatter_ui.h"
 #include "overlays.h"
+#include "reader_paint.h"
 #include "sidepanels.h"
 #include "tabs.h"
+#include "input.h"
 #include "utils.h"
 #include "d2d_init.h"
 #include "editor.h"
@@ -31,11 +33,11 @@ static void promptChipShadow(App& app, const D2D1_RECT_F& r, float radius);
 #include <utility>
 
 // Panel labels and footers stay on one line even at the minimum panel width.
-void panelFooterText(App& app, const wchar_t* text, const D2D1_RECT_F& rect) {
-    if (!app.signalSmallFormat || rect.right <= rect.left || rect.bottom <= rect.top) return;
+IDWriteTextLayout* panelLabelLayout(App& app, const wchar_t* text, const D2D1_RECT_F& rect) {
+    if (!app.signalSmallFormat || rect.right <= rect.left || rect.bottom <= rect.top) return nullptr;
     IDWriteTextLayout* layout = nullptr;
     if (FAILED(app.dwriteFactory->CreateTextLayout(text, (UINT32)wcslen(text),
-        app.signalSmallFormat, rect.right - rect.left, rect.bottom - rect.top, &layout))) return;
+        app.signalSmallFormat, rect.right - rect.left, rect.bottom - rect.top, &layout))) return nullptr;
     layout->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
     DWRITE_TRIMMING trimming{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
     IDWriteInlineObject* ellipsis = nullptr;
@@ -43,6 +45,12 @@ void panelFooterText(App& app, const wchar_t* text, const D2D1_RECT_F& rect) {
         layout->SetTrimming(&trimming, ellipsis);
         ellipsis->Release();
     }
+    return layout;
+}
+
+void panelFooterText(App& app, const wchar_t* text, const D2D1_RECT_F& rect) {
+    auto* layout = panelLabelLayout(app, text, rect);
+    if (!layout) return;
     app.renderTarget->DrawTextLayout(D2D1::Point2F(rect.left, rect.top), layout,
                                     app.brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
     layout->Release();
@@ -323,6 +331,7 @@ FolderBrowserMetrics folderBrowserMetrics(const App& app) {
     g.cardTop = chromeTopHeight(app);
     g.cardBottom = (float)app.height;
     g.headerY = g.cardTop + dpi(app, 8.0f);
+    if (app.folderFilesOnly && verticalTabLayout(app)) g.headerY += dpi(app, 38);
     g.headerH = dpi(app, 28.0f);
     g.btnSize = dpi(app, 22.0f);
     g.fileBtnX = g.cardRight - dpi(app, 10.0f) - g.btnSize;
@@ -465,6 +474,179 @@ D2D1_RECT_F folderPreviewRect(const App& app) {
     return D2D1::RectF(x, y, x + size.width * scale + 2, y + h);
 }
 
+namespace {
+float verticalListTop(const App& app) {
+    return chromeTopHeight(app) + dpi(app, 44);
+}
+int verticalRows(const App& app) {
+    return std::max(1, (int)((app.height - verticalListTop(app)) / dpi(app, 32)));
+}
+struct DirectReaderPainter final : ReaderPainter {
+    App& app;
+    explicit DirectReaderPainter(App& a) : app(a) {}
+    void fill(D2D1_RECT_F box, float r, D2D1_COLOR_F ink) override {
+        if (r > 0) paint::fillRound(app, box, r, ink);
+        else {
+            app.brush->SetColor(ink);
+            app.renderTarget->FillRectangle(box, app.brush);
+        }
+    }
+    void label(const wchar_t* name, D2D1_RECT_F box, D2D1_COLOR_F ink) override {
+        app.brush->SetColor(ink);
+        panelFooterText(app, name, box);
+    }
+    void mark(D2D1_ELLIPSE dot, bool filled, D2D1_COLOR_F ink) override {
+        app.brush->SetColor(ink);
+        if (filled) app.renderTarget->FillEllipse(dot, app.brush);
+        else app.renderTarget->DrawEllipse(dot, app.brush);
+    }
+    void line(D2D1_POINT_2F a, D2D1_POINT_2F b, D2D1_COLOR_F ink, float width) override {
+        paint::line(app, a, b, ink, width);
+    }
+};
+
+void renderBrowserSwitch(App& app, float left, float width, ReaderPainter& painter) {
+    if (!app.signalSmallFormat) return;
+    const float top = chromeTopHeight(app);
+    for (int i = 0; i < 2; ++i) {
+        const float x = left + width * 0.5f * i;
+        const bool selected = app.showFolderBrowser == (i == 1);
+        const auto ink = selected ? themeUiAccent(app.theme) : themeUiText(app.theme);
+        const auto box = D2D1::RectF(x + dpi(app, 6), top + dpi(app, 6),
+                                     x + width * 0.5f - dpi(app, 6), top + dpi(app, 36));
+        if (selected) painter.fill(box, dpi(app, 6), paint::alpha(ink, 0.12f));
+        const auto* label = tr(app, i ? "browser.nearby" : "browser.tabs");
+        const float textWidth = measureText(app, label, app.signalSmallFormat);
+        painter.label(label, D2D1::RectF(std::max(box.left, x + width * .25f - textWidth / 2),
+                                         top + dpi(app, 13), box.right, box.bottom), ink);
+    }
+}
+}
+
+int verticalTabAt(const App& app, float x, float y) {
+    if (!verticalTabsVisible(app) || x < 0 || x >= folderBrowserPanelWidth(app) ||
+        y < verticalListTop(app)) return -1;
+    const int row = (int)((y - verticalListTop(app)) / dpi(app, 32));
+    const int index = app.verticalFirst + row;
+    return row < verticalRows(app) && index < (int)app.tabs.size() ? index : -1;
+}
+
+void scrollVerticalTabs(App& app, float delta) {
+    const int step = std::max(1, (int)std::round(std::abs(delta) * 3));
+    app.verticalFirst = std::clamp(app.verticalFirst + (delta < 0 ? step : -step),
+                                  0, std::max(0, (int)app.tabs.size() - verticalRows(app)));
+}
+
+bool verticalTabPress(App& app, HWND hwnd, float x, float y) {
+    if (!verticalTabLayout(app) || x < 0 || x >= folderBrowserPanelWidth(app) ||
+        y < chromeTopHeight(app) || app.showPrintPreview || app.confirmExitPending) return false;
+    const float width = folderBrowserPanelWidth(app);
+    if (app.showFolderBrowser && (!app.folderFilesOnly || y >= chromeTopHeight(app) + dpi(app, 38)))
+        return false;
+    if (y < chromeTopHeight(app) + dpi(app, 38)) {
+        if ((x >= width / 2) != app.showFolderBrowser) toggleCurrentFolder(app, hwnd);
+    } else {
+        const int index = verticalTabAt(app, x, y);
+        if (index >= 0) {
+            if (x >= width - dpi(app, 33) && x < width - dpi(app, 7))
+                tabCloseIndex(app, hwnd, index);
+            else tabActivate(app, hwnd, index);
+        }
+    }
+    app.swallowNextMouseUp = true;
+    InvalidateRect(hwnd, nullptr, FALSE);
+    return true;
+}
+
+void renderVerticalTabs(App& app) {
+    DirectReaderPainter painter(app);
+    paintVerticalTabs(app, painter);
+    renderSidePanelResizeGrip(app, SidePanel::Browser);
+}
+
+void paintVerticalTabs(App& app, ReaderPainter& painter) {
+    tabsInit(app);
+    const int count = (int)app.tabs.size();
+    if (app.activeTab < 0 || app.activeTab >= count) return;
+    const float width = folderBrowserPanelWidth(app);
+    const float top = verticalListTop(app), rowH = dpi(app, 32);
+    const int rows = verticalRows(app);
+    const auto text = themeUiText(app.theme), accent = themeUiAccent(app.theme);
+    painter.fill(D2D1::RectF(0, chromeTopHeight(app), width, (float)app.height), 0, promptChipSurface(app));
+    renderBrowserSwitch(app, 0, width, painter);
+    // Reveal a newly activated tab, but let users scroll away from it.
+    if (app.verticalShownId != app.tabs[app.activeTab].id) {
+        app.verticalShownId = app.tabs[app.activeTab].id;
+        app.verticalFirst = std::clamp(app.verticalFirst, app.activeTab - rows + 1, app.activeTab);
+    }
+    app.verticalFirst = std::clamp(app.verticalFirst, 0, std::max(0, count - rows));
+    const int hover = verticalTabAt(app, (float)app.mouseX, (float)app.mouseY);
+    for (int i = app.verticalFirst; i < std::min(count, app.verticalFirst + rows); ++i) {
+        const auto& tab = app.tabs[i];
+        const float y = top + rowH * (i - app.verticalFirst);
+        const bool current = i == app.activeTab;
+        const bool dirty = current ? app.unsavedNow() : tab.editorDirty;
+        const auto ink = current ? accent : text;
+        if (current || hover == i) {
+            const auto row = D2D1::RectF(dpi(app, 6), y, width - dpi(app, 6), y + rowH - dpi(app, 2));
+            painter.fill(row, dpi(app, 5), paint::alpha(ink, current ? 0.13f : 0.06f));
+        }
+        if (dirty || tab.pinned) {
+            const auto mark = D2D1::Ellipse(D2D1::Point2F(dpi(app, 15), y + dpi(app, 15)),
+                                            dpi(app, 3), dpi(app, 3));
+            painter.mark(mark, dirty, ink);
+        }
+        painter.label(tab.title.c_str(), D2D1::RectF(dpi(app, 25), y + dpi(app, 8),
+                                                    width - dpi(app, 34), y + rowH), ink);
+        const float x = width - dpi(app, 20), cy = y + dpi(app, 15), d = dpi(app, 3.5f);
+        const auto color = paint::alpha(ink, hover == i ? 1.0f : 0.55f);
+        painter.line(D2D1::Point2F(x-d, cy-d), D2D1::Point2F(x+d, cy+d), color, dpi(app, 1));
+        painter.line(D2D1::Point2F(x-d, cy+d), D2D1::Point2F(x+d, cy-d), color, dpi(app, 1));
+    }
+    if (count > rows) {
+        const float track = rowH * rows;
+        const float thumb = std::max(dpi(app, 12), track * rows / count);
+        const float y = top + (track - thumb) * app.verticalFirst / (count - rows);
+        painter.fill(D2D1::RectF(width - dpi(app, 5), y, width - dpi(app, 2), y + thumb),
+                         dpi(app, 1.5f), paint::alpha(text, 0.4f));
+    }
+}
+
+void renderReaderLines(App& app) {
+    DirectReaderPainter painter(app);
+    paintReaderLines(app, painter);
+}
+
+void paintReaderLines(App& app, ReaderPainter& painter) {
+    if (!app.readerLines || app.editMode || app.printLayout || !app.signalSmallFormat) return;
+    const float gap = app.foldSections ? dpi(app, 30) * app.zoomFactor : dpi(app, 8);
+    const float right = app.layoutIndent - app.scrollX - gap;
+    if (right < dpi(app, 10)) return;
+    const float height = dpi(app, 16);
+    float next = chromeTopHeight(app);
+    auto ink = themeUiText(app.theme);
+    ink.a = 0.68f;
+    const auto& marks = app.readerLineMarks;
+    auto first = std::lower_bound(marks.begin(), marks.end(), app.scrollY,
+        [](const App::ReaderLine& mark, float y) { return mark.top < y; });
+    if (first != marks.begin()) --first;
+    for (auto it = first; it != marks.end() && it->top < app.scrollY + app.height; ++it) {
+        float y = it->top - app.scrollY;
+        if (it->firstRun < app.layoutTextRuns.size() &&
+            (it + 1 == marks.end() || it->firstRun < (it + 1)->firstRun)) {
+            const auto& run = app.layoutTextRuns[it->firstRun];
+            const float lineHeight = std::min(run.bounds.bottom - run.bounds.top, dpi(app, 36) * app.zoomFactor);
+            y = run.bounds.top - app.scrollY + std::max(0.0f, (lineHeight - height) * 0.5f);
+        }
+        if (y < next || y >= app.height) continue;
+        const auto label = std::to_wstring(it->sourceLine);
+        const float x = right - measureText(app, label, app.signalSmallFormat);
+        if (x < 0) continue;
+        painter.label(label.c_str(), D2D1::RectF(x, y, right + dpi(app, 2), y + height), ink);
+        next = y + height;
+    }
+}
+
 void renderFolderBrowser(App& app) {
     // Animate in (slide from left) - only invalidate while progressing
     if (app.folderBrowserAnimation < 1.0f) {
@@ -483,6 +665,10 @@ void renderFolderBrowser(App& app) {
     app.brush->SetColor(panelBg);
     app.renderTarget->FillRectangle(card, app.brush);
 
+    if (app.folderFilesOnly && verticalTabLayout(app)) {
+        DirectReaderPainter painter(app);
+        renderBrowserSwitch(app, g.cardLeft, g.panelWidth, painter);
+    }
     app.folderCrumbHits.clear();
     app.folderPinRect = D2D1_RECT_F{};
     IDWriteTextFormat* browserFormat = app.folderBrowserFormat;
@@ -1549,10 +1735,7 @@ void renderLightbox(App& app) {
 float tocPanelX(const App& app, float panelWidth) {
     if (app.tocOnLeft) {
         // A left-docked TOC sits beside an open browser, not on top of it
-        float base = app.showFolderBrowser
-                         ? folderBrowserPanelWidth(app) *
-                               app.folderBrowserAnimation
-                         : 0.0f;
+        float base = browserSlotOpen(app) ? folderBrowserPanelWidth(app) * browserSlide(app) : 0.0f;
         return base - panelWidth * (1.0f - app.tocAnimation);
     }
     return app.width - panelWidth * app.tocAnimation;
@@ -2890,7 +3073,7 @@ std::vector<SettingsGroupSpec> settingsPage(App& app, int section) {
         files.controlOnly = true;
         page.push_back({tr(app, "settings.group.interface"), {dropdown, dropdown, toggle}});
         if (!app.updatesManagedByStore) page.back().rows.push_back(toggle);
-        page.push_back({tr(app, "settings.group.files"), {toggle, toggle, toggle, toggle, toggle}});
+        page.push_back({tr(app, "settings.group.files"), {toggle, toggle, toggle, toggle, toggle, toggle}});
         page.push_back({tr(app, "settings.config_files"), {files}});
     } else if (section == 1) {
         const wchar_t* const* fold = settingsFoldLabels(app);
@@ -2900,7 +3083,7 @@ std::vector<SettingsGroupSpec> settingsPage(App& app, int section) {
         const SettingsRowSpec themes{settingsChipsWidth(
             app, {tr(app, "settings.browse"), tr(app, "settings.edit"), tr(app, "settings.import"),
                   tr(app, "settings.new")})};
-        page.push_back({tr(app, "settings.group.reading"), {slider, slider, toggle, toggle, toggle, folding}});
+        page.push_back({tr(app, "settings.group.reading"), {slider, slider, toggle, toggle, toggle, toggle, folding}});
         page.push_back({tr(app, "settings.group.theme"), {toggle, themes}});
         page.push_back({tr(app, "settings.group.window"), {side, toggle}});
     } else if (section == 2) {
@@ -3358,6 +3541,8 @@ void renderSettingsOverlay(App& app) {
                   app.browserFocusPath, SET_TOGGLE_BROWSEFOCUS);
         toggleRow("settings.open_in_tabs", "settings.open_in_tabs.hint",
                   app.openInTabs, SET_TOGGLE_OPENTABS);
+        toggleRow("settings.vertical_tabs", "settings.vertical_tabs.hint",
+                  app.verticalTabs, SET_TOGGLE_VERTICAL);
         toggleRow("settings.reopen_tabs", "settings.reopen_tabs.hint",
                   app.reopenTabs, SET_TOGGLE_REOPENTABS);
         toggleRow("settings.keep_deleted_tabs", "settings.keep_deleted_tabs.hint",
@@ -3376,6 +3561,8 @@ void renderSettingsOverlay(App& app) {
                app.readingWidthPct, SET_SLIDER_READING, 0);
         slider(row(tr(app, "settings.reading_width_full"), tr(app, "settings.reading_width_full.hint")),
                app.zenWidthPct, SET_SLIDER_ZEN, 1);
+        toggleRow("settings.reader_lines", "settings.reader_lines.hint",
+                  app.readerLines, SET_TOGGLE_READERLINES);
         toggleRow("settings.heading_rules", "settings.heading_rules.hint",
                   app.headingRules, SET_TOGGLE_HEADRULES);
         toggleRow("settings.wrap_code", "settings.wrap_code.hint", app.wrapCode, SET_TOGGLE_WRAPCODE);

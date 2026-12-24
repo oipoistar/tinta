@@ -10,6 +10,7 @@
 #include "tableedit.h"
 #include "utils.h"
 #include "clipboard_snapshot.h"
+#include "ui_frame.h"
 #include <fstream>
 #include <filesystem>
 #include <iostream>
@@ -519,6 +520,60 @@ static void regexSearch(App& app) {
     editorUndoRedo(app, false);
     check(app.editorText == original, "one undo restores a single regex replacement");
 
+    begin(L"a\nb | c\nd | e\nf", 0, 3);
+    query(app, L"\\n");
+    toggle();
+    replacement(L"");
+    key(app, VK_RETURN, 10, true);
+    check(app.editorText == L"ab | c\nd | e\nf" && app.editorSearchMatches.empty(),
+          "remove newlines in the first range");
+    focusSourceEditor(app);
+    app.editorSelStart = 8;
+    app.editorSelEnd = app.editorCursorPos = 5;
+    app.editorHasSelection = app.editorSelecting = true;
+    paint(app);
+    check(app.searchScope.start == 0, "a drag does not repeatedly run the regex");
+    handleEditorMouseUp(app, app.hwnd, 0, 0);
+    check(app.searchScope.start == 5 && app.searchScope.end == 8 &&
+          app.editorSearchMatches.size() == 1 && app.editorSearchMatches[0].startPos == 6,
+          "a new backward selection refreshes Replace without reopening it");
+    focusSearchInput(app, true);
+    key(app, VK_RETURN, 10, true);
+    const bool wrapped = app.editorWordWrap;
+    for (bool wrap : {false, true}) {
+        app.editorWordWrap = wrap;
+        auto drawSource = [&] {
+            return uiframe::draw(app, [&] { renderEditor(app, editorPaneWidth(app)); });
+        };
+        auto marked = drawSource();
+        app.searchScope.enabled = false;
+        auto unmarked = drawSource();
+        app.searchScope.enabled = true;
+        check(!app.editorHasSelection && !marked.empty() &&
+              marked.differs(unmarked, D2D1::RectF(0, 0, editorPaneWidth(app), (float)app.height)),
+              "the replace range stays visible after editing without being an editable selection");
+    }
+    app.editorWordWrap = wrapped;
+    check(app.editorText == L"ab | cd | e\nf" && app.searchScope.enabled &&
+          app.searchScope.end == 7 && app.showSearch, "repeated Replace All preserves the third range");
+    focusSourceEditor(app);
+    app.editorHasSelection = false;
+    paint(app);
+    check(app.searchScope.start == 5 && app.editorSearchMatches.empty(), "a click keeps the scope");
+    app.editorSelStart = 10;
+    app.editorSelEnd = app.editorCursorPos = 13;
+    app.editorHasSelection = true;
+    paint(app);
+    check(app.searchScope.start == 10 && app.searchScope.end == 13 && app.editorSearchMatches.size() == 1,
+          "selection changes without dragging also move the scope");
+    toggleScope(app);
+    focusSourceEditor(app);
+    app.editorSelStart = 0;
+    app.editorSelEnd = app.editorCursorPos = 2;
+    app.editorHasSelection = true;
+    paint(app);
+    check(!app.searchScope.enabled && app.editorSearchMatches.size() == 1,
+          "selecting text after explicitly disabling Selection leaves whole-document search on");
     begin(L"abc a.c ABC");
     query(app, L"a.c");
     check(app.editorSearchMatches.size() == 1, "a dot is literal by default");

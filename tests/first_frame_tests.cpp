@@ -18,6 +18,7 @@
 #include "document.h"
 #include "editor.h"
 #include "gdi_frame1.h"
+#include "overlays.h"
 #include "render.h"
 #include "sidepanels.h"
 #include "startpage.h"
@@ -93,6 +94,7 @@ bool direct2dFrame(App& app, Frame& out) {
     dc->Clear(app.pageBackground.value_or(app.theme.background));
 
     const float documentWidth = documentViewportWidth(app);
+    dc->SetTransform(D2D1::Matrix3x2F::Translation(documentViewportX(app), 0));
     if (startPageActive(app)) {
         renderStartPage(app);
     } else {
@@ -158,6 +160,7 @@ bool direct2dFrame(App& app, Frame& out) {
         }
     }
 
+    if (app.readerLines) renderReaderLines(app);
     const float bar = app.theme.isDark ? 1.0f : 0.0f;
     if (app.verticalScrollbarVisible) {
         const ScrollbarGeometry v = documentScrollbarV(app);
@@ -178,6 +181,8 @@ bool direct2dFrame(App& app, Frame& out) {
                               3, 3),
             app.brush);
     }
+    dc->SetTransform(D2D1::Matrix3x2F::Identity());
+    if (verticalTabsVisible(app)) renderVerticalTabs(app);
     renderTabStrip(app);
 
     const bool drawn = SUCCEEDED(dc->EndDraw());
@@ -284,7 +289,8 @@ bool open(Stage& stage, int width, int height, int theme, float scale) {
 // `withoutSign` takes the parser's sign of colour away again, as if the
 // source had none: what is left is what the painter itself notices
 void showDocument(App& app, const fs::path& file, bool withoutSign = false) {
-    auto parsed = parseDocument(app.parser, readFile(file), file.wstring());
+    app.sourceText = readFile(file);
+    auto parsed = parseDocument(app.parser, app.sourceText, file.wstring());
     check(parsed.success && parsed.root, file.filename().string() + " parses");
     if (withoutSign && parsed.root) parsed.root->docFlags &= ~qmd::DocFlagColorGlyph;
     app.root = parsed.root;
@@ -434,6 +440,24 @@ void parity(const fs::path& dir) {
         Painted scrolled = paintBoth(stage, "text.md scrolled");
         check(scrolled.gdi, "the scrolled document is painted without Direct2D (" + stage.name + ")");
         checkSame(scrolled, "text.md scrolled, " + stage.name);
+
+        // The optional reader features must keep the cheap first frame.
+        for (int mask : {1, 2, 3}) {
+            app.readerLines = (mask & 1) != 0;
+            app.verticalTabs = (mask & 2) != 0;
+            showDocument(app, dir / "text.md");
+            const auto label = "reader options " + std::to_string(mask) + ", " + stage.name;
+            app.deferSecondaryFormats = true;
+            updateOverlayFormats(app);
+            check(app.signalSmallFormat && !app.editorTextFormat,
+                  label + " has the labels without creating the editor formats");
+            auto withOptions = paintBoth(stage, label);
+            ensureSecondaryFormats(app);
+            check(withOptions.gdi && (!app.readerLines || !app.readerLineMarks.empty()) &&
+                  (!app.verticalTabs || documentViewportX(app) > 0), label + " use the first-frame painter");
+            checkSame(withOptions, label);
+        }
+        app.readerLines = app.verticalTabs = false;
 
         // A name too long for the title bar: cut short, and cut at the same
         // place by both

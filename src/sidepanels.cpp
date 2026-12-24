@@ -71,7 +71,7 @@ float panelListScrollValue(const App& app, PanelList which) {
 
 float sidePanelResizeEdge(const App& app, SidePanel panel) {
     if (panel == SidePanel::Browser)
-        return folderBrowserPanelWidth(app) * app.folderBrowserAnimation;
+        return folderBrowserPanelWidth(app) * browserSlide(app);
     const float width = tocPanelWidth(app);
     return tocPanelX(app, width) + (app.tocOnLeft ? width : 0);
 }
@@ -81,7 +81,7 @@ SidePanel sidePanelResizeAt(const App& app, float x, float y) {
         y > app.height - dpi(app, 20.0f)) return SidePanel::None;
     for (SidePanel panel : {SidePanel::Contents, SidePanel::Browser}) {
         if (panel == SidePanel::Contents && (!app.showToc || app.tocAnimation < 1)) continue;
-        if (panel == SidePanel::Browser && (!app.showFolderBrowser || app.folderBrowserAnimation < 1)) continue;
+        if (panel == SidePanel::Browser && (!browserSlotOpen(app) || browserSlide(app) < 1)) continue;
         if (std::abs(x - sidePanelResizeEdge(app, panel)) <= dpi(app, 5.0f)) return panel;
     }
     return SidePanel::None;
@@ -98,7 +98,7 @@ bool sidePanelResizeBegin(App& app, HWND hwnd, float x, float y) {
     // Start from the widths the user can see, holding the neighbouring
     // panel steady throughout this explicit resize gesture.
     if (app.showToc) app.tocWidth = widths.toc / scale;
-    if (app.showFolderBrowser) app.browserWidth = widths.browser / scale;
+    if (browserSlotOpen(app)) app.browserWidth = widths.browser / scale;
     app.selecting = app.mouseDown = false;
     app.swallowNextMouseUp = false;
     SetCapture(hwnd);
@@ -173,7 +173,7 @@ bool documentScrollbarEdgeHovered(const App& app) {
 
 float sidePanelDocumentScrollbarOpacity(App& app, ULONGLONG now) {
     auto& fade = app.panelScrollbarFade;
-    if (app.editMode || (!contentsSlotOpen(app) && !app.showFolderBrowser)) {
+    if (app.editMode || (!contentsSlotOpen(app) && !browserSlotOpen(app))) {
         fade = {};
         return 1;
     }

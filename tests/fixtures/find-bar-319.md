@@ -64,3 +64,14 @@ Replace with `issue-$1` in the selected list.
 > Ticket-1000 is outside the list.
 
 <a HREF = 'https://example.com' title="Example">Visit the example</a>
+
+## Repeated replacements in a selection
+
+Select the first pair and remove the newline with Ctrl+H and the regex `\n`.
+Select the second pair with Replace still open. Only that pair should change.
+
+First line
+Second line
+
+Third line
+Fourth line

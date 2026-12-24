@@ -191,6 +191,7 @@ void render(App& app, HDC paintDc) {
         app.renderTarget->Clear(app.theme.background);
         renderSheet(app);
         if (app.showFolderBrowser) renderFolderBrowser(app);
+        else if (verticalTabsVisible(app)) renderVerticalTabs(app);
         renderChromeAndEnd(app);
         return;
     }
@@ -621,6 +622,8 @@ render_document:
     // the rest go (#340): scrolling through it does not add up
     restFarTextLayouts(app);
 
+    if (app.readerLines) renderReaderLines(app);
+
     // Fold arrows in the margin beside headings (#316)
     renderFoldArrows(app, viewportTop, viewportBottom);
 
@@ -874,7 +877,7 @@ render_document:
         KillTimer(app.hwnd, TIMER_SIDE_PANEL_SCROLLBARS);
         app.panelScrollbarTimerActive = false;
     }
-    const bool quietScrollbars = !app.editMode && (contentsSlotOpen(app) || app.showFolderBrowser);
+    const bool quietScrollbars = !app.editMode && (contentsSlotOpen(app) || browserSlotOpen(app));
 
     // Scrollbar color: dark on light themes, light on dark themes
     float sbColorValue = app.theme.isDark ? 1.0f : 0.0f;
@@ -1080,6 +1083,7 @@ render_document:
     // Render overlays (search overlay handled separately for edit mode)
     if (app.showSearch && !app.editMode) renderSearchOverlay(app);
     if (app.showFolderBrowser) renderFolderBrowser(app);
+    else if (verticalTabsVisible(app)) renderVerticalTabs(app);
     // The Contents slot: the outline, or the search results (#246)
     if (app.showSearchPanel) renderSearchPanel(app);
     else if (app.showToc) renderToc(app);
@@ -1751,7 +1755,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_TIMER:
             if (wParam == TIMER_SIDE_PANEL_SCROLLBARS && app) {
                 InvalidateRect(hwnd, nullptr, FALSE);
-                if (app->editMode || app->showPrintPreview || (!contentsSlotOpen(*app) && !app->showFolderBrowser)) {
+                if (app->editMode || app->showPrintPreview || (!contentsSlotOpen(*app) && !browserSlotOpen(*app))) {
                     KillTimer(hwnd, TIMER_SIDE_PANEL_SCROLLBARS);
                     app->panelScrollbarTimerActive = false;
                 }
@@ -1975,6 +1979,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 }
                 settings.readingWidthPct = app->readingWidthPct;
                 settings.zenWidthPct = app->zenWidthPct;
+                settings.readerLines = app->readerLines;
+                settings.verticalTabs = app->verticalTabs;
                 settings.headingRules = app->headingRules;
                 settings.wrapCode = app->wrapCode;
                 settings.searchNamesOnly = app->searchNamesOnly;
@@ -2234,6 +2240,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
     app.editHintsShown = savedSettings.editHintsShown;
     app.readingWidthPct = savedSettings.readingWidthPct;
     app.zenWidthPct = savedSettings.zenWidthPct;
+    app.readerLines = savedSettings.readerLines;
+    app.verticalTabs = savedSettings.verticalTabs;
     app.headingRules = savedSettings.headingRules;
     app.wrapCode = savedSettings.wrapCode;
     app.searchNamesOnly = savedSettings.searchNamesOnly;

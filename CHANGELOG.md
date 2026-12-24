@@ -6,6 +6,13 @@
 
 - Preview themes from the title bar and switch between light and dark favorites. By @herbertyeung (#377)
 - Press Ctrl+B in reading view to preview nearby files and open them in tabs. Previews include unsaved edits from open tabs. By @herbertyeung (#377)
+- Choose vertical tabs in reading view and switch between open tabs and nearby files in one resizable sidebar. Suggested by @m2acgi (#376)
+- Show Markdown source line numbers beside rendered blocks under Settings → Appearance. Suggested by @Nuqear (#374)
+
+### Fixed
+
+- A single document title now has the contrast of an active tab. Reported by @go4399 (#370)
+- Keep the selected range visible in Replace and select another passage without closing the bar. Reported by @a86022 (#373)
 
 ## [v4.3.0] - 2026-12-17
 

@@ -100,6 +100,8 @@ void saveSettings(const Settings& settings) {
     file << "showNotifications=" << (settings.showNotifications ? 1 : 0) << "\n";
     file << "readingWidthPct=" << settings.readingWidthPct << "\n";
     file << "zenWidthPct=" << settings.zenWidthPct << "\n";
+    file << "readerLines=" << (settings.readerLines ? 1 : 0) << "\n";
+    file << "verticalTabs=" << (settings.verticalTabs ? 1 : 0) << "\n";
     file << "headingRules=" << (settings.headingRules ? 1 : 0) << "\n";
     file << "strictLineBreaks=" << (settings.strictLineBreaks ? 1 : 0) << "\n";
     file << "escapeToExit=" << (settings.escapeToExit ? 1 : 0) << "\n";
@@ -479,6 +481,10 @@ Settings loadSettings() {
         } else if (key == "zenWidthPct") {
             int w = 0;
             if (parseIntPrefix(value, w) && w >= 30 && w <= 100) settings.zenWidthPct = w;
+        } else if (key == "readerLines") {
+            settings.readerLines = (value == "1");
+        } else if (key == "verticalTabs") {
+            settings.verticalTabs = (value == "1");
         } else if (key == "headingRules") {
             settings.headingRules = (value == "1");
         } else if (key == "strictLineBreaks") {

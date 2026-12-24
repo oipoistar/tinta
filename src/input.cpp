@@ -486,6 +486,7 @@ void toggleCurrentFolder(App& app, HWND hwnd) {
             app.tocFilter.clear();
         }
         app.showFolderBrowser = app.folderFilesOnly = true;
+        if (verticalTabLayout(app)) app.folderBrowserAnimation = 1;
         syncCurrentFolder(app, true);
     }
     InvalidateRect(hwnd, nullptr, FALSE);
@@ -1087,6 +1088,17 @@ static void settingsAction(App& app, HWND hwnd, int action) {
             if (action == SET_FOLD_FOLDED) foldAllSections(app, true);
             app.layoutDirty = true;
             break;
+        case SET_TOGGLE_VERTICAL:
+            app.verticalTabs = !app.verticalTabs;
+            app.verticalShownId = -1;
+            app.showTabSwitcher = false;
+            app.tabHits.clear();
+            app.layoutDirty = true;
+            break;
+        case SET_TOGGLE_READERLINES:
+            app.readerLines = !app.readerLines;
+            app.layoutDirty = true;
+            break;
         case SET_TOGGLE_HEADRULES:
             app.headingRules = !app.headingRules;
             // Layout shifts (the rule adds height), so a repaint alone
@@ -1329,6 +1341,12 @@ void handleMouseWheel(App& app, HWND hwnd, WPARAM wParam, LPARAM lParam) {
         // Ctrl over the preview pane: fall through to document zoom
     }
 
+    if (!ctrl && verticalTabsVisible(app) && app.mouseX < folderBrowserPanelWidth(app) &&
+        app.mouseY >= chromeTopHeight(app)) {
+        scrollVerticalTabs(app, delta);
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return;
+    }
     // Handle folder browser scroll (not when Ctrl is held — that's zoom)
     if (app.showFolderBrowser && !ctrl) {
         float panelWidth = folderBrowserPanelWidth(app);
@@ -1590,7 +1608,7 @@ void handleMouseMove(App& app, HWND hwnd, LPARAM lParam) {
         return;
     }
 
-    if (app.showToc || app.showFolderBrowser) {
+    if (app.showToc || browserSlotOpen(app)) {
         TRACKMOUSEEVENT tracking{sizeof(tracking), TME_LEAVE, hwnd, 0};
         TrackMouseEvent(&tracking);
         if (mouseMoved) InvalidateRect(hwnd, nullptr, FALSE);
@@ -2282,6 +2300,13 @@ void handleContextMenu(App& app, HWND hwnd, LPARAM lParam) {
         ScreenToClient(hwnd, &pt);
     }
 
+    if (!fromKeyboard && verticalTabsVisible(app) && !app.showPrintPreview && !app.confirmExitPending &&
+        pt.y >= chromeTopHeight(app) && pt.x < folderBrowserPanelWidth(app)) {
+        const int i = verticalTabAt(app, (float)pt.x, (float)pt.y);
+        if (i >= 0) openTabMenu(app, i, (float)pt.x, (float)pt.y);
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return;
+    }
     // A sheet has its own menu for its cards, arrows, groups and ground, and
     // a card being typed in has the text's
     if (sheetActive(app) && (fromKeyboard || (float)pt.y >= chromeTopHeight(app)) &&
@@ -2630,6 +2655,8 @@ void handleMouseDown(App& app, HWND hwnd, WPARAM, LPARAM lParam, bool touchTap) 
 
     if (sidePanelResizeBegin(app, hwnd, static_cast<float>(GET_X_LPARAM(lParam)),
                             static_cast<float>(GET_Y_LPARAM(lParam)))) return;
+
+    if (verticalTabPress(app, hwnd, (float)GET_X_LPARAM(lParam), (float)GET_Y_LPARAM(lParam))) return;
 
     // A sheet takes presses on its canvas
     if (sheetActive(app) && sheetMouseDown(app, hwnd, GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam))) return;

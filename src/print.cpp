@@ -1353,6 +1353,8 @@ ID2D1Bitmap* renderPeekSource(App& app, const std::wstring& path, const std::str
     // DPI scale, the zoom and the screen's padding instead of the print
     // defaults; the reading column stays full width inside the small panel
     app.printLayout = false;
+    const bool savedTabs = app.verticalTabs, savedLines = app.readerLines;
+    app.verticalTabs = app.readerLines = false;  // no reader chrome in a snapshot
     app.theme = saved.theme;
     app.contentScale = saved.contentScale;
     app.zoomFactor = saved.zoomFactor;
@@ -1429,6 +1431,8 @@ ID2D1Bitmap* renderPeekSource(App& app, const std::wstring& path, const std::str
 
     app.root = savedRoot;
     app.currentFile = savedFile;
+    app.verticalTabs = savedTabs;
+    app.readerLines = savedLines;
     app.readingWidthPct = savedPct;
     leavePrintLayout(app, saved);
     return result;

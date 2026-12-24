@@ -444,6 +444,8 @@ struct Settings {
     // Windowed and fullscreen (zen) modes keep separate preferences.
     int readingWidthPct = 100;
     int zenWidthPct = 60;
+    bool readerLines = false;
+    bool verticalTabs = false;
     // Separator line under level 1 and 2 headings (#154): off renders
     // the heading text alone
     bool headingRules = true;
@@ -838,6 +840,7 @@ struct App {
     };
     std::vector<DocTab> tabs;
     int activeTab = 0;
+    int verticalFirst = 0, verticalShownId = -1;
     bool showTabSwitcher = false;      // chevron dropdown (open-files list)
     // Ctrl+G's go-to-line prompt (#276): open, and the digits typed so far
     bool gotoLineOpen = false;
@@ -1106,6 +1109,8 @@ struct App {
     std::vector<D2D1_RECT_F> settingsGroupLabels;
     int readingWidthPct = 100;  // mirrors Settings (#82); 100 = full width
     int zenWidthPct = 60;
+    bool readerLines = false;
+    bool verticalTabs = false;
     bool headingRules = true;   // mirrors Settings (#154)
     bool wrapCode = true;
     bool strictLineBreaks = true;  // join soft breaks in prose (#351)
@@ -1793,6 +1798,14 @@ struct App {
         float renderedY;
     };
     std::vector<ScrollAnchor> scrollAnchors;
+    // Only allocated for a reader that shows source numbers. The first
+    // run places the label below block spacing even during partial layout.
+    struct ReaderLine {
+        size_t sourceOffset, firstRun;
+        unsigned sourceLine;
+        float top;
+    };
+    std::vector<ReaderLine> readerLineMarks;
     // Every top-level block the layout placed, in order: its first source
     // offset (SIZE_MAX when it has no text) and the stretch of the page it
     // takes, its spacing included. Live finds its blocks on the page here.
@@ -2329,15 +2342,37 @@ inline float chromeTopHeight(const App& app) {
     return dpi(app, 40.0f);
 }
 
-inline float sidePanelBudget(const App& app) {
-    const float width = std::max(0.0f, static_cast<float>(app.width));
-    return width - std::min(dpi(app, 240.0f), width * 0.4f);
-}
-
 // The Contents slot holds the outline or, while it is up, the search
 // results panel (#246): one width, one side, never both at once
 inline bool contentsSlotOpen(const App& app) {
     return app.showToc || app.showSearchPanel;
+}
+
+// The folder list and the vertical tabs share the same resizable slot.
+inline bool verticalTabLayout(const App& app) {
+    return app.verticalTabs && !app.editMode && !app.printLayout && !app.zenMode &&
+           !app.currentFile.empty();
+}
+
+inline float sidePanelBudget(const App& app) {
+    const float width = std::max(0.0f, static_cast<float>(app.width));
+    // The persistent Tabs/Files sidebar otherwise takes most of a snapped
+    // window. Keep the saved width for when the window grows again.
+    if (verticalTabLayout(app) && !contentsSlotOpen(app))
+        return width - std::min(dpi(app, 300.0f), width * 0.60f);
+    return width - std::min(dpi(app, 240.0f), width * 0.4f);
+}
+
+inline bool verticalTabsVisible(const App& app) {
+    return verticalTabLayout(app) && !app.showFolderBrowser;
+}
+
+inline bool browserSlotOpen(const App& app) {
+    return app.showFolderBrowser || verticalTabsVisible(app);
+}
+
+inline float browserSlide(const App& app) {
+    return app.showFolderBrowser ? app.folderBrowserAnimation : 1.0f;
 }
 
 struct SidePanelWidths { float toc = 0, browser = 0; };
@@ -2346,10 +2381,10 @@ struct SidePanelWidths { float toc = 0, browser = 0; };
 // when a window shrinks. Keep room for the document even with both panels open.
 inline SidePanelWidths sidePanelWidths(const App& app) {
     const float minToc = contentsSlotOpen(app) ? dpi(app, 180.0f) : 0;
-    const float minBrowser = app.showFolderBrowser ? dpi(app, 200.0f) : 0;
+    const float minBrowser = browserSlotOpen(app) ? dpi(app, 200.0f) : 0;
     SidePanelWidths widths{
         contentsSlotOpen(app) ? dpi(app, std::clamp(std::isfinite(app.tocWidth) ? app.tocWidth : 280.0f, 180.0f, 4000.0f)) : 0,
-        app.showFolderBrowser ? dpi(app, std::clamp(std::isfinite(app.browserWidth) ? app.browserWidth : 300.0f, 200.0f, 4000.0f)) : 0};
+        browserSlotOpen(app) ? dpi(app, std::clamp(std::isfinite(app.browserWidth) ? app.browserWidth : 300.0f, 200.0f, 4000.0f)) : 0};
     const float budget = sidePanelBudget(app);
     if (widths.toc + widths.browser > budget) {
         const float minimum = minToc + minBrowser;
@@ -2377,8 +2412,8 @@ inline float documentViewportX(const App& app) {
         // leaves x at 0 and only narrows the viewport. Both panels can be
         // up at once (#156): left-side occupants add up.
         float x = 0.0f;
-        if (app.showFolderBrowser) {
-            x += folderBrowserPanelWidth(app) * app.folderBrowserAnimation;
+        if (browserSlotOpen(app)) {
+            x += folderBrowserPanelWidth(app) * browserSlide(app);
         }
         if (contentsSlotOpen(app) && app.tocOnLeft) {
             x += tocPanelWidth(app) * app.tocAnimation;
@@ -2459,7 +2494,7 @@ inline float documentViewportWidth(const App& app) {
         // Snap to the panel's final width (not the animated position) so
         // the reading column relayouts once per toggle, not per frame.
         // Both panels can be up together (#156).
-        if (app.showFolderBrowser) width -= folderBrowserPanelWidth(app);
+        if (browserSlotOpen(app)) width -= folderBrowserPanelWidth(app);
         if (contentsSlotOpen(app)) width -= tocPanelWidth(app);
     }
     return width > 0.0f ? width : 0.0f;

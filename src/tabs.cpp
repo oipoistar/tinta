@@ -1168,9 +1168,9 @@ void renderTabStrip(App& app) {
         // Single document: the caption shows the plain window title, with
         // the + button right after it so the tab row is discoverable
         std::wstring title = L"Tinta";
-        if (!app.tabs.empty() && !app.tabs[0].title.empty() &&
+        if (!app.tabs.empty() && !app.tabs[app.activeTab].title.empty() &&
             !startPageActive(app)) {
-            title = app.tabs[0].title;
+            title = app.tabs[app.activeTab].title;
             if (app.unsavedNow()) title = L"* " + title;
         }
         float textLeft = std::max(files.right + dpi(app, 4.0f),
@@ -1179,7 +1179,7 @@ void renderTabStrip(App& app) {
         float maxRight = titleDragRect(app).left;
         float labelRight = std::max(textLeft, maxRight - dpi(app, 74.0f));
         if (app.folderBrowserFormat) {
-            app.brush->SetColor(muted);
+            app.brush->SetColor(startPageActive(app) ? muted : text);
             IDWriteTextLayout* layout = nullptr;
             const float availW = std::max(1.0f, labelRight - textLeft);
             const float topY = centre - dpi(app, 9.0f);
@@ -1222,7 +1222,7 @@ void renderTabStrip(App& app) {
                            muted);
             App::TabHit hit;
             hit.rect = cb;
-            hit.index = 0;
+            hit.index = app.activeTab;
             hit.closeRect = cb;
             hit.hasClose = true;
             hit.contextRect = D2D1::RectF(textLeft, 0, cb.right, stripH);
@@ -2106,7 +2106,7 @@ bool tabStripMouseDown(App& app, HWND hwnd, int x, int y, bool middle) {
 }
 
 bool tabStripVisible(const App& app) {
-    return app.tabs.size() > 1 || (app.forceTabStrip && !app.tabs.empty());
+    return !verticalTabLayout(app) && (app.tabs.size() > 1 || (app.forceTabStrip && !app.tabs.empty()));
 }
 
 int tabContextMenuIndexAt(const App& app, float x, float y) {
