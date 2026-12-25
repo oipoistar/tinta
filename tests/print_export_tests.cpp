@@ -404,13 +404,17 @@ void codeBlockPageBreak(App& app) {
             const float pageW = app.printPreviewPageW, pageH = app.printPreviewPageH;
             const auto& bounds = app.printPreviewBounds;
 
+            // A page's clip holds its stretch and the padding a cut card
+            // closes and opens with, and no more; all of it between the margins
+            const float cardPad = 16.0f;
             bool clipped = (int)app.printPreviewFrames.size() == pages;
             for (const auto& frame : app.printPreviewFrames) {
                 const float bottom = frame.y + (frame.yEnd - frame.yStart);
                 clipped = clipped && frame.clip.left <= 0.0f && frame.clip.right >= pageW &&
-                          std::abs(frame.clip.top - frame.y) < 0.01f && std::abs(frame.clip.bottom - bottom) < 0.01f &&
-                          std::abs(frame.y - margin) < 0.01f &&
-                          (frame.yEnd > app.contentHeight || bottom <= pageH - margin + 0.01f);
+                          std::abs(frame.clip.top - margin) < 0.01f && frame.y >= margin - 0.01f &&
+                          frame.y <= margin + cardPad + 0.01f && frame.clip.bottom >= bottom - 0.01f &&
+                          frame.clip.bottom <= bottom + cardPad + 0.01f &&
+                          (frame.yEnd > app.contentHeight || frame.clip.bottom <= pageH - margin + 0.01f);
             }
             check(clipped, context + ": every page's stretch is clipped to itself, between the margins");
 
@@ -459,15 +463,28 @@ void codeBlockPageBreak(App& app) {
                 check(darkIn(after, w, h, above.left, at80 - rowH + 1, above.right, at80 - 1, ink) == 0,
                       at + ": the row above the cut is not drawn again over the next page");
 
-                // On the pages: the card runs to the cut and from it
+                // On the pages: the card runs to the cut and closes under it
+                // with its padding, and opens the next page with its padding
+                // over the first row, all inside the page's text area
+                const auto& foot = app.printPreviewFrames[i - 1];
+                const auto& head = app.printPreviewFrames[i];
+                const float cutY = foot.y + (cut - foot.yStart), lead = head.y - margin;
                 const float cardX = margin + block->bounds.left + 3.0f;
+                const float textX = margin + below.left, textR = margin + below.right;
+                check(foot.clip.bottom > cutY + 4.0f && lead > 4.0f,
+                      at + ": the page under the cut keeps room for the card's padding on both sides");
                 printPreviewSetPage(app, i - 1);
-                check(previewDarkIn(app, cardX, margin + (cut - bounds[i - 1]) - 5.0f, cardX + 8.0f,
-                                    margin + (cut - bounds[i - 1]) - 1.0f, notPaper) > 0,
+                check(previewDarkIn(app, cardX, cutY - 5.0f, cardX + 8.0f, cutY - 1.0f, notPaper) > 0,
                       at + ": the card runs down to the cut");
+                check(previewDarkIn(app, cardX, cutY + 1.0f, cardX + 8.0f, foot.clip.bottom - 3.0f, notPaper) > 0 &&
+                          previewDarkIn(app, textX, cutY + 1.0f, textR, foot.clip.bottom - 1.0f, ink) == 0,
+                      at + ": the card closes under the cut with its padding, and no row is drawn there");
+                check(previewDarkIn(app, cardX, foot.clip.bottom + 2.0f, cardX + 8.0f, foot.clip.bottom + 8.0f, notPaper) == 0,
+                      at + ": nothing of the card is drawn under its closing edge");
                 printPreviewSetPage(app, i);
-                check(previewDarkIn(app, cardX, margin + 1.0f, cardX + 8.0f, margin + 5.0f, notPaper) > 0,
-                      at + ": the card runs on from the top of the next page");
+                check(previewDarkIn(app, cardX, margin + 3.0f, cardX + 8.0f, margin + lead - 1.0f, notPaper) > 0 &&
+                          previewDarkIn(app, textX, margin, textR, head.y - 1.0f, ink) == 0,
+                      at + ": the card opens the next page with its padding over the first row");
             }
             check(rowCuts >= 1, context + ": a page break falls between two rows of a code block");
 
@@ -550,15 +567,18 @@ void boxEdgesAtPageBreak(App& app) {
     check(bandText.top > band.top + 2.0f && band.bottom < at.card.top, "the table's header is set on a padded band");
     if (!at.ok) return;
 
-    const float rowH = at.first.bottom - at.first.top;
+    // A cut leaves at least two of the card's rows on either page: one
+    // alone on a page moves with the rest, or brings its neighbour along
+    const float rowH = at.first.bottom - at.first.top, lastButOne = at.last.top - rowH;
     struct Case { const char* name; float foot, cut; };
     const Case cases[] = {
         {"the header band's top padding", (band.top + bandText.top) / 2, band.top},
         {"the card's top padding", (at.card.top + at.first.top) / 2, at.card.top},
         {"the card's first row", at.first.top + rowH / 2, at.card.top},
-        {"the card's second row", at.first.bottom + rowH / 2, at.first.bottom},
-        {"the card's last row", at.last.top + rowH / 2, at.last.top},
-        {"the card's bottom padding", (at.last.bottom + at.card.bottom) / 2, at.last.top},
+        {"the card's second row", at.first.bottom + rowH / 2, at.card.top},
+        {"the card's third row", at.first.bottom + rowH * 1.5f, at.card.top},
+        {"the card's last row", at.last.top + rowH / 2, lastButOne},
+        {"the card's bottom padding", (at.last.bottom + at.card.bottom) / 2, lastButOne},
         {"the gap under the card", at.card.bottom + 3.0f, at.card.bottom + 3.0f},
     };
     for (const Case& c : cases) {

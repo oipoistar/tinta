@@ -226,10 +226,13 @@ void leavePrintLayout(App& app, const SavedView& saved) {
 // A box - a code block's card, a table row's band, a callout's tint - and
 // what it holds: its first line ends at headBottom and its last starts at
 // tailTop. From the box's top to headBottom, and from tailTop to its
-// bottom, a page break has only padding and an edge to cut off.
+// bottom, a page break has only padding and an edge to cut off. headTop
+// and tailBottom are where its first line starts and its last ends: the
+// padding a page repeats when the box is cut.
 struct BoxEdges {
     bool found = false;
     float headBottom = 0.0f, tailTop = 0.0f;
+    float headTop = 0.0f, tailBottom = 0.0f;
 };
 
 BoxEdges boxEdges(const App& app, const D2D1_RECT_F& box) {
@@ -263,8 +266,56 @@ BoxEdges boxEdges(const App& app, const D2D1_RECT_F& box) {
     for (const auto& bmp : app.layoutBitmaps) hold(bmp.destRect);
     for (const auto& shape : app.layoutShapes) hold(shape.rect);
     if (inlineBox) edges.found = false;
+    edges.headTop = firstTop;
+    edges.tailBottom = lastBottom;
     return edges;
 }
+
+bool paintedBox(const App::LayoutRect& rect) {
+    return rect.color.a > 0.0f || (rect.strokeWidth > 0.0f && rect.stroke.a > 0.0f);
+}
+
+// The tops of a box's rows, in order: lines of text set side by side, as a
+// table row's cells are, are one row
+std::vector<float> boxRowTops(const App& app, const D2D1_RECT_F& box) {
+    std::vector<float> tops;
+    for (const auto& run : app.layoutTextRuns) {
+        const D2D1_RECT_F& r = run.bounds;
+        if (r.bottom <= r.top || r.top < box.top - 0.01f || r.bottom > box.bottom + 0.01f) continue;
+        if (r.right <= box.left || r.left >= box.right) continue;
+        tops.push_back(r.top);
+    }
+    std::sort(tops.begin(), tops.end());
+    tops.erase(std::unique(tops.begin(), tops.end(), [](float a, float b) { return b - a < 0.5f; }), tops.end());
+    return tops;
+}
+
+// A box cut by a page break closes at the foot of the page and opens the
+// next with its own padding, as CSS's box-decoration-break: clone draws it.
+// tail is the padding under the cut, lead the padding over the next page's
+// first row; a padding taller than this is the box's design, not a margin,
+// and is not repeated whole.
+constexpr float kMaxCutPadding = 16.0f;
+
+struct CutPadding {
+    float tail = 0.0f, lead = 0.0f;
+};
+
+CutPadding cutPadding(const App& app, float cut) {
+    CutPadding pad;
+    for (const auto& rect : app.layoutRects) {
+        if (!(rect.rect.top < cut - 0.01f && rect.rect.bottom > cut + 0.01f) || !paintedBox(rect)) continue;
+        const BoxEdges edges = boxEdges(app, rect.rect);
+        if (!edges.found) continue;
+        pad.tail = std::max(pad.tail, std::clamp(rect.rect.bottom - edges.tailBottom, 0.0f, kMaxCutPadding));
+        pad.lead = std::max(pad.lead, std::clamp(edges.headTop - rect.rect.top, 0.0f, kMaxCutPadding));
+    }
+    return pad;
+}
+
+// The rows of a box a page break may leave on either side of it, as CSS's
+// orphans and widows count lines: fewer, and the cut moves up
+constexpr size_t kMinBoxRows = 2;
 
 // Where a stretch of the document that starts at pageTop and may run
 // pageContentH ends. Breaks avoid slicing text lines, images, and diagram
@@ -299,6 +350,19 @@ float breakAfter(const App& app, float pageTop, float pageContentH, bool tallerF
             if (!edges.found) continue;
             consider(rect.rect.top, edges.headBottom);
             consider(edges.tailTop, rect.rect.bottom);
+            if (!(rect.rect.top < adjusted && rect.rect.bottom > adjusted)) continue;
+            const std::vector<float> rows = boxRowTops(app, rect.rect);
+            const size_t before = std::lower_bound(rows.begin(), rows.end(), adjusted - 0.01f) - rows.begin();
+            const size_t after = rows.size() - before;
+            if (before == 0 || after == 0 || (before >= kMinBoxRows && after >= kMinBoxRows)) continue;
+            // The first row the next page should open with; a box too short
+            // to leave enough on both pages goes to the next one whole
+            const size_t first = rows.size() - std::min(rows.size(), kMinBoxRows);
+            if (before < kMinBoxRows || first < kMinBoxRows) {
+                consider(rect.rect.top, rect.rect.bottom);
+            } else {
+                consider(rows[first], rect.rect.bottom);
+            }
         }
         if (adjusted == proposed) break;
         proposed = adjusted;
@@ -310,17 +374,23 @@ float breakAfter(const App& app, float pageTop, float pageContentH, bool tallerF
     return proposed;
 }
 
-// Page break positions in document Y, a page's worth apart at most
-std::vector<float> computePageBreaks(const App& app, float pageContentH) {
-    std::vector<float> breaks;
-    float docEnd = app.contentHeight;
-    float y = 0.0f;
-    while (y + pageContentH < docEnd) {
-        float next = breakAfter(app, y, pageContentH);
-        breaks.push_back(next);
-        y = next;
+// Where a stretch of `room` from pageTop ends when a box it cuts closes
+// inside the page: the closing padding is room the stretch gives up
+struct Cut {
+    float at = 0.0f;
+    CutPadding pad;
+};
+
+Cut cutWithin(const App& app, float pageTop, float room, bool tallerFollows = false) {
+    Cut cut{breakAfter(app, pageTop, room, tallerFollows), {}};
+    for (int pass = 0; pass < 4; pass++) {
+        cut.pad = cutPadding(app, cut.at);
+        if (cut.at - pageTop <= room - cut.pad.tail + 0.01f) break;
+        const float shorter = breakAfter(app, pageTop, room - cut.pad.tail, tallerFollows);
+        if (shorter >= cut.at - 0.01f) break;
+        cut.at = shorter;
     }
-    return breaks;  // implicit final page runs to docEnd
+    return cut;
 }
 
 // Replays the cached layout for the document Y range [yStart, yEnd) into
@@ -331,7 +401,8 @@ void drawDocumentRange(App& app, ID2D1DeviceContext* dc,
                        ID2D1SolidColorBrush* brush,
                        float yStart, float yEnd,
                        float offsetX, float offsetY,
-                       D2D1_DRAW_TEXT_OPTIONS textOptions = D2D1_DRAW_TEXT_OPTIONS_NONE) {
+                       D2D1_DRAW_TEXT_OPTIONS textOptions = D2D1_DRAW_TEXT_OPTIONS_NONE,
+                       bool closeCutBoxes = false) {
     // What ends exactly at yStart belongs to the stretch before: a page break
     // is cut along the top of a row, and the row above it, whose bottom is
     // that same Y, must not be replayed over the next page as well. A rule
@@ -365,8 +436,18 @@ void drawDocumentRange(App& app, ID2D1DeviceContext* dc,
     for (const auto& rect : app.layoutRects) {
         if (!inRange(rect.rect.top, rect.rect.bottom)) continue;
         bool banded = applyBand(rect.rect.top, rect.rect.bottom);
-        const D2D1_RECT_F box = D2D1::RectF(rect.rect.left + dx, rect.rect.top + dy,
-                                            rect.rect.right + dx, rect.rect.bottom + dy);
+        D2D1_RECT_F drawn = rect.rect;
+        if (closeCutBoxes && (drawn.top < yStart - 0.01f || drawn.bottom > yEnd + 0.01f) && paintedBox(rect)) {
+            const BoxEdges edges = boxEdges(app, rect.rect);
+            if (edges.found) {
+                if (drawn.top < yStart - 0.01f)
+                    drawn.top = std::max(drawn.top, yStart - std::clamp(edges.headTop - rect.rect.top, 0.0f, kMaxCutPadding));
+                if (drawn.bottom > yEnd + 0.01f)
+                    drawn.bottom = std::min(drawn.bottom,
+                                            yEnd + std::clamp(rect.rect.bottom - edges.tailBottom, 0.0f, kMaxCutPadding));
+            }
+        }
+        const D2D1_RECT_F box = D2D1::RectF(drawn.left + dx, drawn.top + dy, drawn.right + dx, drawn.bottom + dy);
         if (rect.color.a > 0.0f) {
             brush->SetColor(rect.color);
             if (rect.radius > 0.0f) dc->FillRoundedRectangle(D2D1::RoundedRect(box, rect.radius, rect.radius), brush);
@@ -614,17 +695,21 @@ std::vector<App::PrintFrame> paperFrames(const App& app, const PaperSetup& setup
     std::vector<App::PrintFrame> frames;
     const float end = app.contentHeight;
     if (!setup.twoColumns) {
-        std::vector<float> breaks = computePageBreaks(app, geo.contentH);
-        breaks.push_back(end + 1.0f);  // final page sentinel
-        float y = 0.0f;
-        for (size_t i = 0; i < breaks.size(); i++) {
+        float y = 0.0f, lead = 0.0f;
+        for (int page = 0;; page++) {
             // A page is clipped to its stretch, across the paper's width: a
-            // card, a quote's bar or a table's lines cut by the break stop
-            // at the cut, where they ran on through the margin to the
-            // paper's edge and under the page number
-            const D2D1_RECT_F clip = D2D1::RectF(0.0f, geo.margin, geo.pageW, geo.margin + (breaks[i] - y));
-            frames.push_back({(int)i, y, breaks[i], geo.margin, geo.margin, clip});
-            y = breaks[i];
+            // quote's bar or a table's lines cut by the break stop at the
+            // cut, where they ran on through the margin to the paper's edge
+            // and under the page number. A box cut by it closes inside the
+            // page, and opens the next one with its padding over the rows.
+            const float room = geo.contentH - lead;
+            const Cut cut = y + room >= end ? Cut{end + 1.0f, {}} : cutWithin(app, y, room);
+            const D2D1_RECT_F clip =
+                D2D1::RectF(0.0f, geo.margin, geo.pageW, geo.margin + lead + (cut.at - y) + cut.pad.tail);
+            frames.push_back({page, y, cut.at, geo.margin, geo.margin + lead, clip});
+            if (cut.at > end) break;
+            y = cut.at;
+            lead = cut.pad.lead;
         }
         return frames;
     }
@@ -650,16 +735,20 @@ std::vector<App::PrintFrame> paperFrames(const App& app, const PaperSetup& setup
     const float rightX = geo.margin + geo.contentW - columnW;
     const float gutter = (geo.margin + columnW + rightX) * 0.5f;
     int column = 0;
+    float lead = 0.0f;
     while (y < end) {
         const float height = geo.contentH - top;
-        const float next = y + height >= end ? end + 1.0f
-                                             : breakAfter(app, y, height, height < geo.contentH - 0.5f);
+        const Cut cut = y + height - lead >= end ? Cut{end + 1.0f, {}}
+                                                 : cutWithin(app, y, height - lead, height < geo.contentH - 0.5f);
+        const float next = cut.at;
         const float frameTop = geo.margin + top;
+        const float bottom = frameTop + lead + (next - y) + cut.pad.tail;
         // Each column is clipped to its own box: what straddles a cut shows
         // in one column, never over the title block or the other column
-        const D2D1_RECT_F clip = column ? D2D1::RectF(gutter, frameTop, geo.pageW, frameTop + (next - y))
-                                        : D2D1::RectF(0.0f, frameTop, gutter, frameTop + (next - y));
-        frames.push_back({page, y, next, column ? rightX : geo.margin, frameTop, clip});
+        const D2D1_RECT_F clip = column ? D2D1::RectF(gutter, frameTop, geo.pageW, bottom)
+                                        : D2D1::RectF(0.0f, frameTop, gutter, bottom);
+        frames.push_back({page, y, next, column ? rightX : geo.margin, frameTop + lead, clip});
+        lead = cut.pad.lead;
         y = next;
         if (column) {
             ++page;
@@ -778,7 +867,8 @@ void drawPaperPage(App& app, ID2D1DeviceContext* dc, ID2D1SolidColorBrush* brush
         if (frame.page != page) continue;
         const bool clip = frame.clip.right > frame.clip.left;
         if (clip) dc->PushAxisAlignedClip(frame.clip, D2D1_ANTIALIAS_MODE_ALIASED);
-        drawDocumentRange(app, dc, brush, frame.yStart, frame.yEnd, frame.x, frame.y);
+        drawDocumentRange(app, dc, brush, frame.yStart, frame.yEnd, frame.x, frame.y,
+                          D2D1_DRAW_TEXT_OPTIONS_NONE, true);
         if (clip) dc->PopAxisAlignedClip();
     }
     drawFurniture(app, dc, brush, geo, page, furniture);
