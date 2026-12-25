@@ -11,6 +11,7 @@
 
 ### Fixed
 
+- In Print / PDF, a code block, a callout or a table row cut by a page break closes at the foot of the page with its border, corners and padding, and opens the next page the same way, where it used to stop open at the cut and start open on the next page. A cut leaves at least two of its rows on either page, so a short block moves to the next page whole. See [the checks](tests/code-block-page-close-validation.md). (#379)
 - A single document title now has the contrast of an active tab. Reported by @go4399 (#370)
 - Keep the selected range visible in Replace and select another passage without closing the bar. Reported by @a86022 (#373)
 
