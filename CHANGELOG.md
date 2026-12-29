@@ -8,6 +8,7 @@
 - Press Ctrl+B in reading view to preview nearby files and open them in tabs. Previews include unsaved edits from open tabs. By @herbertyeung (#377)
 - Choose vertical tabs in reading view and switch between open tabs and nearby files in one resizable sidebar. Suggested by @m2acgi (#376)
 - Show Markdown source line numbers beside rendered blocks under Settings → Appearance. Suggested by @Nuqear (#374)
+- Links you have opened turn a muted shade of the link color until Tinta closes, so you can see which ones you have already followed.
 
 ### Fixed
 

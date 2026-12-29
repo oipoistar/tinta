@@ -109,3 +109,47 @@ The full suite, without the three tests that use the clipboard
   checked by the rules and the build only, not by a click on a sheet.
 - The Russian, Chinese, Japanese and Korean texts are mine and were not
   read by a speaker.
+
+## Visited links
+
+Added 2026-12-29. A link that was clicked is drawn in
+`themeVisitedLinkColor` (`app.h`): the link colour taken 45% of the way
+to the text colour, at the same opacity. On a light page it is darker,
+on a dark page paler, and the hue stays close to the link's.
+`markLinkVisited` (`utils.cpp`) records the address the click hands on, so
+the same link elsewhere on the page and in other documents turns too.
+The reading view's two click routes and `followDocumentLink` call it. The
+next layout gives the link its new colour (`inline_style.cpp`, after the
+theme's or page's own CSS colour), and nothing moves. Jumps within the
+page (`#…`), a missing file's offer to create it and Tinta's own chips
+never turn visited. Printing and PDF export (`printLayout`) show every
+link in the link colour. HTML and Word export do not use the screen layout
+and never show the mark. The marks are kept only
+until Tinta closes.
+
+Fixture: the "Visited links" section of `fixtures/link-opening.md`.
+
+Automated checks:
+
+- `inline_styles` (`inline_style_tests.cpp`): a visited link and the bold
+  and code inside it are in the visited colour; a second link is not;
+  with `printLayout` every link is in the link colour.
+- `link_opening` (`link_open_tests.cpp`): before any click every link is
+  in the link colour. After the web address is clicked, both of its
+  places (table and quote) are in the visited colour, in the same place.
+  The PDF turns only after its own click, in the table and the list. In
+  Paper and Midnight at 1050 and 560 px, the opened links are in the
+  visited colour beside an unopened one. A link is recorded once; `#…`
+  and `tinta:` addresses never are.
+
+Limitations:
+
+- Not built or run in this session (the local compiler cannot build the
+  tree). The checks run in CI, and the frames have not been looked at.
+- A link counts as visited when it is clicked, also when its "Open this
+  link?" dialog is then cancelled.
+- The Live editor draws its links itself and does not show the mark. A
+  link followed from Live is marked for the preview and the reading view.
+  For a relative file, Live hands on the address as written, so that
+  link does not turn in the reading view.
+- Links on a sheet are not marked.

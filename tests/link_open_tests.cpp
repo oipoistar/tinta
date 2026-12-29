@@ -16,6 +16,7 @@
 #include "tabs.h"
 #include "utils.h"
 
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -101,6 +102,44 @@ bool clickLink(App& app, const std::string& part) {
     return false;
 }
 
+// The text of each link whose address holds `part`: where it is and the
+// colour it is drawn in
+struct LinkLook {
+    D2D1_RECT_F bounds{};
+    D2D1_COLOR_F color{};
+};
+std::vector<LinkLook> linkLooks(App& app, const std::string& part) {
+    ensureLayoutComplete(app);
+    std::vector<LinkLook> looks;
+    for (const auto& link : app.linkRects) {
+        if (link.url.find(part) == std::string::npos) continue;
+        for (const auto& run : app.layoutTextRuns) {
+            if (run.bounds.left >= link.bounds.left - 0.5f && run.bounds.left < link.bounds.right &&
+                run.bounds.top < link.bounds.bottom && run.bounds.bottom > link.bounds.top) {
+                looks.push_back({link.bounds, run.color});
+                break;
+            }
+        }
+    }
+    return looks;
+}
+bool sameColor(D2D1_COLOR_F a, D2D1_COLOR_F b) {
+    return std::fabs(a.r - b.r) < 0.003f && std::fabs(a.g - b.g) < 0.003f && std::fabs(a.b - b.b) < 0.003f &&
+           std::fabs(a.a - b.a) < 0.003f;
+}
+bool samePlace(D2D1_RECT_F a, D2D1_RECT_F b) {
+    return std::fabs(a.left - b.left) < 0.5f && std::fabs(a.top - b.top) < 0.5f && std::fabs(a.right - b.right) < 0.5f &&
+           std::fabs(a.bottom - b.bottom) < 0.5f;
+}
+// Every link that holds `part` is drawn in `color`; and there are `count`
+// at least (a narrow page can wrap one onto two lines)
+bool drawnIn(App& app, const std::string& part, D2D1_COLOR_F color, size_t count) {
+    const auto looks = linkLooks(app, part);
+    bool all = looks.size() >= count;
+    for (const auto& look : looks) all = all && sameColor(look.color, color);
+    return all;
+}
+
 void clicks(App& app, const char* fixture, const fs::path& out) {
     const fs::path dir = fs::current_path() / "link-opening";
     std::error_code ec;
@@ -130,14 +169,35 @@ void clicks(App& app, const char* fixture, const fs::path& out) {
 
     tabsInit(app);
     check(openDocumentInViewer(app, doc.wstring()), "the fixture opens");
+    // No link has been opened yet: each is in the link colour
+    const auto web = linkLooks(app, "example.com");
+    const D2D1_COLOR_F unvisited = web.empty() ? app.theme.link : web[0].color;
+    const D2D1_COLOR_F visited = themeVisitedLinkColor(app.theme, unvisited);
+    check(web.size() == 2 && app.visitedLinks.empty() && drawnIn(app, "example.com", unvisited, 2) &&
+              drawnIn(app, "report.pdf", unvisited, 2),
+          "links not opened yet are all in the link colour, in the table, the list and the quote");
+    check(!sameColor(visited, unvisited) && visited.r + visited.g + visited.b < unvisited.r + unvisited.g + unvisited.b,
+          "on a light page the visited colour is darker than the link colour");
 
     // Opened at once
     check(clickLink(app, "example.com") && opened.size() == 1 && opened[0] == L"https://example.com/tinta" && !app.createRefPending,
           "a web address opens at a click");
     opened.clear();
+    // From then on it is visited, wherever the page has it, in the same place
+    check(drawnIn(app, "example.com", visited, 2), "a web address opened is drawn in the visited colour, in the table and in the quote");
+    {
+        const auto seen = linkLooks(app, "example.com");
+        check(seen.size() == 2 && samePlace(seen[0].bounds, web[0].bounds) && samePlace(seen[1].bounds, web[1].bounds),
+              "a visited link stays where it was: only its colour changes");
+    }
+    check(drawnIn(app, "report.pdf", unvisited, 2), "a link not opened keeps the link colour");
     check(clickLink(app, "report.pdf") && opened.size() == 1 && opened[0] == (dir / "report.pdf").wstring() && !app.createRefPending,
           "a document beside the file opens in its own application, by its full path");
     opened.clear();
+    check(drawnIn(app, "report.pdf", visited, 2), "a file opened is visited too, in the table and in the list");
+    check(!markLinkVisited(app, "https://example.com/tinta") && !markLinkVisited(app, "#links-a-document-may-open") &&
+              !markLinkVisited(app, "tinta:folder-sheet") && app.visitedLinks.size() == 2,
+          "a link is visited once; a jump inside the page and Tinta's own chips never are");
     check(clickLink(app, "pics") && opened.size() == 1 && opened[0] == (dir / "pics").wstring() && !app.createRefPending, "a folder opens");
     opened.clear();
 
@@ -149,6 +209,14 @@ void clicks(App& app, const char* fixture, const fs::path& out) {
             app.width = width;
             app.layoutDirty = true;
             ensureLayoutComplete(app);
+            // Light and dark, wide and narrow: what was opened is visited,
+            // beside a link that was not (another program's address)
+            const auto plain = linkLooks(app, "ms-settings");
+            const std::string where = "theme " + std::to_string(theme) + " at " + std::to_string(width) + ": ";
+            check(!plain.empty() && !sameColor(themeVisitedLinkColor(app.theme, plain[0].color), plain[0].color) &&
+                      drawnIn(app, "example.com", themeVisitedLinkColor(app.theme, plain[0].color), 2) &&
+                      drawnIn(app, "report.pdf", themeVisitedLinkColor(app.theme, plain[0].color), 2),
+                  where + "opened links are in the visited colour, the others in the link colour");
             const fs::path file = out / ("open-link-theme" + std::to_string(theme) + "-" + std::to_string(width) + ".png");
             check(saveFramePreview(app, file, [&] { renderCreateRefDialog(app); }), "frame saved: " + file.filename().string());
         }

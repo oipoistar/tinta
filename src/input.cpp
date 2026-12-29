@@ -4309,6 +4309,7 @@ void handleMouseUp(App& app, HWND hwnd, WPARAM, LPARAM lParam) {
                 app.hasSelection = false;
             } else if (!app.hoveredLink.empty()) {
                 // It was just a click on a link
+                markLinkVisited(app, app.hoveredLink);
                 if (app.hoveredLink.rfind("wiki:", 0) == 0) {
                     std::string fromPath = app.currentFile;
                     float fromScroll = app.scrollY;
@@ -4342,6 +4343,7 @@ void handleMouseUp(App& app, HWND hwnd, WPARAM, LPARAM lParam) {
         InvalidateRect(hwnd, nullptr, FALSE);
     } else if (!app.hoveredLink.empty()) {
         // Click on link
+        markLinkVisited(app, app.hoveredLink);
         if (app.hoveredLink.rfind("fileref-ok:", 0) == 0) {
             openFileRefTarget(app, hwnd, app.hoveredLink.substr(11));
         } else if (app.hoveredLink.rfind("fileref-missing:", 0) == 0) {
@@ -4366,6 +4368,7 @@ void handleMouseUp(App& app, HWND hwnd, WPARAM, LPARAM lParam) {
 
 void followDocumentLink(App& app, HWND hwnd, const std::string& url) {
     if (url.empty()) return;
+    markLinkVisited(app, url);
     // The page's tinta.css chip turns the folder sheet off for this document, or on
     if (url == "tinta:folder-sheet") {
         page::setFolderSheetOff(app, !page::folderSheetOff(app));
