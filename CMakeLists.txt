@@ -451,7 +451,18 @@ if(BUILD_TESTING)
     # window, including layout-dependent character sequences (#195).
     set(INPUT_TEST_SOURCES ${SOURCES})
     list(REMOVE_ITEM INPUT_TEST_SOURCES src/main_d2d.cpp)
-    add_executable(input_tests tests/input_tests.cpp tests/deleted_tab_tests.cpp tests/file_change_tests.cpp tests/pinned_tab_tests.cpp tests/reopen_closed_tab_tests.cpp tests/scholar_app_tests.cpp tests/paper_export_tests.cpp tests/citation_completion_tests.cpp tests/table_input_tests.cpp tests/docked_preview_tests.cpp tests/table_layout_tests.cpp tests/highlight_layout_tests.cpp tests/window_drag_tests.cpp tests/tab_drop_tests.cpp tests/tab_hover_card_tests.cpp tests/search_panel_tests.cpp tests/superscript_tests.cpp tests/sidepanel_tests.cpp tests/image_tests.cpp tests/search_input_tests.cpp tests/wrapped_cursor_tests.cpp tests/file_fragment_tests.cpp tests/editor_context_tests.cpp tests/editor_features_tests.cpp tests/ui_font_tests.cpp tests/monitor_text_tests.cpp tests/settings_layout_tests.cpp tests/ui_surfaces_tests.cpp tests/find_bar_tests.cpp tests/clipboard_keys_tests.cpp tests/open_mode_tests.cpp tests/reopen_tabs_tests.cpp tests/code_wrap_tests.cpp tests/html_table_tests.cpp tests/print_export_tests.cpp tests/scroll_sync_tests.cpp tests/notification_setting_tests.cpp tests/goto_line_tests.cpp tests/word_delete_tests.cpp tests/autoscroll_tests.cpp tests/tab_find_keys_tests.cpp tests/reading_position_tests.cpp tests/split_scrollbar_tests.cpp tests/touch_tests.cpp tests/editor_drag_tests.cpp tests/byte_order_mark_tests.cpp tests/sheet_tests.cpp tests/live_tests.cpp tests/source_highlight_tests.cpp tests/math_markdown_tests.cpp tests/folding_tests.cpp tests/case_fold_tests.cpp tests/live_parts_tests.cpp tests/preview_unsaved_tests.cpp tests/review_note_tests.cpp tests/link_open_tests.cpp tests/cold_start_tests.cpp tests/first_frame_tests.cpp tests/export_syntax_tests.cpp tests/char_ref_tests.cpp tests/reading_options_tests.cpp tests/text_layout_rest_tests.cpp ${INPUT_TEST_SOURCES} ${CSL_RC})
+    # The tests that run the whole app share one compiled copy of its
+    # sources. Each of them compiled its own before, fifteen copies in all,
+    # and that was most of a build. An object library links every file into
+    # each test, as listing the files did, and compiles them as those tests
+    # did: tinta's definitions, without whole-program optimization. The
+    # sources do not read a test's own definitions (its fixtures' paths),
+    # which stay with the test's own files.
+    add_library(tinta_test_app OBJECT ${INPUT_TEST_SOURCES})
+    target_include_directories(tinta_test_app PRIVATE include ${md4c_SOURCE_DIR}/src)
+    target_compile_definitions(tinta_test_app PRIVATE $<TARGET_PROPERTY:tinta,COMPILE_DEFINITIONS>)
+    target_link_libraries(tinta_test_app PRIVATE $<TARGET_PROPERTY:tinta,LINK_LIBRARIES>)
+    add_executable(input_tests tests/input_tests.cpp tests/deleted_tab_tests.cpp tests/file_change_tests.cpp tests/pinned_tab_tests.cpp tests/reopen_closed_tab_tests.cpp tests/scholar_app_tests.cpp tests/paper_export_tests.cpp tests/citation_completion_tests.cpp tests/table_input_tests.cpp tests/docked_preview_tests.cpp tests/table_layout_tests.cpp tests/highlight_layout_tests.cpp tests/window_drag_tests.cpp tests/tab_drop_tests.cpp tests/tab_hover_card_tests.cpp tests/search_panel_tests.cpp tests/superscript_tests.cpp tests/sidepanel_tests.cpp tests/image_tests.cpp tests/search_input_tests.cpp tests/wrapped_cursor_tests.cpp tests/file_fragment_tests.cpp tests/editor_context_tests.cpp tests/editor_features_tests.cpp tests/ui_font_tests.cpp tests/monitor_text_tests.cpp tests/settings_layout_tests.cpp tests/ui_surfaces_tests.cpp tests/find_bar_tests.cpp tests/clipboard_keys_tests.cpp tests/open_mode_tests.cpp tests/reopen_tabs_tests.cpp tests/code_wrap_tests.cpp tests/html_table_tests.cpp tests/print_export_tests.cpp tests/scroll_sync_tests.cpp tests/notification_setting_tests.cpp tests/goto_line_tests.cpp tests/word_delete_tests.cpp tests/autoscroll_tests.cpp tests/tab_find_keys_tests.cpp tests/reading_position_tests.cpp tests/split_scrollbar_tests.cpp tests/touch_tests.cpp tests/editor_drag_tests.cpp tests/byte_order_mark_tests.cpp tests/sheet_tests.cpp tests/live_tests.cpp tests/source_highlight_tests.cpp tests/math_markdown_tests.cpp tests/folding_tests.cpp tests/case_fold_tests.cpp tests/live_parts_tests.cpp tests/preview_unsaved_tests.cpp tests/review_note_tests.cpp tests/link_open_tests.cpp tests/cold_start_tests.cpp tests/first_frame_tests.cpp tests/export_syntax_tests.cpp tests/char_ref_tests.cpp tests/reading_options_tests.cpp tests/text_layout_rest_tests.cpp ${CSL_RC})
     add_dependencies(input_tests csl_bundle)
     target_sources(input_tests PRIVATE tests/performance_tests.cpp)
     if(MSVC)
@@ -463,7 +474,7 @@ if(BUILD_TESTING)
         -DTEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/performance-test-$<CONFIG>
         -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_performance_tests.cmake)
     target_include_directories(input_tests PRIVATE include ${md4c_SOURCE_DIR}/src)
-    target_link_libraries(input_tests PRIVATE $<TARGET_PROPERTY:tinta,LINK_LIBRARIES>)
+    target_link_libraries(input_tests PRIVATE tinta_test_app $<TARGET_PROPERTY:tinta,LINK_LIBRARIES>)
     target_compile_definitions(input_tests PRIVATE $<TARGET_PROPERTY:tinta,COMPILE_DEFINITIONS>
         TINTA_DELETED_TAB_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/deleted-tab.md"
         TINTA_FILE_CHANGES_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/file-changes-311.md"
@@ -778,15 +789,15 @@ if(BUILD_TESTING)
         -DTEST_DOC2=${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/byte-order-mark-frontmatter.md
         -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_byte_order_mark_tests.cmake)
 
-    add_executable(file_path_tests tests/file_path_tests.cpp ${INPUT_TEST_SOURCES})
+    add_executable(file_path_tests tests/file_path_tests.cpp)
     target_include_directories(file_path_tests PRIVATE include ${md4c_SOURCE_DIR}/src)
-    target_link_libraries(file_path_tests PRIVATE $<TARGET_PROPERTY:tinta,LINK_LIBRARIES>)
+    target_link_libraries(file_path_tests PRIVATE tinta_test_app $<TARGET_PROPERTY:tinta,LINK_LIBRARIES>)
     target_compile_definitions(file_path_tests PRIVATE $<TARGET_PROPERTY:tinta,COMPILE_DEFINITIONS>)
     add_test(NAME copy_file_path COMMAND file_path_tests)
 
-    add_executable(list_layout_tests tests/list_layout_tests.cpp ${INPUT_TEST_SOURCES})
+    add_executable(list_layout_tests tests/list_layout_tests.cpp)
     target_include_directories(list_layout_tests PRIVATE include ${md4c_SOURCE_DIR}/src)
-    target_link_libraries(list_layout_tests PRIVATE $<TARGET_PROPERTY:tinta,LINK_LIBRARIES>)
+    target_link_libraries(list_layout_tests PRIVATE tinta_test_app $<TARGET_PROPERTY:tinta,LINK_LIBRARIES>)
     target_compile_definitions(list_layout_tests PRIVATE $<TARGET_PROPERTY:tinta,COMPILE_DEFINITIONS>
         TINTA_LIST_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/list-block-order.md")
     add_test(NAME list_block_order COMMAND ${CMAKE_COMMAND}
@@ -794,16 +805,16 @@ if(BUILD_TESTING)
         -DTEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/list-layout-test-$<CONFIG>
         -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_portable_test.cmake)
 
-    add_executable(nesting_tests tests/nesting_tests.cpp ${INPUT_TEST_SOURCES})
+    add_executable(nesting_tests tests/nesting_tests.cpp)
     target_include_directories(nesting_tests PRIVATE include ${md4c_SOURCE_DIR}/src)
-    target_link_libraries(nesting_tests PRIVATE $<TARGET_PROPERTY:tinta,LINK_LIBRARIES>)
+    target_link_libraries(nesting_tests PRIVATE tinta_test_app $<TARGET_PROPERTY:tinta,LINK_LIBRARIES>)
     target_compile_definitions(nesting_tests PRIVATE $<TARGET_PROPERTY:tinta,COMPILE_DEFINITIONS>
         TINTA_DEEP_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/deep-nesting.md")
     add_test(NAME deep_nesting COMMAND nesting_tests)
 
-    add_executable(code_block_layout_tests tests/code_block_layout_tests.cpp ${INPUT_TEST_SOURCES})
+    add_executable(code_block_layout_tests tests/code_block_layout_tests.cpp)
     target_include_directories(code_block_layout_tests PRIVATE include ${md4c_SOURCE_DIR}/src)
-    target_link_libraries(code_block_layout_tests PRIVATE $<TARGET_PROPERTY:tinta,LINK_LIBRARIES>)
+    target_link_libraries(code_block_layout_tests PRIVATE tinta_test_app $<TARGET_PROPERTY:tinta,LINK_LIBRARIES>)
     target_compile_definitions(code_block_layout_tests PRIVATE $<TARGET_PROPERTY:tinta,COMPILE_DEFINITIONS>
         TINTA_CODE_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/code-block-spacing.md"
         TINTA_COPY_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/code-block-copy-269.md"
@@ -814,16 +825,16 @@ if(BUILD_TESTING)
         TINTA_MERMAID_STATES_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/mermaid-state-diagrams.md")
     add_test(NAME code_block_layout COMMAND code_block_layout_tests)
 
-    add_executable(syntax_tests tests/syntax_tests.cpp ${INPUT_TEST_SOURCES})
+    add_executable(syntax_tests tests/syntax_tests.cpp)
     target_include_directories(syntax_tests PRIVATE include ${md4c_SOURCE_DIR}/src)
-    target_link_libraries(syntax_tests PRIVATE $<TARGET_PROPERTY:tinta,LINK_LIBRARIES>)
+    target_link_libraries(syntax_tests PRIVATE tinta_test_app $<TARGET_PROPERTY:tinta,LINK_LIBRARIES>)
     target_compile_definitions(syntax_tests PRIVATE $<TARGET_PROPERTY:tinta,COMPILE_DEFINITIONS>
         TINTA_SYNTAX_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
     add_test(NAME syntax_highlighting COMMAND syntax_tests)
 
-    add_executable(frontmatter_tests tests/frontmatter_tests.cpp ${INPUT_TEST_SOURCES})
+    add_executable(frontmatter_tests tests/frontmatter_tests.cpp)
     target_include_directories(frontmatter_tests PRIVATE include ${md4c_SOURCE_DIR}/src)
-    target_link_libraries(frontmatter_tests PRIVATE $<TARGET_PROPERTY:tinta,LINK_LIBRARIES>)
+    target_link_libraries(frontmatter_tests PRIVATE tinta_test_app $<TARGET_PROPERTY:tinta,LINK_LIBRARIES>)
     target_compile_definitions(frontmatter_tests PRIVATE $<TARGET_PROPERTY:tinta,COMPILE_DEFINITIONS>
         TINTA_FRONTMATTER_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
     add_test(NAME frontmatter COMMAND ${CMAKE_COMMAND}
@@ -831,47 +842,47 @@ if(BUILD_TESTING)
         -DTEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/frontmatter-test-$<CONFIG>
         -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_portable_test.cmake)
 
-    add_executable(footnote_tests tests/footnote_tests.cpp ${INPUT_TEST_SOURCES})
+    add_executable(footnote_tests tests/footnote_tests.cpp)
     target_include_directories(footnote_tests PRIVATE include ${md4c_SOURCE_DIR}/src)
-    target_link_libraries(footnote_tests PRIVATE $<TARGET_PROPERTY:tinta,LINK_LIBRARIES>)
+    target_link_libraries(footnote_tests PRIVATE tinta_test_app $<TARGET_PROPERTY:tinta,LINK_LIBRARIES>)
     target_compile_definitions(footnote_tests PRIVATE $<TARGET_PROPERTY:tinta,COMPILE_DEFINITIONS>
         TINTA_FOOTNOTE_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/footnotes.md")
     add_test(NAME footnotes COMMAND footnote_tests)
 
-    add_executable(script_span_tests tests/script_span_tests.cpp ${INPUT_TEST_SOURCES})
+    add_executable(script_span_tests tests/script_span_tests.cpp)
     target_include_directories(script_span_tests PRIVATE include ${md4c_SOURCE_DIR}/src)
-    target_link_libraries(script_span_tests PRIVATE $<TARGET_PROPERTY:tinta,LINK_LIBRARIES>)
+    target_link_libraries(script_span_tests PRIVATE tinta_test_app $<TARGET_PROPERTY:tinta,LINK_LIBRARIES>)
     target_compile_definitions(script_span_tests PRIVATE $<TARGET_PROPERTY:tinta,COMPILE_DEFINITIONS>
         TINTA_TILDE_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/tilde-ranges-277.md")
     add_test(NAME tilde_ranges COMMAND script_span_tests)
 
-    add_executable(html_span_tests tests/html_span_tests.cpp ${INPUT_TEST_SOURCES})
+    add_executable(html_span_tests tests/html_span_tests.cpp)
     target_include_directories(html_span_tests PRIVATE include ${md4c_SOURCE_DIR}/src)
-    target_link_libraries(html_span_tests PRIVATE $<TARGET_PROPERTY:tinta,LINK_LIBRARIES>)
+    target_link_libraries(html_span_tests PRIVATE tinta_test_app $<TARGET_PROPERTY:tinta,LINK_LIBRARIES>)
     target_compile_definitions(html_span_tests PRIVATE $<TARGET_PROPERTY:tinta,COMPILE_DEFINITIONS>
         TINTA_HTML_SPAN_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/html-inline-tags-263.md"
         TINTA_MARKED_EMPHASIS_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/struck-and-marked-emphasis.md")
     add_test(NAME html_spans COMMAND html_span_tests)
 
-    add_executable(rich_copy_tests tests/rich_copy_tests.cpp ${INPUT_TEST_SOURCES})
+    add_executable(rich_copy_tests tests/rich_copy_tests.cpp)
     target_include_directories(rich_copy_tests PRIVATE include ${md4c_SOURCE_DIR}/src)
-    target_link_libraries(rich_copy_tests PRIVATE $<TARGET_PROPERTY:tinta,LINK_LIBRARIES>)
+    target_link_libraries(rich_copy_tests PRIVATE tinta_test_app $<TARGET_PROPERTY:tinta,LINK_LIBRARIES>)
     target_compile_definitions(rich_copy_tests PRIVATE $<TARGET_PROPERTY:tinta,COMPILE_DEFINITIONS>
         TINTA_RICH_COPY_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/rich-copy-bold.md")
     add_test(NAME rich_copy COMMAND rich_copy_tests)
 
-    add_executable(blockquote_layout_tests tests/blockquote_layout_tests.cpp ${INPUT_TEST_SOURCES})
+    add_executable(blockquote_layout_tests tests/blockquote_layout_tests.cpp)
     target_include_directories(blockquote_layout_tests PRIVATE include ${md4c_SOURCE_DIR}/src)
-    target_link_libraries(blockquote_layout_tests PRIVATE $<TARGET_PROPERTY:tinta,LINK_LIBRARIES>)
+    target_link_libraries(blockquote_layout_tests PRIVATE tinta_test_app $<TARGET_PROPERTY:tinta,LINK_LIBRARIES>)
     target_compile_definitions(blockquote_layout_tests PRIVATE $<TARGET_PROPERTY:tinta,COMPILE_DEFINITIONS>
         TINTA_QUOTE_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/blockquote-spacing.md"
         TINTA_HTML_QUOTE_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/html-blockquote-text.md")
     add_test(NAME blockquote_layout COMMAND blockquote_layout_tests)
 
     add_executable(theme_tests tests/theme_tests.cpp tests/theme_colour_tests.cpp tests/theme_css_tests.cpp
-        tests/page_style_tests.cpp tests/theme_chrome_tests.cpp tests/font_names_tests.cpp ${INPUT_TEST_SOURCES})
+        tests/page_style_tests.cpp tests/theme_chrome_tests.cpp tests/font_names_tests.cpp)
     target_include_directories(theme_tests PRIVATE include ${md4c_SOURCE_DIR}/src)
-    target_link_libraries(theme_tests PRIVATE $<TARGET_PROPERTY:tinta,LINK_LIBRARIES>)
+    target_link_libraries(theme_tests PRIVATE tinta_test_app $<TARGET_PROPERTY:tinta,LINK_LIBRARIES>)
     target_compile_definitions(theme_tests PRIVATE $<TARGET_PROPERTY:tinta,COMPILE_DEFINITIONS>
         TINTA_THEME_CSS_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/theme-css"
         TINTA_THEME_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/inline-code-color.md"
@@ -1006,9 +1017,9 @@ if(BUILD_TESTING)
     set_tests_properties(plantuml_parser_selfcheck PROPERTIES WILL_FAIL TRUE)
 
     # PlantUML inside the app: layout, print preview, Word export, settings
-    add_executable(plantuml_app_tests tests/plantuml_app_tests.cpp ${INPUT_TEST_SOURCES})
+    add_executable(plantuml_app_tests tests/plantuml_app_tests.cpp)
     target_include_directories(plantuml_app_tests PRIVATE include ${md4c_SOURCE_DIR}/src)
-    target_link_libraries(plantuml_app_tests PRIVATE $<TARGET_PROPERTY:tinta,LINK_LIBRARIES>)
+    target_link_libraries(plantuml_app_tests PRIVATE tinta_test_app $<TARGET_PROPERTY:tinta,LINK_LIBRARIES>)
     target_compile_definitions(plantuml_app_tests PRIVATE $<TARGET_PROPERTY:tinta,COMPILE_DEFINITIONS>
         TINTA_FAKE_PLANTUML="$<TARGET_FILE:fake_plantuml>"
         TINTA_TRANSPARENT_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/plantuml-transparent")
@@ -1096,9 +1107,9 @@ if(BUILD_TESTING)
         TINTA_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME i18n COMMAND i18n_tests)
 
-    add_executable(russian_ui_tests tests/russian_ui_tests.cpp ${INPUT_TEST_SOURCES})
+    add_executable(russian_ui_tests tests/russian_ui_tests.cpp)
     target_include_directories(russian_ui_tests PRIVATE include ${md4c_SOURCE_DIR}/src)
-    target_link_libraries(russian_ui_tests PRIVATE $<TARGET_PROPERTY:tinta,LINK_LIBRARIES>)
+    target_link_libraries(russian_ui_tests PRIVATE tinta_test_app $<TARGET_PROPERTY:tinta,LINK_LIBRARIES>)
     target_compile_definitions(russian_ui_tests PRIVATE $<TARGET_PROPERTY:tinta,COMPILE_DEFINITIONS>
         TINTA_RUSSIAN_UI_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/russian-interface.md")
     add_test(NAME russian_interface COMMAND ${CMAKE_COMMAND}
