@@ -21,6 +21,8 @@ so the effects of the two sets of changes can be distinguished.
   the Markdown at 1050 and 430 pixels. The number refers to the first
   available source anchor of a top-level block. Wrapped rows and cells
   do not each acquire a line number. No markers are retained when disabled.
+  List items and lines of code have their own numbers since
+  [the follow-up](scrollbar-lines-mermaid-dates-validation.md).
 - #376. Select documents, switch from Tabs to Files and back, scroll in a
   short window, check the resize edge and the active title's close target,
   and preview another file while both preferences are enabled. Verify the
@@ -247,5 +249,6 @@ Only the temporary test workflow differed. Its branch was removed.
 The local issue edits were outside this Windows CI run.
 
 Limitations include real touch hardware, network folders, a full Windows
-cold boot and timing with other devices or graphics drivers. #375 still
-needs the reporter's Mermaid input to identify the specific problem.
+cold boot and timing with other devices or graphics drivers. The reporter's
+Mermaid chart for #375 arrived later. See
+[its record](scrollbar-lines-mermaid-dates-validation.md).

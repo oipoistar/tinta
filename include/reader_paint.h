@@ -2,6 +2,8 @@
 
 #include "app.h"
 
+#include <algorithm>
+
 // Both first-frame GDI and interactive Direct2D use the same positions,
 // labels and clipping for the optional reader margin and tab sidebar.
 struct ReaderPainter {
@@ -12,6 +14,14 @@ struct ReaderPainter {
 protected:
     ~ReaderPainter() = default;
 };
+
+// Where a source line's number sits beside its row: centred on it, and near
+// the top of a tall one
+constexpr float kReaderLineHeight = 16.0f;
+inline float readerLineTop(const App& app, float top, float bottom) {
+    const float height = std::min(bottom - top, dpi(app, 36.0f) * app.zoomFactor);
+    return top + std::max(0.0f, (height - dpi(app, kReaderLineHeight)) * 0.5f);
+}
 
 IDWriteTextLayout* panelLabelLayout(App& app, const wchar_t* text, const D2D1_RECT_F& rect);
 void paintReaderLines(App& app, ReaderPainter& painter);

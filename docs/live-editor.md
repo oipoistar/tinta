@@ -84,6 +84,7 @@ same way on a sheet and in its own tab.
   `@eq:` and `@sec:` its own figures, tables, equations and sections, as
   Source does ([details](citations.md#citing-as-you-type)). Typing narrows
   the list and Enter writes the key.
+- **F5** writes the date and time ([formats](../MANUAL.md#date-and-time)).
 - **Ctrl+Z / Ctrl+Y** are Source's undo and redo, which take typing back a
   word at a time.
 

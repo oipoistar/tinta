@@ -10,6 +10,7 @@
 #include "d2d_init.h"
 #include "editor.h"
 #include "i18n.h"
+#include "timestamp.h"
 #include "utils.h"
 
 #include <algorithm>
@@ -1986,6 +1987,12 @@ Result key(App& app, HWND hwnd, LiveText& e, WPARAM vk, bool ctrl, bool shift, c
         if (!shift) e.anchor = e.caret;
     };
     bool md = e.multiline;
+    // The date and time (#378), in place of a selection
+    if (!ctrl && !shift && timestampKey(app.keymap, (unsigned)vk)) {
+        replace(e, timestampNow(app));
+        updatePopup(app, e, host);
+        return Result::Handled;
+    }
     switch (vk) {
         case VK_ESCAPE:
             return Result::Cancel;

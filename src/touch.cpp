@@ -498,7 +498,7 @@ TouchTarget touchTargetAt(const App& app, POINT pt, PanelList& list) {
         return inside(app.themeChooserViewport, x, y) ? TouchTarget::Themes : TouchTarget::None;
     if (app.showSettings) {
         // Sliders, property reorder grips and open popups keep native drags.
-        if (app.settingsLangOpen || app.settingsKeysOpen || app.frontmatterMenu >= 0)
+        if (app.settingsLangOpen || app.settingsKeysOpen || app.settingsStampOpen || app.frontmatterMenu >= 0)
             return TouchTarget::None;
         for (const auto& [r, id] : app.settingsHits) {
             if (inside(r, x, y) && (id == SET_SLIDER_READING || id == SET_SLIDER_ZEN ||

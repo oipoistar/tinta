@@ -3,6 +3,7 @@
 #include "tableedit.h"
 #include "editor.h"
 #include "input.h"
+#include "timestamp.h"
 #include "utils.h"
 
 #include <algorithm>
@@ -567,6 +568,11 @@ bool tableEditKeyDown(App& app, HWND hwnd, WPARAM key) {
         return true;
     }
 navigation:
+    if (!ctrl && !shift && timestampKey(app.keymap,(unsigned)key)) { // the date and time (#378)
+        insertCell(app,timestampNow(app));
+        cellChanged(app);
+        return true;
+    }
     switch (key) {
         case VK_ESCAPE:
             tableEditCancel(app);

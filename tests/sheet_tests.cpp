@@ -515,6 +515,16 @@ void commands(App& app, SheetDoc& doc, const fs::path& dir, const fs::path& out)
         after = 0;
         for (const Edge& e : doc.model.edges) after += e.toArrow;
         check(doc.model.edges.size() == edges + 2 && after == heads + 2, "a link written twice is one arrow, and the arrow before it keeps its head");
+        // A link that points both ways has a head at each end (#375)
+        edges = doc.model.edges.size();
+        copyToClipboard(app.hwnd, L"flowchart TD\n  T <--> U\n  U --- V\n  V --> W\n");
+        keystroke(app, 'V', {true, false, false});
+        const auto pasted = [&](size_t i, bool from, bool to) {
+            const Edge& e = doc.model.edges[edges + i];
+            return e.fromArrow == from && e.toArrow == to;
+        };
+        check(doc.model.edges.size() == edges + 3 && pasted(0, true, true) && pasted(1, false, false) && pasted(2, false, true),
+              "pasted links point both ways, no way and one way, as written");
     }
 
     // Tidy leaves no card on another

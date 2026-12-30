@@ -617,7 +617,7 @@ void testAsymmetricShape() {
         check(asymmetricIds(diagram) == item.asymmetric,
               (name + " has asymmetric nodes '" + item.asymmetric + "', not '" +
                asymmetricIds(diagram) + "'").c_str());
-        check(diagram.edges.size() == 1 && diagram.edges[0].directed &&
+        check(diagram.edges.size() == 1 && diagram.edges[0].endMark == mermaid::EdgeMark::Arrow &&
                   diagram.edges[0].label == item.edgeLabel,
               (name + " has one directed edge labelled '" + item.edgeLabel + "'").c_str());
     }
@@ -650,8 +650,7 @@ void testAsymmetricShape() {
 }
 
 // A longer link is the same edge as its short form; Mermaid's extra length
-// only stretches it over more ranks. Links Tinta does not draw (circle and
-// cross ends, both-way and invisible links) show the source.
+// only stretches it over more ranks.
 void testLongLinks() {
     struct Case {
         const char* line;
@@ -705,7 +704,8 @@ void testLongLinks() {
         check(diagram.nodes.size() == 2 && findNode(diagram, "A") && findNode(diagram, "B"),
               (name + " has nodes A and B, and no others").c_str());
         const auto* edge = findEdge(diagram, "A", "B");
-        check(diagram.edges.size() == 1 && edge && edge->directed == item.directed &&
+        check(diagram.edges.size() == 1 && edge && edge->startMark == mermaid::EdgeMark::None &&
+                  edge->endMark == (item.directed ? mermaid::EdgeMark::Arrow : mermaid::EdgeMark::None) &&
                   edge->dashed == item.dashed && edge->strokeScale == item.strokeScale &&
                   edge->label == item.label,
               (name + " is the edge its short form draws").c_str());
@@ -721,16 +721,194 @@ void testLongLinks() {
         "    B ---->|No| E[End]\n");
     const auto* no = docs.success ? findEdge(docs.diagram, "B", "E") : nullptr;
     check(docs.success && docs.diagram.nodes.size() == 5 && docs.diagram.edges.size() == 5 &&
-              no && no->directed && no->label == "No",
+              no && no->endMark == mermaid::EdgeMark::Arrow && no->label == "No",
           "Mermaid's 'B ---->|No| E[End]' is an edge labelled No");
+}
 
-    for (const char* line : {"A->B", "A -> B", "A --o B", "A --x B", "Ao--oB", "A o--o B",
-                             "A x--x B", "A<-->B", "A <--> B", "A ~~~ B", "A~~~B", "A---oB",
-                             "A ==x B", "A -.-o B", "A --o B --> C"}) {
+// The marks an edge can end in (#375): <-->, o--o and x--x have one at each
+// end, --o and --x at the second node only. As in Mermaid, a mark at the
+// start is drawn where the line ends in the same one, and passed over where
+// it does not. These used to show the diagram's source.
+void testLinkMarks() {
+    using Mark = mermaid::EdgeMark;
+    struct Case {
+        const char* line;
+        Mark start;
+        Mark end;
+        bool dashed = false;
+        float strokeScale = 1.0f;
+        const char* label = "";
+        const char* from = "A";
+    };
+    const Case cases[] = {
+        {"A <--> B", Mark::Arrow, Mark::Arrow},
+        {"A<-->B", Mark::Arrow, Mark::Arrow},
+        {"A <----> B", Mark::Arrow, Mark::Arrow},
+        {"A <==> B", Mark::Arrow, Mark::Arrow, false, 2.0f},
+        {"A<====>B", Mark::Arrow, Mark::Arrow, false, 2.0f},
+        {"A <-.-> B", Mark::Arrow, Mark::Arrow, true},
+        {"A <-...-> B", Mark::Arrow, Mark::Arrow, true},
+        {"A --o B", Mark::None, Mark::Circle},
+        {"A---oB", Mark::None, Mark::Circle},
+        {"A ==o B", Mark::None, Mark::Circle, false, 2.0f},
+        {"A -.-o B", Mark::None, Mark::Circle, true},
+        {"A --x B", Mark::None, Mark::Cross},
+        {"A ==x B", Mark::None, Mark::Cross, false, 2.0f},
+        {"A -.-x B", Mark::None, Mark::Cross, true},
+        {"A o--o B", Mark::Circle, Mark::Circle},
+        {"A o==o B", Mark::Circle, Mark::Circle, false, 2.0f},
+        {"A o-.-o B", Mark::Circle, Mark::Circle, true},
+        {"A x--x B", Mark::Cross, Mark::Cross},
+        {"A x-.-x B", Mark::Cross, Mark::Cross, true},
+        {"A[Text]x--xB", Mark::Cross, Mark::Cross},
+        // A start mark with no twin at the end
+        {"A <--- B", Mark::None, Mark::None},
+        {"A x--> B", Mark::None, Mark::Arrow},
+        {"A o--x B", Mark::None, Mark::Cross},
+        // With text
+        {"A <-->|text| B", Mark::Arrow, Mark::Arrow, false, 1.0f, "text"},
+        {"A <==>|text| B", Mark::Arrow, Mark::Arrow, false, 2.0f, "text"},
+        {"A <-- text --> B", Mark::Arrow, Mark::Arrow, false, 1.0f, "text"},
+        {"A <== text ==> B", Mark::Arrow, Mark::Arrow, false, 2.0f, "text"},
+        {"A <-. text .-> B", Mark::Arrow, Mark::Arrow, true, 1.0f, "text"},
+        {"A -- text <--> B", Mark::Arrow, Mark::Arrow, false, 1.0f, "text"},
+        {"A <-- \"x --> y\" --> B", Mark::Arrow, Mark::Arrow, false, 1.0f, "x --> y"},
+        {"A x-- text --x B", Mark::Cross, Mark::Cross, false, 1.0f, "text"},
+        {"A -- text --o B", Mark::None, Mark::Circle, false, 1.0f, "text"},
+        {"A -. text .-x B", Mark::None, Mark::Cross, true, 1.0f, "text"},
+        {"A -. text -.-> B", Mark::None, Mark::Arrow, true, 1.0f, "text"},
+        // The letter that ends a word, or a name, is no mark
+        {"A -- box --> B", Mark::None, Mark::Arrow, false, 1.0f, "box"},
+        {"A -- box--> B", Mark::None, Mark::Arrow, false, 1.0f, "box"},
+        {"Ao--oB", Mark::None, Mark::Circle, false, 1.0f, "", "Ao"},
+        {"box-->B", Mark::None, Mark::Arrow, false, 1.0f, "", "box"},
+        {"x-->B", Mark::None, Mark::Arrow, false, 1.0f, "", "x"},
+        // Named edges
+        {"A e1@<--> B", Mark::Arrow, Mark::Arrow},
+        {"A e1@<-- text --> B", Mark::Arrow, Mark::Arrow, false, 1.0f, "text"},
+        {"A e1@x--x B", Mark::Cross, Mark::Cross},
+    };
+    for (const auto& item : cases) {
+        const std::string name = std::string("'") + item.line + "'";
+        auto parsed = mermaid::parse(std::string("flowchart TD\n") + item.line + "\n");
+        if (!parsed.success) std::cerr << "  " << parsed.error << '\n';
+        check(parsed.success, (name + " parses").c_str());
+        if (!parsed.success) continue;
+        const auto& diagram = parsed.diagram;
+        const auto* edge = findEdge(diagram, item.from, "B");
+        check(diagram.nodes.size() == 2 && diagram.edges.size() == 1 && edge,
+              (name + " joins " + item.from + " and B").c_str());
+        if (!edge) continue;
+        check(edge->startMark == item.start && edge->endMark == item.end,
+              (name + " has its marks").c_str());
+        check(edge->dashed == item.dashed && edge->strokeScale == item.strokeScale &&
+                  edge->label == item.label && !edge->hidden,
+              (name + " has its line and text '" + edge->label + "'").c_str());
+    }
+
+    auto chain = mermaid::parse("flowchart LR\nA --o B <--> C --> x-->D\n");
+    check(chain.success && chain.diagram.nodes.size() == 5 && chain.diagram.edges.size() == 4,
+          "links of different kinds chain, and a node may be called x");
+
+    // Not Mermaid: these show their source
+    for (const char* line : {"A->B", "A -> B", "A <- B", "A <-> B", "A <-- B", "A --o", "A <-- text --- B",
+                             "A x-- text --> B", "A <-- text <--> B", "A == text --> B", "A --x--> B"}) {
         auto parsed = mermaid::parse(std::string("flowchart LR\n") + line + "\n");
-        check(!parsed.success && parsed.error.find("edge") != std::string::npos,
+        check(!parsed.success && !parsed.error.empty(),
               (std::string("'") + line + "' shows its source").c_str());
     }
+}
+
+// The edges of a chart in order, as "A>B A>C"
+std::string edgeList(const mermaid::Diagram& diagram) {
+    std::string text;
+    for (const auto& edge : diagram.edges) {
+        if (!text.empty()) text += ' ';
+        text += diagram.nodes[edge.from].id + '>' + diagram.nodes[edge.to].id;
+    }
+    return text;
+}
+
+// "A & B --> C & D" is an edge for every pair, those from A first, as
+// Mermaid makes them (#375)
+void testLinkGroups() {
+    struct Case {
+        const char* line;
+        const char* edges;
+        size_t nodes;
+    };
+    const Case cases[] = {
+        {"A & B --> C & D", "A>C A>D B>C B>D", 4},
+        {"A & B --> C --> D & E", "A>C B>C C>D C>E", 5},
+        {"A[One & two] & B(Three) -->|a & b| C{Four}", "A>C B>C", 3},
+        {"A   &   B:::hot <--> C", "A>C B>C", 3},
+        {"A & B & C", "", 3},
+        // Without the blanks & is a letter of the name
+        {"A&B --> C", "A&B>C", 2},
+    };
+    for (const auto& item : cases) {
+        const std::string name = std::string("'") + item.line + "'";
+        auto parsed = mermaid::parse(std::string("flowchart TD\n") + item.line + "\n");
+        if (!parsed.success) std::cerr << "  " << parsed.error << '\n';
+        check(parsed.success, (name + " parses").c_str());
+        if (!parsed.success) continue;
+        check(parsed.diagram.nodes.size() == item.nodes && edgeList(parsed.diagram) == item.edges,
+              (name + " joins " + item.edges + " (got: " + edgeList(parsed.diagram) + ")").c_str());
+    }
+    auto labelled = mermaid::parse("flowchart TD\nA & B <-- text --> C & D\n");
+    check(labelled.success && labelled.diagram.edges.size() == 4 &&
+              std::all_of(labelled.diagram.edges.begin(), labelled.diagram.edges.end(),
+                          [](const mermaid::Edge& edge) {
+                              return edge.label == "text" && edge.startMark == mermaid::EdgeMark::Arrow &&
+                                     edge.endMark == mermaid::EdgeMark::Arrow;
+                          }),
+          "every edge of a group has its text and marks");
+
+    // One short line can ask for more edges than a chart can show
+    auto group = [](const char* prefix, int count) {
+        std::string text;
+        for (int i = 0; i < count; i++) text += (i ? " & " : "") + std::string(prefix) + std::to_string(i);
+        return text;
+    };
+    auto many = mermaid::parse("flowchart TD\n" + group("a", 40) + " --> " + group("b", 40) + "\n");
+    check(many.success && many.diagram.edges.size() == 1600, "40 by 40 nodes are joined");
+    auto more = mermaid::parse("flowchart TD\n" + group("a", 400) + " --> " + group("b", 400) + "\n");
+    check(!more.success && more.errorLine == 2 && more.error == "Too many edges",
+          "400 by 400 show their source");
+    for (const char* line : {"A & --> B", "A --> B &", "& A --> B"}) {
+        auto parsed = mermaid::parse(std::string("flowchart TD\n") + line + "\n");
+        check(!parsed.success, (std::string("'") + line + "' shows its source").c_str());
+    }
+}
+
+// What an edge ends in, one unit of size back from the node it touches
+void testMarkShapes() {
+    using Mark = mermaid::EdgeMark;
+    auto near = [](const mermaid::Point& p, float x, float y) {
+        return std::abs(p.x - x) < 0.01f && std::abs(p.y - y) < 0.01f;
+    };
+    const mermaid::Point end{100.0f, 50.0f}, left{0.0f, 50.0f}, above{100.0f, 0.0f};
+    auto arrow = mermaid::markShape(Mark::Arrow, end, left, 8.0f);
+    check(arrow.strokes == 2 && arrow.radius == 0.0f && near(arrow.tip[0], 100, 50) && near(arrow.tip[1], 100, 50) &&
+              near(arrow.wing[0], 92, 46) && near(arrow.wing[1], 92, 54),
+          "an arrow has two wings behind its tip");
+    auto down = mermaid::markShape(Mark::Arrow, end, above, 8.0f);
+    check(down.strokes == 2 && near(down.tip[0], 100, 50) && std::abs(down.wing[0].y - 42.0f) < 0.01f &&
+              std::abs(down.wing[1].y - 42.0f) < 0.01f && std::abs(down.wing[0].x + down.wing[1].x - 200.0f) < 0.01f,
+          "an arrow turns with its line");
+    auto circle = mermaid::markShape(Mark::Circle, end, left, 8.0f);
+    check(circle.strokes == 0 && circle.radius == 4.0f && near(circle.centre, 96, 50),
+          "a circle touches the node from its line's side");
+    auto cross = mermaid::markShape(Mark::Cross, end, left, 8.0f);
+    check(cross.strokes == 2 && cross.radius == 0.0f && near(cross.tip[0], 98, 54) && near(cross.wing[0], 90, 46) &&
+              near(cross.tip[1], 98, 46) && near(cross.wing[1], 90, 54),
+          "a cross is two strokes that meet on the line, clear of the node");
+    for (Mark mark : {Mark::Arrow, Mark::Circle, Mark::Cross}) {
+        auto none = mermaid::markShape(mark, end, end, 8.0f);
+        check(none.strokes == 0 && none.radius == 0.0f, "a line without a length has no mark");
+    }
+    auto open = mermaid::markShape(Mark::None, end, left, 8.0f);
+    check(open.strokes == 0 && open.radius == 0.0f, "an open end has no mark");
 }
 
 // The asymmetric shape fixture: every fence parses, with its asymmetric nodes
@@ -1713,8 +1891,9 @@ DrawnFlowchart drawFlowchart(const std::string& source) {
     const auto& diagram = drawn.parsed.diagram;
     std::vector<mermaid::Size> sizes;
     for (const auto& node : diagram.nodes) {
-        sizes.push_back({std::max(120.0f, 36.0f + 9.0f * static_cast<float>(node.label.size())),
-                         node.shape == mermaid::NodeShape::Diamond ? 82.0f : 52.0f});
+        const float width = std::max(120.0f, 36.0f + 9.0f * static_cast<float>(node.label.size()));
+        sizes.push_back({width, (node.shape == mermaid::NodeShape::Diamond ? 82.0f : 52.0f) +
+                                    2.0f * mermaid::rimRadius(node.shape, width, 1.0f)});
     }
     drawn.options = mermaid::drawingOptions(1.0f);
     for (const auto& edge : diagram.edges) {
@@ -2376,6 +2555,250 @@ void testNestedLinks() {
           "incoming links leave two distinct arrowheads at the service");
 }
 
+// The part of a label that lies on a node as it is drawn, in square pixels
+int coveredByNode(const mermaidcheck::Box& label, mermaid::NodeShape shape, const mermaidcheck::Box& node) {
+    if (!mermaidcheck::overlap(label, node, 0.0f)) return 0;
+    const float middleX = (node.left + node.right) * 0.5f, middleY = (node.top + node.bottom) * 0.5f;
+    const float halfWidth = (node.right - node.left) * 0.5f, halfHeight = (node.bottom - node.top) * 0.5f;
+    int covered = 0;
+    for (float y = label.top + 0.5f; y < label.bottom; y += 1.0f) {
+        for (float x = label.left + 0.5f; x < label.right; x += 1.0f) {
+            const float dx = std::abs(x - middleX) / halfWidth, dy = std::abs(y - middleY) / halfHeight;
+            if (dx >= 1.0f || dy >= 1.0f) continue;
+            if (shape == mermaid::NodeShape::Diamond && dx + dy >= 1.0f) continue;
+            if (shape == mermaid::NodeShape::Circle && dx * dx + dy * dy >= 1.0f) continue;
+            if (shape == mermaid::NodeShape::Asymmetric && x - node.left <= halfHeight * (1.0f - dy)) continue;
+            covered++;
+        }
+    }
+    return covered;
+}
+
+// The labels of a drawn flowchart: apart from each other, clear of the nodes
+// and the titles of the groups, and each on the line it belongs to
+void checkLabels(const DrawnFlowchart& drawn, const std::string& name) {
+    const auto& diagram = drawn.parsed.diagram;
+    const auto& placed = drawn.placed;
+    for (size_t e = 0; e < placed.edges.size(); e++) {
+        const auto& route = placed.edges[e];
+        check(route.hasLabel == !diagram.edges[e].label.empty(), (name + ": an edge with text has a label").c_str());
+        if (!route.hasLabel) continue;
+        const auto label = boxOf(route.label);
+        const std::string which = name + ": '" + diagram.edges[e].label + "' " + mermaidcheck::describe(label);
+        for (size_t other = 0; other < e; other++) {
+            check(!placed.edges[other].hasLabel || !mermaidcheck::overlap(label, boxOf(placed.edges[other].label)),
+                  (which + " keeps off '" + diagram.edges[other].label + "'").c_str());
+        }
+        for (size_t node = 0; node < placed.nodes.size(); node++) {
+            check(coveredByNode(label, diagram.nodes[node].shape, boxOf(placed.nodes[node])) == 0,
+                  (which + " keeps off node " + diagram.nodes[node].id).c_str());
+        }
+        for (size_t s = 0; s < placed.groups.size(); s++) {
+            if (mermaid::isEmpty(placed.groups[s])) continue;
+            const float centre = (placed.groups[s].left + placed.groups[s].right) * 0.5f;
+            const float half = drawn.options.groupTitles[s] * 0.5f - 8.0f;
+            const mermaidcheck::Box title{centre - half, placed.groups[s].top, centre + half,
+                                          placed.groups[s].top + drawn.options.groupTitle};
+            check(!mermaidcheck::overlap(label, title),
+                  (which + " keeps off the title of " + diagram.subgraphs[s].id).c_str());
+        }
+        bool onLine = false;
+        for (size_t i = 1; i < route.points.size(); i++) {
+            onLine = onLine || mermaidcheck::pierces({{route.points[i - 1].x, route.points[i - 1].y},
+                                                      {route.points[i].x, route.points[i].y}}, label);
+        }
+        check(onLine, (which + " sits on its own line").c_str());
+    }
+}
+
+// Where two labels met, one moved down a step at a time until it was clear,
+// away from its own line (#375). It slides along the line now.
+void testLabelsOnTheirLines() {
+    const auto path = std::filesystem::path(TINTA_MERMAID_SUBGRAPH_DIRECTION_FIXTURE).parent_path() /
+                      "mermaid-links-375.md";
+    std::ifstream file(path, std::ios::binary);
+    const std::string markdown((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    const auto fences = quotedMermaidFences(markdown);
+    // Per fence, its nodes, edges and databases
+    struct Fence {
+        size_t nodes, edges, databases;
+    };
+    const Fence expected[] = {{11, 10, 1}, {18, 9, 0}, {5, 6, 2}, {4, 3, 0}, {6, 5, 0}, {5, 4, 4}};
+    check(fences.size() == std::size(expected) + 1, "the links fixture has seven Mermaid fences");
+    if (fences.size() != std::size(expected) + 1) return;
+    for (size_t i = 0; i < std::size(expected); i++) {
+        for (const char* direction : {"TB", "BT", "LR", "RL"}) {
+            const std::string name = "links fixture, chart " + std::to_string(i + 1) + " " + direction;
+            // The first line is "graph TD" or "flowchart LR"
+            const size_t line = fences[i].find('\n'), space = fences[i].find(' ');
+            check(space < line, (name + " starts with its direction").c_str());
+            if (space >= line) continue;
+            const auto drawn = drawFlowchart(fences[i].substr(0, space + 1) + direction + fences[i].substr(line));
+            if (!drawn.parsed.success) {
+                std::cerr << "  " << name << ':' << drawn.parsed.errorLine << ": " << drawn.parsed.error << '\n';
+            }
+            check(drawn.parsed.success, (name + " parses").c_str());
+            if (!drawn.parsed.success) continue;
+            const auto& diagram = drawn.parsed.diagram;
+            const size_t databases = std::count_if(diagram.nodes.begin(), diagram.nodes.end(), [](const auto& node) {
+                return node.shape == mermaid::NodeShape::Cylinder;
+            });
+            check(diagram.nodes.size() == expected[i].nodes && diagram.edges.size() == expected[i].edges &&
+                      databases == expected[i].databases,
+                  (name + " has its nodes, edges and databases").c_str());
+            checkGroupBoxes(drawn, name);
+            checkLabels(drawn, name);
+        }
+    }
+    auto source = mermaid::parse(fences.back());
+    check(!source.success && source.errorLine == 2, "the fixture's last fence shows its source");
+}
+
+// Every flowchart in the fixtures, in all four directions. A label that had
+// to give way went past the end of its line, though it only met the empty
+// corner of a diamond's box or could have moved a little to the side.
+void testLabelsOfAllFixtures() {
+    const auto folder = std::filesystem::path(TINTA_MERMAID_SUBGRAPH_DIRECTION_FIXTURE).parent_path();
+    size_t charts = 0, labels = 0;
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(folder)) {
+        if (entry.path().extension() != ".md") continue;
+        std::ifstream file(entry.path(), std::ios::binary);
+        const std::string markdown((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        size_t number = 0;
+        for (const std::string& fence : quotedMermaidFences(markdown)) {
+            number++;
+            const size_t word = std::min(fence.find("flowchart "), fence.find("graph "));
+            const size_t token = word == std::string::npos ? word : fence.find(' ', word) + 1;
+            if (token == std::string::npos || !(word == 0 || fence[word - 1] == '\n')) continue;
+            const std::string own = fence.substr(token, 2);
+            if (own != "TB" && own != "TD" && own != "BT" && own != "LR" && own != "RL") continue;
+            for (const char* direction : {"TB", "BT", "LR", "RL"}) {
+                const auto drawn = drawFlowchart(fence.substr(0, token) + direction + fence.substr(token + 2));
+                if (!drawn.parsed.success) continue;  // some show their source on purpose
+                charts++;
+                labels += std::count_if(drawn.placed.edges.begin(), drawn.placed.edges.end(),
+                                        [](const auto& edge) { return edge.hasLabel; });
+                checkLabels(drawn, entry.path().filename().string() + ", chart " + std::to_string(number) + " " + direction);
+            }
+        }
+    }
+    check(charts >= 140 && labels >= 280, "the fixtures hold flowcharts with labels");
+}
+
+// The end of a link to a flag lies inside the flag's box, so the middle of
+// the link is nearer to the flag than to the node before it. A label that
+// then meets the flag moves a little to its side, not to the end of its line.
+void testLabelStaysNearTheMiddle() {
+    const auto drawn = drawFlowchart("flowchart LR\nA[Plain] -->|yes, sure| C>Flag]\nA --> D[Other]\n");
+    check(drawn.parsed.success && drawn.placed.edges.size() == 2, "a link that bends to a flag parses");
+    if (!drawn.parsed.success || drawn.placed.edges.size() != 2) return;
+    const auto& route = drawn.placed.edges[0];
+    check(route.points.size() == 4 && route.points[1].y != route.points[2].y, "the link to the flag bends");
+    if (route.points.size() != 4) return;
+    const float middleX = (route.points[1].x + route.points[2].x) * 0.5f;
+    const float middleY = (route.points[1].y + route.points[2].y) * 0.5f;
+    const float half = (route.label.right - route.label.left) * 0.5f;
+    const float flag = drawn.placed.nodes[1].left;
+    check(middleX + half > flag, "on the middle of its line the label would meet the flag");
+    check(std::abs((route.label.left + route.label.right) * 0.5f - middleX) <= 16.0f &&
+              std::abs((route.label.top + route.label.bottom) * 0.5f - middleY) < 0.5f,
+          "the label moves a little to the side of its line");
+    check(route.label.right <= flag - drawn.options.arrow + 0.1f &&
+              route.label.left >= drawn.placed.nodes[0].right,
+          "and leaves an arrowhead's room before the flag");
+}
+
+// More labels than their lines have room for: links that share one line, and
+// links that all turn back beside the same nodes. No label may cover another,
+// each stays on its line or right beside it, and a node's text stays free.
+void testCrowdedLabels() {
+    const char* const charts[] = {
+        "A -->|no| B\nA -->|18482| B\n",
+        "A([Start]) -->|one| B{Check}\nA -->|a second way| B\nA -->|and the third| B\nB -->|back again| A\n",
+        "A -->|a longer label| C\nA -->|Push orders and results| C\nB -->|no| C\nC -->|retry| C\nC -->|again| A\nC -->|and again| B\n",
+        "A((Round)) -->|first of all| D\nB -->|second of all| D\nC>Flag] -->|third of all| D\nA -->|fourth| D\nB -->|fifth| D\nD -->|home| A\n",
+    };
+    for (const char* direction : {"TB", "BT", "LR", "RL"}) {
+        for (size_t i = 0; i < std::size(charts); i++) {
+            const std::string name = "crowded chart " + std::to_string(i + 1) + " " + direction;
+            const auto drawn = drawFlowchart(std::string("flowchart ") + direction + "\n" + charts[i]);
+            check(drawn.parsed.success, (name + " parses").c_str());
+            if (!drawn.parsed.success) continue;
+            const auto& diagram = drawn.parsed.diagram;
+            const auto& edges = drawn.placed.edges;
+            for (size_t e = 0; e < edges.size(); e++) {
+                const auto label = boxOf(edges[e].label);
+                const std::string which = name + ": '" + diagram.edges[e].label + "' " + mermaidcheck::describe(label);
+                for (size_t other = 0; other < e; other++) {
+                    check(!mermaidcheck::overlap(label, boxOf(edges[other].label)),
+                          (which + " keeps off '" + diagram.edges[other].label + "'").c_str());
+                }
+                // Beside its line, a label and a gap away at most
+                auto around = label;
+                around.left -= label.right - label.left + 16.0f;
+                around.right += label.right - label.left + 16.0f;
+                around.top -= label.bottom - label.top + 16.0f;
+                around.bottom += label.bottom - label.top + 16.0f;
+                bool near = false;
+                for (size_t p = 1; p < edges[e].points.size(); p++) {
+                    near = near || mermaidcheck::pierces({{edges[e].points[p - 1].x, edges[e].points[p - 1].y},
+                                                          {edges[e].points[p].x, edges[e].points[p].y}}, around);
+                }
+                check(near, (which + " is on its line or beside it").c_str());
+                for (size_t node = 0; node < diagram.nodes.size(); node++) {
+                    auto text = boxOf(drawn.placed.nodes[node]);
+                    text.left += 18.0f;
+                    text.right -= 18.0f;
+                    text.top = text.bottom = (text.top + text.bottom) * 0.5f;
+                    text.top -= 9.0f;
+                    text.bottom += 9.0f;
+                    check(!mermaidcheck::overlap(label, text),
+                          (which + " leaves the text of " + diagram.nodes[node].id + " free").c_str());
+                }
+            }
+        }
+    }
+}
+
+// A ~~~ B keeps B in the rank after A and draws nothing: no line, and no
+// lane of its own beside the nodes
+void testHiddenLinks() {
+    auto drawn = drawFlowchart("flowchart TD\nA ~~~ B\nB --> C\nA ~~~ C\nA -->|round| C\nA ~~~|said| D\n");
+    check(drawn.parsed.success && drawn.parsed.diagram.edges.size() == 5, "invisible links parse");
+    if (!drawn.parsed.success || drawn.placed.edges.size() != 5) return;
+    const auto& diagram = drawn.parsed.diagram;
+    const auto& edges = drawn.placed.edges;
+    check(diagram.edges[0].hidden && !diagram.edges[1].hidden && diagram.edges[2].hidden &&
+              diagram.edges[0].startMark == mermaid::EdgeMark::None && diagram.edges[0].endMark == mermaid::EdgeMark::None,
+          "~~~ is an edge without marks that is not drawn");
+    check(drawn.layout.ranks[nodeIndex(diagram, "B")] == drawn.layout.ranks[nodeIndex(diagram, "A")] + 1,
+          "an invisible link still places its nodes");
+    check(edges[0].points.empty() && !edges[0].hasLabel && edges[2].points.empty(), "an invisible link has no line");
+    check(edges[4].points.empty() && edges[4].hasLabel, "an invisible link with text shows the text");
+    // The drawn edge from A to C takes the first lane, as if A ~~~ C were not there
+    auto without = drawFlowchart("flowchart TD\nA ~~~ B\nB --> C\nA -->|round| C\nA ~~~|said| D\n");
+    check(edges[3].points.size() == without.placed.edges[2].points.size() && edges[3].points.size() == 4 &&
+              edges[3].points[1].x == without.placed.edges[2].points[1].x,
+          "an invisible link takes no lane");
+}
+
+// A database is a cylinder: its rim is an ellipse, flatter the wider it is
+void testCylinders() {
+    auto parsed = mermaid::parse("flowchart LR\nA[(\"Orders (all)\")] --> B[(Two words)] --> C[Plain]\n");
+    check(parsed.success && parsed.diagram.nodes.size() == 3 &&
+              parsed.diagram.nodes[0].shape == mermaid::NodeShape::Cylinder && parsed.diagram.nodes[0].label == "Orders (all)" &&
+              parsed.diagram.nodes[1].shape == mermaid::NodeShape::Cylinder && parsed.diagram.nodes[1].label == "Two words" &&
+              parsed.diagram.nodes[2].shape == mermaid::NodeShape::Rectangle,
+          "id[(text)] is a database");
+    const float rim = mermaid::rimRadius(mermaid::NodeShape::Cylinder, 120.0f, 1.0f);
+    check(std::abs(rim - 60.0f / 4.9f) < 0.01f, "the rim of a database has Mermaid's height");
+    check(std::abs(mermaid::rimRadius(mermaid::NodeShape::Cylinder, 180.0f, 1.5f) - rim * 1.5f) < 0.01f,
+          "the rim scales with the page");
+    check(mermaid::rimRadius(mermaid::NodeShape::Cylinder, 400.0f, 1.0f) < 25.0f &&
+              mermaid::rimRadius(mermaid::NodeShape::Rectangle, 120.0f, 1.0f) == 0.0f,
+          "a wide database stays flat, and no other shape has a rim");
+}
+
 int main(int argc, char** argv) {
     testStyledFlowchart();
     testGraphAliasesAndChaining();
@@ -2402,12 +2825,21 @@ int main(int argc, char** argv) {
     testC4LabelFixture();
     testAsymmetricShape();
     testLongLinks();
+    testLinkMarks();
+    testLinkGroups();
+    testMarkShapes();
     testAsymmetricFixture();
     testSubgraphDirectionParsing();
     testSubgraphDirectionLayout();
     testNeighbouringGroupBoxes();
     testSubgraphDirectionFixture();
     testNestedLinks();
+    testLabelsOnTheirLines();
+    testLabelsOfAllFixtures();
+    testLabelStaysNearTheMiddle();
+    testCrowdedLabels();
+    testHiddenLinks();
+    testCylinders();
     testFiles(argc, argv);
 
     if (failures != 0) {

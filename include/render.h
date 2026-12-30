@@ -20,6 +20,12 @@ bool layoutDocumentContinue(App& app, int64_t budgetUs);
 // Synchronously finishes any incomplete/dirty layout (search, TOC, End key)
 void ensureLayoutComplete(App& app);
 
+// The arrowheads, circles and crosses a flowchart edge ends in, on screen
+// and on paper: moved by (dx, dy) and in the brush's colour. Says how many
+// drawing calls that took.
+int drawConnectorMarks(ID2D1RenderTarget* target, ID2D1Brush* brush,
+                       const App::LayoutConnector& connector, float dx, float dy);
+
 // #340: a shaped text layout holds some 19 KB that nothing gives back while
 // it lives. Past app.textLayoutBudget shaped layouts, restFarTextLayouts
 // gives the runs far from the window a twin that is not shaped yet, which

@@ -46,10 +46,10 @@ After following a link in reading view, press the mouse **Back** button or
 heading in the same file and for links between files. Use **Forward** or
 `Alt+→` to revisit the destination.
 
-Turn on **Settings → Appearance → Source line numbers** to see where
-each rendered block begins in the Markdown source. Wrapping a paragraph
-keeps its number. Press `Ctrl+G` to jump to a source line. The numbers
-stay out of printouts and exports.
+Turn on **Settings → Appearance → Source line numbers** to see the
+Markdown line where each block, list item and line of code begins. A
+paragraph or a line of code that wraps keeps one number. Press `Ctrl+G`
+to jump to a source line. The numbers stay out of printouts and exports.
 
 ### Folders and tabs
 
@@ -222,6 +222,18 @@ flowchart LR
 ```
 ````
 
+A flowchart's link can point both ways or end in another mark, and `&`
+joins several nodes at once, as in `A & B --> C`.
+
+| Link | Solid | Thick | Dotted |
+| --- | --- | --- | --- |
+| Arrow | `A --> B` | `A ==> B` | `A -.-> B` |
+| Both ways | `A <--> B` | `A <==> B` | `A <-.-> B` |
+| Circle, cross | `A --o B`, `A --x B` | `A ==o B`, `A ==x B` | `A -.-o B`, `A -.-x B` |
+| No mark | `A --- B` | `A === B` | `A -.- B` |
+
+`A ~~~ B` draws no line and only places B after A.
+
 Tinta draws 22 Mermaid diagram families, including sequence and class
 diagrams, flowcharts, Gantt charts and mind maps. If Tinta cannot draw a
 diagram, it shows the source.
@@ -341,6 +353,7 @@ commands in the reader and type text in the editor. See
 | Drag / `Ctrl+drag` | Move / copy selected text. Press `Esc` to cancel |
 | `Ctrl+Alt+↑` / `Ctrl+Alt+↓` or `Alt+click` | Add a caret above, below or at the click |
 | `Ctrl+D` | Select the current word, then add its next occurrence |
+| `F5` | Insert the [date and time](#date-and-time) at each caret, also in a table cell or a sheet's card |
 | `Esc` | Return to one caret, dismiss an open panel or leave the reading preview |
 | `Esc` twice quickly | Return to reading after saving. With unsaved changes, one `Esc` opens the save prompt |
 
@@ -365,10 +378,35 @@ settings to change in your existing file.
 | How single newlines appear in prose | Appearance → Strict line breaks | `strictLineBreaks=0` shows each newline, including in HTML and Word |
 | Whether long code lines wrap | Appearance → Wrap long lines in code blocks | `wrapCode=0` keeps one row per line |
 | Whether sections start folded | Appearance → Fold sections | `foldSections=1` and `foldOnOpen=1` |
+| What `F5` inserts while editing | Editor → Date and time format | `timestampFormat=yyyy-MM-dd HH:mm`, or [one of your own](#date-and-time) |
 
 Use `browserFocusPath=1` to select the path box as soon as the folder
 browser opens. Then `B`, paste and `Enter` take you straight to a folder.
 Set `middleClickScroll=0` to disable wheel-button scrolling.
+
+### Date and time
+
+Press `F5` while editing to insert the date and time, as in Notepad.
+**Settings → Editor → Date and time format** shows five formats as they
+would be written now. For another, set `timestampFormat` under `[Settings]`
+in [settings.ini](#settings-files). This one writes
+`Wednesday, 30 December 2026 at 15:24`.
+
+```ini
+timestampFormat=dddd, d MMMM yyyy 'at' HH:mm
+```
+
+| Letters | What they write |
+| --- | --- |
+| `yyyy`, `yy` | The year, `2026` or `26` |
+| `MMMM`, `MMM`, `MM`, `M` | The month, `March`, `Mar`, `03` or `3` |
+| `dddd`, `ddd`, `dd`, `d` | The day, `Friday`, `Fri`, `06` or `6` |
+| `HH`, `H` or `hh`, `h` | The hour of 24 or of 12. One letter leaves out the leading zero |
+| `mm`, `ss`, `tt` | Minutes, seconds, and AM or PM |
+| `'text'` | Text of your own |
+| `short` or `long` on its own | The short date and time or the long date, as Windows writes them |
+
+Names of days and months follow your region in Windows.
 
 ### Shortcut profiles
 
@@ -383,7 +421,9 @@ and the context menu show the active shortcuts.
 | Help | `F1` | `?` |
 
 The reader also accepts `:` to edit and `?` for help across profiles.
-Shortcuts with `Ctrl` are fixed.
+Shortcuts with `Ctrl` are fixed. The date and time's key works while
+editing, so it is a function key. `F10` opens the menu, and `F1` is
+Help's until you give Help another key.
 
 To set bindings by hand, close Tinta and set `keyProfile=custom` under
 `[Settings]`. Edit the existing `[Keys]` section. This example moves search
@@ -404,6 +444,7 @@ scrolldown=J
 edit=E
 help=F1
 annotate=A
+timestamp=F5
 ```
 
 Use one letter, digit or printable ASCII symbol, or use `Tab`, `Space`

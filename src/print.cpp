@@ -113,12 +113,33 @@ void enterPrintLayout(App& app, SavedView& saved, float zoom = 1.0f) {
     updateTextFormats(app);
 }
 
+// An oversized block is drawn shrunk about its own top (computeShrinkBands),
+// so what it holds lands higher on the paper than it was laid out, and the
+// rest of its height is blank. Only the block that a cut at `y` runs through
+// can have moved anything across that cut.
+struct ShrunkAt {
+    const App::PrintShrinkBand* band = nullptr;
+
+    ShrunkAt(const App& app, float y) {
+        for (const auto& b : app.printShrinkBands) {
+            if (b.top < y && b.bottom >= y) band = &b;
+        }
+    }
+    float drawn(float y) const { return band->top + (y - band->top) * band->scale; }
+    // Where a stretch of the document is drawn, if the block holds it
+    void place(float& top, float& bottom) const {
+        if (!band || top < band->top - 0.5f || bottom > band->bottom + 0.5f) return;
+        top = drawn(top);
+        bottom = drawn(bottom);
+    }
+};
+
 // Blocks wider than the printable area cannot reflow (mermaid diagrams and
 // tables have fixed layouts), so they print shrunk to fit the margins. Each
 // overflowing primitive seeds a vertical band that grows to swallow every
 // primitive it overlaps — the whole diagram or table scales together about
 // its own top-left, leaving whitespace below rather than moving later
-// content (pagination keeps using the unscaled bounds). Above `fromY` lies
+// content (ShrunkAt says where that puts what it holds). Above `fromY` lies
 // a title block spanning both columns, which stays as it is.
 void computeShrinkBands(App& app, float contentW, float fromY = 0.0f) {
     app.printShrinkBands.clear();
@@ -188,6 +209,21 @@ void computeShrinkBands(App& app, float contentW, float fromY = 0.0f) {
         float scale = std::max(0.1f, contentW / b.right);
         app.printShrinkBands.push_back({b.top, b.bottom, scale});
     }
+
+    // A document that ends in a shrunk block ends where that is drawn: the
+    // whitespace below it is no page of its own
+    float laidOut = 0.0f, drawn = 0.0f;
+    for (const auto& it : items) {
+        float bottom = it.bottom;
+        for (const auto& b : app.printShrinkBands) {
+            if (it.top < b.top - eps || it.bottom > b.bottom + eps) continue;
+            bottom = b.top + (it.bottom - b.top) * b.scale;
+            break;
+        }
+        laidOut = std::max(laidOut, it.bottom);
+        drawn = std::max(drawn, bottom);
+    }
+    app.contentHeight -= laidOut - drawn;
 }
 
 // Re-layouts the document at page-content width and finds the oversized
@@ -276,7 +312,9 @@ float breakAfter(const App& app, float pageTop, float pageContentH, bool tallerF
     float proposed = pageTop + pageContentH;
     for (int pass = 0; pass < 4; pass++) {
         float adjusted = proposed;
+        const ShrunkAt shrunk(app, proposed);
         auto consider = [&](float top, float bottom) {
+            shrunk.place(top, bottom);
             if (top < adjusted && bottom > adjusted && (top > pageTop || (tallerFollows && top >= pageTop))) {
                 adjusted = top;
             }
@@ -288,12 +326,20 @@ float breakAfter(const App& app, float pageTop, float pageContentH, bool tallerF
         for (const auto& bmp : app.layoutBitmaps) consider(bmp.destRect.top, bmp.destRect.bottom);
         for (const auto& shape : app.layoutShapes) consider(shape.rect.top, shape.rect.bottom);
         // Shrink bands page-break as a unit: a scaled diagram split
-        // across pages would render discontinuously
-        for (const auto& band : app.printShrinkBands) consider(band.top, band.bottom);
+        // across pages would render discontinuously. A block that would
+        // leave most of the stretch empty is cut between its lines
+        auto keep = [&](float top, float bottom) {
+            float at = top, end = bottom;
+            shrunk.place(at, end);
+            if (at >= pageTop + pageContentH * 0.3f || tallerFollows) consider(top, bottom);
+        };
+        for (const auto& band : app.printShrinkBands) keep(band.top, band.bottom);
         // A box keeps its edges: pages are clipped to their stretch, so a
         // cut in a box's padding would leave a sliver of it alone on a page
         for (const auto& rect : app.layoutRects) {
-            if (!(rect.rect.top < adjusted && rect.rect.bottom > adjusted)) continue;
+            float top = rect.rect.top, bottom = rect.rect.bottom;
+            shrunk.place(top, bottom);
+            if (!(top < adjusted && bottom > adjusted)) continue;
             if (rect.color.a <= 0.0f && !(rect.strokeWidth > 0.0f && rect.stroke.a > 0.0f)) continue;
             const BoxEdges edges = boxEdges(app, rect.rect);
             if (!edges.found) continue;
@@ -305,8 +351,12 @@ float breakAfter(const App& app, float pageTop, float pageContentH, bool tallerF
     }
     // Monster atom (taller than 70% of a page): slice it instead
     if (proposed - pageTop < pageContentH * 0.3f && !tallerFollows) {
-        return pageTop + pageContentH;
+        proposed = pageTop + pageContentH;
     }
+    // In the whitespace below a shrunk block nothing is left of it to draw:
+    // the next page starts with what follows
+    const ShrunkAt shrunk(app, proposed);
+    if (shrunk.band && shrunk.drawn(shrunk.band->bottom) <= proposed + 0.5f) proposed = shrunk.band->bottom;
     return proposed;
 }
 
@@ -317,6 +367,7 @@ std::vector<float> computePageBreaks(const App& app, float pageContentH) {
     float y = 0.0f;
     while (y + pageContentH < docEnd) {
         float next = breakAfter(app, y, pageContentH);
+        if (next > docEnd) break;  // the document ends in the shrunk block it is cut below
         breaks.push_back(next);
         y = next;
     }
@@ -335,8 +386,12 @@ void drawDocumentRange(App& app, ID2D1DeviceContext* dc,
     // What ends exactly at yStart belongs to the stretch before: a page break
     // is cut along the top of a row, and the row above it, whose bottom is
     // that same Y, must not be replayed over the next page as well. A rule
-    // with no height of its own goes with the stretch it starts in.
+    // with no height of its own goes with the stretch it starts in. What a
+    // shrunk block holds goes with the stretch it is drawn in.
+    const ShrunkAt shrunkFirst(app, yStart), shrunkLast(app, yEnd);
     auto inRange = [&](float top, float bottom) {
+        shrunkFirst.place(top, bottom);
+        if (shrunkLast.band != shrunkFirst.band) shrunkLast.place(top, bottom);
         return top < yEnd && (bottom > yStart || (bottom == yStart && top == bottom));
     };
     float dx = offsetX;
@@ -410,27 +465,7 @@ void drawDocumentRange(App& app, ID2D1DeviceContext* dc,
                          brush, connector.stroke,
                          strokeStyle);
         }
-        if (connector.directed) {
-            const auto& tip = connector.points.back();
-            const auto& prev = connector.points[connector.points.size() - 2];
-            float vx = tip.x - prev.x, vy = tip.y - prev.y;
-            float len = std::sqrt(vx * vx + vy * vy);
-            if (len > 0.001f) {
-                vx /= len; vy /= len;
-                float wing = connector.arrowSize * 0.5f;
-                D2D1_POINT_2F left = D2D1::Point2F(
-                    tip.x - vx * connector.arrowSize + vy * wing,
-                    tip.y - vy * connector.arrowSize - vx * wing);
-                D2D1_POINT_2F right = D2D1::Point2F(
-                    tip.x - vx * connector.arrowSize - vy * wing,
-                    tip.y - vy * connector.arrowSize + vx * wing);
-                D2D1_POINT_2F screenTip = D2D1::Point2F(tip.x + dx, tip.y + dy);
-                dc->DrawLine(screenTip, D2D1::Point2F(left.x + dx, left.y + dy),
-                             brush, connector.stroke);
-                dc->DrawLine(screenTip, D2D1::Point2F(right.x + dx, right.y + dy),
-                             brush, connector.stroke);
-            }
-        }
+        drawConnectorMarks(dc, brush, connector, dx, dy);
         resetBand(banded);
     }
 

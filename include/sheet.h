@@ -210,7 +210,7 @@ std::string shiftHeadings(std::string_view markdown, int by);
 
 struct FlowImport {
     struct Card { std::string id, label; float width = 0, height = 0; float x = 0, y = 0; };
-    struct Link { int from = 0, to = 0; std::string label; bool arrow = true; };
+    struct Link { int from = 0, to = 0; std::string label; bool arrow = true, arrowBack = false; };
     struct Group { std::string label; std::vector<int> cards; };
     std::vector<Card> cards;
     std::vector<Link> links;
