@@ -8,6 +8,8 @@
 #include "settings.h"
 #include "utils.h"
 
+#include <winspool.h>
+
 #include "glyph_fonts.h"
 
 #include <algorithm>
@@ -899,6 +901,59 @@ void wordFonts(App& app, const std::filesystem::path& dir) {
     app.theme = saved;
     updateTextFormats(app);
 }
+
+// #384: a print job was called "Tinta - " and the document's whole path.
+// Microsoft Print to PDF makes that the PDF's title, so a PDF passed on told
+// the folder it came from.
+void documentName(App& app) {
+    namespace fs = std::filesystem;
+    const std::string saved = app.currentFile;
+    for (const char* path : {"C:\\Notes\\Private\\Plan.md", "C:/Notes/Private/Plan.md", "\\\\server\\share\\Plan.md", "Plan.md"}) {
+        app.currentFile = path;
+        check(printJobName(app) == L"Plan.md", std::string(path) + " prints under its file's name");
+    }
+    app.currentFile.clear();
+    check(printJobName(app) == L"Untitled", "a note without a file prints as Untitled");
+    app.currentFile = saved;
+
+    HANDLE printer = nullptr;
+    wchar_t pdfPrinter[] = L"Microsoft Print to PDF";
+    if (!OpenPrinterW(pdfPrinter, &printer, nullptr)) {
+        std::cout << "Print and export: PDF title skipped (no Microsoft Print to PDF)\n";
+        return;
+    }
+    ClosePrinter(printer);
+    const std::wstring folder = L"Private folder 384", name = L"\u5B63\u5EA6\u8BA1\u5212 (draft).md";
+    const fs::path dir = fs::current_path() / folder;
+    fs::create_directories(dir);
+    fs::copy_file(fs::path(TINTA_PRINT_EXPORT_FIXTURE).parent_path() / "pdf-title-384.md", dir / name,
+                  fs::copy_options::overwrite_existing);
+    check(openDocumentInViewer(app, (dir / name).wstring()), "the PDF title fixture opens");
+    ensureLayoutComplete(app);
+    check(exportPdfFile(app, (dir / L"plan.pdf").wstring()), "the PDF export succeeds");
+
+    // The title is a string of UTF-16 bytes in brackets, a backslash before
+    // each bracket or backslash among them
+    const std::string pdf = read(dir / L"plan.pdf");
+    std::string plain;
+    for (size_t i = 0; i < pdf.size(); ++i) {
+        if (pdf[i] == '\\' && i + 1 < pdf.size()) ++i;
+        plain += pdf[i];
+    }
+    auto utf16 = [](const std::wstring& text) {
+        std::string bytes;
+        for (wchar_t c : text) (bytes += (char)(c >> 8)) += (char)(c & 0xFF);
+        return bytes;
+    };
+    const std::string title = "(\xFE\xFF" + utf16(name) + ")";
+    size_t at = plain.rfind("/Title");
+    if (at != std::string::npos) at = plain.find('(', at);
+    check(at != std::string::npos && plain.compare(at, title.size(), title) == 0, "the PDF's title is the file's name and nothing else");
+    // The first folders are what the old title kept of a long path
+    const std::wstring path = dir.wstring();
+    check(plain.find(utf16(path.substr(0, 12))) == std::string::npos && plain.find(utf16(folder)) == std::string::npos,
+          "the PDF names no folder");
+}
 }  // namespace
 
 int runPrintExportTests() {
@@ -917,6 +972,7 @@ int runPrintExportTests() {
     shrunkBlockPages(app);
     codeBlockPageBreak(app);
     boxEdgesAtPageBreak(app);
+    documentName(app);
     if (!installed(app, L"SimSun") || !installed(app, L"Courier New") ||
         !installed(app, L"Georgia") || !installed(app, L"Cambria")) {
         std::cout << "Print and export: font checks skipped (fixture font missing), " << failures << " failures\n";

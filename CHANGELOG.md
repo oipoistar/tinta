@@ -19,6 +19,7 @@
 - Text on Mermaid links stays on its own line, or right beside it in a crowded chart, and no longer covers a node or other text. (#375)
 - Printouts and PDFs no longer lose lines or cut them in two where a diagram, table or code block is shrunk to fit the paper, and no blank page follows it. (#375)
 - Changing one shortcut in the Windows profile leaves the others alone. Edit moved from `E` to `:` and Help from `F1` to `?`. (#378)
+- A PDF's title and the print queue show the file's name without the folder it is in. The manual explains what else Windows writes into a PDF and how to remove it. Reported by @Tom-Furrer (#384)
 
 ## [v4.3.0] - 2026-12-17
 

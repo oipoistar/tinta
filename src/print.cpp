@@ -5,6 +5,7 @@
 #include "d2d_init.h"
 #include "document.h"
 #include "editor.h"
+#include "i18n.h"
 #include "paper.h"
 #include "settings.h"
 #include "utils.h"
@@ -957,6 +958,14 @@ int renderPages(App& app, const PageGeometry& geo, const PaperSetup& setup, Emit
 
 } // namespace
 
+// Anyone at a shared printer or with the PDF can read this. Microsoft Print
+// to PDF keeps its first 63 characters as the title.
+std::wstring printJobName(const App& app) {
+    const size_t slash = app.currentFile.find_last_of("/\\");
+    const std::string name = slash == std::string::npos ? app.currentFile : app.currentFile.substr(slash + 1);
+    return name.empty() ? std::wstring(tr(app, "title.untitled")) : toWide(name);
+}
+
 bool printDocument(App& app) {
     // Standard printer picker; PD_RETURNDC so the paper size can be read
     PRINTDLGW pd{};
@@ -1018,7 +1027,7 @@ bool printDocument(App& app) {
                                 CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory)))) {
         return false;
     }
-    std::wstring jobName = L"Tinta - " + toWide(app.currentFile);
+    const std::wstring jobName = printJobName(app);
     IPrintDocumentPackageTarget* target = nullptr;
     HRESULT hr = factory->CreateDocumentPackageTargetForPrintJob(
         printerName.c_str(), jobName.c_str(), nullptr, nullptr, &target);
@@ -1316,7 +1325,7 @@ bool exportPdfFile(App& app, const std::wstring& path) {
         fileStream->Release();
         return false;
     }
-    std::wstring jobName = L"Tinta - " + toWide(app.currentFile);
+    const std::wstring jobName = printJobName(app);
     IPrintDocumentPackageTarget* target = nullptr;
     HRESULT hr = factory->CreateDocumentPackageTargetForPrintJob(
         L"Microsoft Print to PDF", jobName.c_str(), fileStream, nullptr,

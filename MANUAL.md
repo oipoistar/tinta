@@ -274,6 +274,24 @@ page or a Word document. With Pandoc installed, the editor also offers EPUB,
 OpenDocument, PowerPoint, RTF and LaTeX. Set the Pandoc path in Settings
 if Tinta cannot find it.
 
+### PDF properties
+
+Windows writes the PDF, so the properties a PDF reader lists don't follow the
+print settings or the note's YAML. The title is the file's name, without the
+folder it is in. Microsoft Print to PDF adds the full name of your Windows
+account as the author and the time of the export. It has no setting to leave
+them out.
+
+To remove them before you share a PDF, clear them with
+[ExifTool](https://exiftool.org/TagNames/PDF.html), then rewrite the file with
+[qpdf](https://qpdf.org). After ExifTool alone, the old values can still be
+recovered from the file.
+
+```powershell
+exiftool -all= report.pdf
+qpdf --linearize report.pdf report-clean.pdf
+```
+
 ## Keyboard shortcuts
 
 [Reading](#reading-and-navigation) · [Search](#find-and-replace) · [Files and tabs](#files-and-tabs) · [Editing](#editing)
