@@ -40,7 +40,45 @@ void frame(App& app) {
     syncPreviewToEditor(app);
 }
 
-void scenario(App& app, const char* path, int width, bool wrap) {
+// #372: pan the same data cell under each bar and clear of both.
+void tableUnderBars(App& app, const std::string& where) {
+    const float left = documentViewportX(app), width = documentViewportWidth(app);
+    const auto cell = std::find_if(app.tableCellRects.begin(), app.tableCellRects.end(), [&](const auto& c) {
+        return c.row == 1 && c.rect.left >= width && c.rect.right < app.contentWidth - dpi(app, 40);
+    });
+    check(cell != app.tableCellRects.end(), "a wide table in the preview" + where);
+    if (cell == app.tableCellRects.end()) return;
+    const auto r = cell->rect;
+    const int right = (int)(left + width - dpi(app, 6)), bottom = (int)(app.height - dpi(app, 6));
+    const int inside = (int)(left + width - dpi(app, 32)), middle = app.height / 2;
+    auto press = [&](int x, int y) {
+        app.scrollX = app.targetScrollX = left + (r.left + r.right) * 0.5f - x;
+        app.scrollY = app.targetScrollY = (r.top + r.bottom) * 0.5f - y;
+        handleMouseDown(app, app.hwnd, MK_LBUTTON, MAKELPARAM(x, y));
+    };
+
+    cursorAfterMove(app, inside, bottom);
+    press(inside, bottom);
+    check(app.hScrollbarDragging && !app.tableEditActive, "bottom bar takes the press over a cell" + where);
+    handleMouseUp(app, app.hwnd, 0, MAKELPARAM(inside, bottom));
+
+    // No intervening hover: use the new press position.
+    press(right, middle);
+    check(app.scrollbarDragging && !app.tableEditActive, "right bar takes the press over a cell" + where);
+    handleMouseUp(app, app.hwnd, 0, MAKELPARAM(right, middle));
+
+    press(inside, middle);
+    handleMouseUp(app, app.hwnd, 0, MAKELPARAM(inside, middle));
+    check(app.tableEditActive && !app.scrollbarDragging && !app.hScrollbarDragging,
+          "the cell still opens away from the bars" + where);
+
+    press(inside, bottom);
+    check(!app.tableEditActive && app.hScrollbarDragging && GetCapture() == app.hwnd,
+          "the scrollbar takes the drag from an open cell" + where);
+    handleMouseUp(app, app.hwnd, 0, MAKELPARAM(inside, bottom));
+}
+
+void scenario(App& app, const char* path, int width, bool wrap, bool wideTable = false) {
     const std::string where = " (" + std::to_string(width) + (wrap ? ", wrap)" : ")");
     const HCURSOR arrow = LoadCursor(nullptr, IDC_ARROW);
     const HCURSOR beam = LoadCursor(nullptr, IDC_IBEAM);
@@ -141,6 +179,7 @@ void scenario(App& app, const char* path, int width, bool wrap) {
           "a click on the preview's track jumps both panes there" + where + ": at " +
               std::to_string((int)app.scrollY) + ", clicked " + std::to_string((int)jumped));
     handleMouseUp(app, app.hwnd, 0, MAKELPARAM((int)previewBarX, (int)clickY));
+    if (wideTable) tableUnderBars(app, where);
     exitEditMode(app);
 }
 
@@ -256,7 +295,7 @@ int runSplitScrollbarTests(const char* path, const char* frontMatterPath, const 
         applyTheme(app, theme);
         for (int width : {1050, 650}) {
             for (bool wrap : {false, true}) {
-                scenario(app, path, width, wrap);
+                scenario(app, path, width, wrap, true);
                 if (frontMatterPath) {
                     scenario(app, frontMatterPath, width, wrap);
                     aboveFirstBlock(app, frontMatterPath, width, wrap);

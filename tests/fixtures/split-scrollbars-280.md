@@ -93,10 +93,16 @@ paragraph that wraps across a couple of lines in both panes.
    - a nested note
 3. 第三步：中文
 
-| Key | Value |
-| --- | --- |
-| rows | 6 |
-| 中文 | 表格 |
+### Scrollbars over a table (#372)
+
+Scroll until the preview's bottom bar crosses a data row. Drag that bar
+and the one at the right edge. Both should scroll without opening a cell.
+Click the same cell away from the bars to edit it.
+
+| Station | Jan | Feb | Mar | Apr | May | Jun | Jul | Aug | Sep | Oct | Nov | Dec | Year |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Harbour | 1243.52 | 1190.30 | 1054.03 | 1302.12 | 1149.95 | 1150.27 | 1128.15 | 1234.78 | 1185.11 | 1083.42 | 1321.69 | 1129.45 | 2026 |
+| Hillside | 1220.71 | 1105.01 | 1274.65 | 1136.10 | 1288.61 | 1234.94 | 1227.82 | 1384.32 | 1148.25 | 1112.75 | 1181.51 | 1342.60 | 2026 |
 
 > A quote that spans
 > two lines of the source.

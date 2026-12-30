@@ -2712,9 +2712,15 @@ void handleMouseDown(App& app, HWND hwnd, WPARAM, LPARAM lParam, bool touchTap) 
             sheetCreateInteractive(app, hwnd);
             return;
         }
-        // In-place table editing (#148): cells and the + affordances
-        // catch preview presses before selection handling
-        if (app.editorShowPreview && !app.editorReadingPreview) {
+        // The preview's scrollbars float above table cells and their actions
+        // (#372). Hit-test the press even when there was no mouse move first.
+        const bool editablePreview = app.editorShowPreview && !app.editorReadingPreview;
+        if (editablePreview && documentScrollbarHover(app, hwnd, x, y)) {
+            app.mouseX = x;
+            app.mouseY = y;
+            tableEditCommit(app);
+            // Fall through to the side-panel and scrollbar handling below.
+        } else if (editablePreview) {
             float docX = (float)x - documentViewportX(app) + app.scrollX;
             float docY = (float)y + app.scrollY;
             // Table actions sit above cells. Resolve the press itself rather
