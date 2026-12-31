@@ -2962,11 +2962,15 @@ void handleMouseDown(App& app, HWND hwnd, WPARAM, LPARAM lParam, bool touchTap) 
 // folder and opens it: the name as written, then with .md / .markdown
 // appended, then a case-insensitive scan of the directory listing.
 static std::wstring wikiLinkPath(const App& app, const std::string& target);
+static void markVisited(App& app, const std::wstring& target);
 
 static bool openWikiLink(App& app, const std::string& target) {
     if (app.editMode || app.currentFile.empty()) return false;
     std::wstring path = wikiLinkPath(app, target);
+    const std::string fromPath = app.currentFile;
     if (path.empty() || !openDocumentInViewer(app, path)) return false;
+    // A note's link to itself goes nowhere new
+    if (_stricmp(fromPath.c_str(), app.currentFile.c_str()) != 0) markVisited(app, path);
     applyOpenMode(app);  // the note opens as files do (#322)
     return true;
 }
@@ -3087,9 +3091,59 @@ LinkOpening linkOpening(const std::string& written, const std::wstring& document
     return pathOpening(target.lexically_normal().wstring(), documentFolder);
 }
 
+// What was opened, as App::visitedLinks keeps it: a file by its full path in
+// any case, an address as written
+static std::string visitedKey(const std::wstring& target) {
+    std::filesystem::path path(target);
+    if (!path.is_absolute()) return toUtf8(target);
+    path = path.lexically_normal();
+    // A folder is the same with a separator after it and without
+    if (!path.has_filename() && path.has_relative_path()) path = path.parent_path();
+    return toUtf8(toLower(path.wstring()));
+}
+
+// Something a link led to has opened: every link to it is visited from now on
+static void markVisited(App& app, const std::wstring& target) {
+    if (!app.visitedLinks.insert(visitedKey(target)).second) return;
+    // Only the colour changes: the text keeps its place
+    app.layoutDirty = true;
+    if (app.hwnd) InvalidateRect(app.hwnd, nullptr, FALSE);
+}
+
+bool linkVisited(const App& app, const std::string& url) {
+    if (app.visitedLinks.empty() || url.empty() || url[0] == '#' || url.rfind("tinta:", 0) == 0 ||
+        url.rfind("fileref-missing:", 0) == 0) {
+        return false;
+    }
+    if (url.rfind("fileref-ok:", 0) == 0) {
+        return app.visitedLinks.count(visitedKey(toWide(qmd::splitLinkTarget(url.substr(11)).path))) != 0;
+    }
+    const std::wstring folder = std::filesystem::path(toWide(app.currentFile)).parent_path().wstring();
+    if (url.rfind("wiki:", 0) == 0) {
+        // Finding a note can read its whole folder, and this runs for every
+        // link laid out: only when a file of that name was opened there
+        const std::string target = url.substr(5);
+        const std::string name = visitedKey((std::filesystem::path(folder) / toWide(target)).wstring());
+        const char separators[] = {'.', '/', (char)92, 0};
+        for (const std::string& opened : app.visitedLinks) {
+            if (opened.compare(0, name.size(), name) != 0) continue;
+            if (opened.size() > name.size() &&
+                (opened[name.size()] != '.' || opened.find_first_of(separators, name.size() + 1) != std::string::npos)) {
+                continue;
+            }
+            const std::wstring path = wikiLinkPath(app, target);
+            return !path.empty() && app.visitedLinks.count(visitedKey(path)) != 0;
+        }
+        return false;
+    }
+    const LinkOpening opening = linkOpening(url, folder);
+    return opening.kind != LinkKind::None && app.visitedLinks.count(visitedKey(opening.target)) != 0;
+}
+
 static void shellOpen(App& app, HWND hwnd, const std::wstring& what) {
     if (shellOpenHook()) {
         shellOpenHook()(what);
+        markVisited(app, what);
         return;
     }
     SHELLEXECUTEINFOW info{};
@@ -3105,7 +3159,9 @@ static void shellOpen(App& app, HWND hwnd, const std::wstring& what) {
             ? "toast.file_missing" : error == ERROR_NO_ASSOCIATION
             ? "toast.file_no_app" : "toast.file_open_failed";
         signalPushKey(app, SIG_ERROR, SIGI_FILE, message, std::filesystem::path(what).filename().wstring(), what);
+        return;
     }
+    markVisited(app, what);
 }
 
 // Opens it, or asks first with the target in full
@@ -3182,6 +3238,7 @@ static bool openFileRefTarget(App& app, HWND hwnd, const std::string& url) {
     const float fromScroll = app.scrollY;
     if (!tabOpenPath(app, hwnd, path, true)) return false;
     const bool changedFile = _stricmp(fromPath.c_str(), path.c_str()) != 0;
+    if (changedFile) markVisited(app, toWide(path));
     bool jumped = false;
     if (target.hasFragment) {
         // An existing editor tab can contain headings that are not saved yet.
@@ -4333,7 +4390,6 @@ void handleMouseUp(App& app, HWND hwnd, WPARAM, LPARAM lParam) {
                 app.hasSelection = false;
             } else if (!app.hoveredLink.empty()) {
                 // It was just a click on a link
-                markLinkVisited(app, app.hoveredLink);
                 if (app.hoveredLink.rfind("wiki:", 0) == 0) {
                     std::string fromPath = app.currentFile;
                     float fromScroll = app.scrollY;
@@ -4367,7 +4423,6 @@ void handleMouseUp(App& app, HWND hwnd, WPARAM, LPARAM lParam) {
         InvalidateRect(hwnd, nullptr, FALSE);
     } else if (!app.hoveredLink.empty()) {
         // Click on link
-        markLinkVisited(app, app.hoveredLink);
         if (app.hoveredLink.rfind("fileref-ok:", 0) == 0) {
             openFileRefTarget(app, hwnd, app.hoveredLink.substr(11));
         } else if (app.hoveredLink.rfind("fileref-missing:", 0) == 0) {
@@ -4392,7 +4447,6 @@ void handleMouseUp(App& app, HWND hwnd, WPARAM, LPARAM lParam) {
 
 void followDocumentLink(App& app, HWND hwnd, const std::string& url) {
     if (url.empty()) return;
-    markLinkVisited(app, url);
     // The page's tinta.css chip turns the folder sheet off for this document, or on
     if (url == "tinta:folder-sheet") {
         page::setFolderSheetOff(app, !page::folderSheetOff(app));

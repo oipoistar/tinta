@@ -72,10 +72,5 @@ void scrollToHeadingY(App& app, float headingY);
 bool documentTargetY(App& app, const std::string& id, float& y);
 bool scrollToHeadingId(App& app, const std::string& id);
 void handleLinkClick(App& app);
-// A link clicked that leaves the page (a web address, a file, a note) is
-// visited from now on, and the page is laid out again in its new colour.
-// A jump inside the page, a missing file's offer and Tinta's own chips are
-// not. True when it was not visited before.
-bool markLinkVisited(App& app, const std::string& url);
 
 #endif // TINTA_UTILS_H

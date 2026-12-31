@@ -1504,8 +1504,9 @@ struct App {
     std::unordered_map<std::string, std::string> citationKeys;
     std::vector<LinkRect> linkRects;
     std::string hoveredLink;
-    // Links opened since Tinta started, by the address a click hands on
-    // (utils.h, markLinkVisited): they draw in themeVisitedLinkColor
+    // What links have opened since Tinta started: a file by its full path,
+    // anything else by its address (input.h, linkVisited). Links to them
+    // draw in themeVisitedLinkColor
     std::unordered_set<std::string> visitedLinks;
 
     // Code block info - tracked for copy button

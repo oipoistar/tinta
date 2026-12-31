@@ -39,5 +39,13 @@ link color. A jump within the page, such as
 | Light | darker than the link color |
 | Dark | paler than the link color |
 
+A link is known by the file it opens, not by its text:
+
+- [[link-opening-note]] opens the note beside this file. Come back: it has
+  changed color, and so has **[[LINK-OPENING-NOTE|the same note]]**.
+- [[no-such-note]] opens nothing, so it never changes.
+- [The other folder](link-opening-other/links.md) has a note of the same
+  name. Its link there keeps the link color until *that* note is opened.
+
 Check at a narrow width as well, and print the page: printouts and exports
 show every link in the link color.

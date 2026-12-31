@@ -16,6 +16,7 @@
 #include "tabs.h"
 #include "utils.h"
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -92,6 +93,11 @@ bool clickLink(App& app, const std::string& part) {
     ensureLayoutComplete(app);
     for (const auto& link : app.linkRects) {
         if (link.url.find(part) == std::string::npos) continue;
+        if (link.bounds.bottom - app.scrollY > app.height - 100.0f) {
+            // Further down the page: scrolled to first
+            app.pendingScrollRestore = -1.0f;
+            app.scrollY = app.targetScrollY = std::max(0.0f, std::min(link.bounds.top - 300.0f, app.contentHeight - app.height));
+        }
         const int x = (int)((link.bounds.left + link.bounds.right) / 2);
         const int y = (int)((link.bounds.top + link.bounds.bottom) / 2 - app.scrollY);
         handleMouseMove(app, app.hwnd, MAKELPARAM(x, y));
@@ -195,9 +201,8 @@ void clicks(App& app, const char* fixture, const fs::path& out) {
           "a document beside the file opens in its own application, by its full path");
     opened.clear();
     check(drawnIn(app, "report.pdf", visited, 2), "a file opened is visited too, in the table and in the list");
-    check(!markLinkVisited(app, "https://example.com/tinta") && !markLinkVisited(app, "#links-a-document-may-open") &&
-              !markLinkVisited(app, "tinta:folder-sheet") && app.visitedLinks.size() == 2,
-          "a link is visited once; a jump inside the page and Tinta's own chips never are");
+    check(app.visitedLinks.size() == 2 && !linkVisited(app, "#links-a-document-may-open") && !linkVisited(app, "tinta:folder-sheet"),
+          "each is kept once; a jump inside the page and Tinta's own chips never are visited");
     check(clickLink(app, "pics") && opened.size() == 1 && opened[0] == (dir / "pics").wstring() && !app.createRefPending, "a folder opens");
     opened.clear();
 
@@ -226,11 +231,13 @@ void clicks(App& app, const char* fixture, const fs::path& out) {
     app.layoutDirty = true;
     keystroke(app, VK_ESCAPE);
     check(!app.createRefPending && !app.createRefOpens && opened.empty(), "Esc closes the dialog and opens nothing");
+    check(drawnIn(app, "run.cmd", unvisited, 1), "a link whose dialog was cancelled opened nothing and is not visited");
     // And Enter opens it (a press soon after another on the same spot is a double-click)
     Sleep(GetDoubleClickTime() + 30);
     check(clickLink(app, "run.cmd") && asks((dir / "run.cmd").wstring()), "the script asks again");
     keystroke(app, VK_RETURN);
     check(!app.createRefPending && opened.size() == 1 && opened[0] == (dir / "run.cmd").wstring(), "Enter opens what was asked about");
+    check(drawnIn(app, "run.cmd", visited, 1), "and its link is visited then");
     opened.clear();
     check(!fs::exists(dir / "run.cmd.md") && fs::file_size(dir / "run.cmd") == 10, "nothing is created or changed by the dialog");
 
@@ -254,6 +261,63 @@ void clicks(App& app, const char* fixture, const fs::path& out) {
     shellOpenHook() = nullptr;
 }
 
+// A link is visited by the file it opened, not by its text: a note that is
+// not there never is, and one name in two folders is two notes
+void visitedFiles(App& app, const char* fixture) {
+    const fs::path from = fs::path(fixture).parent_path();
+    const fs::path dir = fs::current_path() / "visited-files";
+    const fs::path other = dir / "link-opening-other";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir / "pics", ec);
+    fs::copy(from / "link-opening-other", other, fs::copy_options::recursive, ec);
+    check(!ec, "the other folder copies");
+    fs::create_directories(other / "pics", ec);
+    fs::copy_file(fixture, dir / "Links.md", ec);
+    check(!ec, "the fixture copies again");
+    fs::copy_file(from / "link-opening-note.md", dir / "link-opening-note.md", ec);
+    check(!ec, "the note copies");
+
+    size_t shellOpened = 0;
+    shellOpenHook() = [&](const std::wstring&) { ++shellOpened; };
+    app.visitedLinks.clear();
+    auto show = [&](const fs::path& file) {
+        check(openDocumentInViewer(app, file.wstring()) && !app.editMode, "opens in the reader: " + file.filename().string());
+        app.pendingScrollRestore = -1.0f;
+        app.scrollY = app.targetScrollY = 0.0f;
+        app.layoutDirty = true;
+    };
+    auto click = [&](const std::string& part) {
+        Sleep(GetDoubleClickTime() + 30);  // never the second half of a double-click
+        return clickLink(app, part);
+    };
+    auto at = [&](const fs::path& file) { return _wcsicmp(toWide(app.currentFile).c_str(), file.wstring().c_str()) == 0; };
+    const std::string note = "wiki:link-opening-note", upper = "wiki:LINK-OPENING-NOTE", missing = "wiki:no-such-note";
+    const D2D1_COLOR_F fresh = app.theme.link;
+    const D2D1_COLOR_F seen = themeVisitedLinkColor(app.theme, fresh);
+
+    show(dir / "Links.md");
+    check(click(missing) && at(dir / "Links.md") && app.visitedLinks.empty() && drawnIn(app, missing, fresh, 1),
+          "a wiki link to a note that is not there opens nothing and is not visited");
+    check(click(note) && at(dir / "link-opening-note.md"), "a wiki link opens the note beside the file");
+    show(dir / "Links.md");
+    check(drawnIn(app, note, seen, 1) && drawnIn(app, upper, seen, 1), "the note opened is visited, however its name is written");
+    check(drawnIn(app, missing, fresh, 1), "the note that is not there still is not");
+    check(click("pics") && shellOpened == 1 && drawnIn(app, "pics", seen, 2), "a folder opened is visited");
+
+    show(other / "links.md");
+    check(drawnIn(app, note, fresh, 1), "the same name in another folder is another note");
+    check(drawnIn(app, "pics", fresh, 1), "and another folder");
+    check(drawnIn(app, "link-opening-note.md", seen, 1), "a plain link to the note opened is visited too");
+    check(click(note) && at(other / "link-opening-note.md"), "the other note opens");
+    show(other / "links.md");
+    check(drawnIn(app, note, seen, 1), "and is visited then");
+    fs::remove(other / "link-opening-note.md", ec);
+    show(other / "links.md");
+    check(drawnIn(app, note, fresh, 1), "a note deleted since is not visited");
+    shellOpenHook() = nullptr;
+}
+
 }  // namespace
 
 int runLinkOpenTests(const char* fixture) {
@@ -274,6 +338,7 @@ int runLinkOpenTests(const char* fixture) {
     fs::create_directories(out, ec);
     rules();
     clicks(app, fixture, out);
+    visitedFiles(app, fixture);
 
     DestroyWindow(app.hwnd);
     app.hwnd = nullptr;

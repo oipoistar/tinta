@@ -1,10 +1,15 @@
 #include "inline_style.h"
+#include "input.h"
 
 #include <cmath>
 #include <iostream>
 #include <memory>
 #include <string>
 #include <vector>
+
+// input.cpp is not part of this test: a link here is visited by its address.
+// Which file a link leads to is checked in link_open_tests.cpp
+bool linkVisited(const App& app, const std::string& url) { return app.visitedLinks.count(url) != 0; }
 
 namespace {
 

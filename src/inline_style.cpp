@@ -1,4 +1,5 @@
 #include "inline_style.h"
+#include "input.h"
 #include "link_target.h"
 #include "network_path.h"
 
@@ -185,7 +186,7 @@ void flattenInline(App& app, const std::vector<ElementPtr>& elements,
     for (const auto& elem : elements) {
         InlineStyle st = inherited;
         bool ghost = false;  // a link to a file that is not there: drawn fainter
-        bool visited = false;  // a link opened before (App::visitedLinks)
+        bool visited = false;  // a link opened before (input.h, linkVisited)
         // A CSS theme's word on this span (page_style.h)
         page::Style css;
         if (inherited.css && elem->type != ElementType::Text && elem->type != ElementType::SoftBreak &&
@@ -310,7 +311,7 @@ void flattenInline(App& app, const std::vector<ElementPtr>& elements,
                 }
                 // One opened before, in the visited colour; paper does not
                 // show where the reader has been
-                visited = !app.printLayout && app.visitedLinks.count(st.linkUrl) != 0;
+                visited = !app.printLayout && linkVisited(app, st.linkUrl);
                 if (visited) st.color = themeVisitedLinkColor(app.theme, st.color);
                 break;
             }
