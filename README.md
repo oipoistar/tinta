@@ -40,7 +40,7 @@ Get the signed, auto-updating build from the [Microsoft Store](https://apps.micr
 winget install "Tinta Markdown Viewer" -s msstore
 ```
 
-For the **portable** version, download `tinta.exe` from the [latest release](https://github.com/oipoistar/tinta/releases/latest). Windows may show a SmartScreen prompt on first launch.
+For the **portable** version, download `tinta.exe` from the [latest release](https://github.com/oipoistar/tinta/releases/latest), or `tinta_arm64.exe` for Windows on Arm. Windows may show a SmartScreen prompt on first launch.
 
 [Scoop](https://scoop.sh) users can install from Tinta’s bucket.
 
@@ -106,7 +106,7 @@ cmake --build build --config Release --target tinta
 
 CMake fetches [MD4C](https://github.com/mity/md4c), [RE2](https://github.com/google/re2) and
 [Abseil](https://github.com/abseil/abseil-cpp) during configuration.
-The executable is `build\Release\tinta.exe`.
+The executable is `build\Release\tinta.exe`. On an Arm64 PC, use `-A ARM64`.
 
 ## License
 
