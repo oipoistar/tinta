@@ -75,7 +75,43 @@ static bool tableCopyButtonAt(const App& app, int mouseX, int mouseY);
 static bool diagramPngButtonAt(const App& app, int mouseX, int mouseY);
 static bool tableFitButtonAt(const App& app, int mouseX, int mouseY);
 static bool diagramFitButtonAt(const App& app, int mouseX, int mouseY);
+static bool diagramZoomButtonAt(const App& app, int mouseX, int mouseY);
 static void toggleFitBlock(App& app, HWND hwnd, unsigned key);
+
+// Rendered diagram (Mermaid or PlantUML) under the document point, or nullptr
+static const App::CodeBlockInfo* diagramBlockAt(const App& app, float docX,
+                                                float docY) {
+    for (const auto& cb : app.codeBlocks) {
+        if (cb.isDiagram && docX >= cb.bounds.left &&
+            docX <= cb.bounds.right && docY >= cb.bounds.top &&
+            docY <= cb.bounds.bottom) {
+            return &cb;
+        }
+    }
+    return nullptr;
+}
+
+// Opens a rendered UML/Mermaid diagram in the zoomable lightbox
+static bool openDiagramLightbox(App& app, const App::CodeBlockInfo& cb) {
+    if (!cb.isDiagram) return false;
+    if (cb.isPlantuml) {
+        float cx = (cb.bounds.left + cb.bounds.right) * 0.5f;
+        float cy = (cb.bounds.top + cb.bounds.bottom) * 0.5f;
+        for (const auto& lb : app.layoutBitmaps) {
+            if (lb.bitmap && cx >= lb.destRect.left && cx <= lb.destRect.right &&
+                cy >= lb.destRect.top && cy <= lb.destRect.bottom) {
+                openLightbox(app, lb.bitmap.Get());
+                return true;
+            }
+        }
+        return false;
+    }
+    ID2D1Bitmap* bmp = renderDiagramBitmap(app, toUtf8(cb.codeText), 3.0f);
+    if (!bmp) return false;
+    openLightbox(app, bmp);
+    bmp->Release();
+    return true;
+}
 
 // Drops the link-peek popup and its rendered bitmap
 static void clearLinkPeek(App& app) {
@@ -1232,12 +1268,20 @@ static void settingsAction(App& app, HWND hwnd, int action) {
 
 void handleMouseWheel(App& app, HWND hwnd, WPARAM wParam, LPARAM lParam) {
     tabHoverCardDismiss(app, hwnd);
-    // Lightbox: the wheel zooms the image
+    // Lightbox: the wheel zooms the image around the cursor
     if (app.showLightbox) {
         float delta = (float)GET_WHEEL_DELTA_WPARAM(wParam) / WHEEL_DELTA;
         float factor = delta > 0 ? 1.15f : 1.0f / 1.15f;
+        float oldZoom = app.lightboxZoom;
         app.lightboxZoom =
-            std::max(0.2f, std::min(app.lightboxZoom * factor, 10.0f));
+            std::max(0.2f, std::min(oldZoom * factor, 10.0f));
+        float ratio = app.lightboxZoom / std::max(0.0001f, oldZoom);
+        float cx = (float)app.width * 0.5f;
+        float cy = (chromeTopHeight(app) + (float)app.height) * 0.5f;
+        app.lightboxPanX =
+            (float)app.mouseX - cx - ((float)app.mouseX - cx - app.lightboxPanX) * ratio;
+        app.lightboxPanY =
+            (float)app.mouseY - cy - ((float)app.mouseY - cy - app.lightboxPanY) * ratio;
         InvalidateRect(hwnd, nullptr, FALSE);
         return;
     }
@@ -1678,12 +1722,16 @@ void handleMouseMove(App& app, HWND hwnd, LPARAM lParam) {
             app.lightboxPanX = app.lightboxDragPanX + (float)dx;
             app.lightboxPanY = app.lightboxDragPanY + (float)dy;
             InvalidateRect(hwnd, nullptr, FALSE);
+        } else {
+            InvalidateRect(hwnd, nullptr, FALSE);
         }
+        int hudHit = lightboxHudHitTest(app, (float)app.mouseX, (float)app.mouseY);
         D2D1_RECT_F img = lightboxImageRect(app);
-        bool over = (float)app.mouseX >= img.left &&
-                    (float)app.mouseX <= img.right &&
-                    (float)app.mouseY >= img.top &&
-                    (float)app.mouseY <= img.bottom;
+        bool over = hudHit > 0 ||
+                    ((float)app.mouseX >= img.left &&
+                     (float)app.mouseX <= img.right &&
+                     (float)app.mouseY >= img.top &&
+                     (float)app.mouseY <= img.bottom);
         SetCursor(over || app.lightboxDragging ? cursorHand : cursorArrow);
         return;
     }
@@ -2139,7 +2187,9 @@ void handleMouseMove(App& app, HWND hwnd, LPARAM lParam) {
         if ((docX >= btnX && docX <= btnX + btnW &&
              docY >= btnY && docY <= btnY + btnH) ||
             diagramPngButtonAt(app, app.mouseX, app.mouseY) ||
-            diagramFitButtonAt(app, app.mouseX, app.mouseY)) {
+            diagramFitButtonAt(app, app.mouseX, app.mouseY) ||
+            diagramZoomButtonAt(app, app.mouseX, app.mouseY) ||
+            (!app.editMode && cb.isDiagram)) {
             SetCursor(cursorHand);
         } else if (app.overText) {
             SetCursor(cursorIBeam);
@@ -2532,10 +2582,27 @@ void handleMouseDown(App& app, HWND hwnd, WPARAM, LPARAM lParam, bool touchTap) 
         signalTuckPassive(app);
     }
 
-    // Lightbox: press on the image arms a pan, elsewhere closes
+    // Lightbox: HUD buttons zoom/reset/close; press on the image arms a pan, elsewhere closes
     if (app.showLightbox) {
         int mx = GET_X_LPARAM(lParam);
         int my = GET_Y_LPARAM(lParam);
+        int hudHit = lightboxHudHitTest(app, (float)mx, (float)my);
+        if (hudHit != 0) {
+            if (hudHit == 1) {
+                app.lightboxZoom = std::max(0.2f, app.lightboxZoom / 1.25f);
+            } else if (hudHit == 2) {
+                app.lightboxZoom = 1.0f;
+                app.lightboxPanX = 0.0f;
+                app.lightboxPanY = 0.0f;
+            } else if (hudHit == 3) {
+                app.lightboxZoom = std::min(10.0f, app.lightboxZoom * 1.25f);
+            } else if (hudHit == 4) {
+                closeLightbox(app);
+            }
+            app.swallowNextMouseUp = true;
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return;
+        }
         D2D1_RECT_F img = lightboxImageRect(app);
         if ((float)mx >= img.left && (float)mx <= img.right &&
             (float)my >= img.top && (float)my <= img.bottom) {
@@ -3515,6 +3582,37 @@ static bool diagramFitButtonAt(const App& app, int mouseX, int mouseY) {
            docY >= btnY && docY <= btnY + btnH;
 }
 
+// True when (mouseX, mouseY) is on the hovered diagram's Zoom button
+// (drawn left of Fit when present, otherwise left of PNG)
+static bool diagramZoomButtonAt(const App& app, int mouseX, int mouseY) {
+    if (app.hoveredCodeBlock < 0 ||
+        app.hoveredCodeBlock >= (int)app.codeBlocks.size()) {
+        return false;
+    }
+    const auto& cb = app.codeBlocks[app.hoveredCodeBlock];
+    if (!cb.isDiagram) return false;
+    float previewOffsetX = documentViewportX(app);
+    float docX = (mouseX - previewOffsetX) + app.scrollX;
+    float docY = mouseY + app.scrollY;
+    float btnW = dpi(app, 72.0f);
+    float btnH = dpi(app, 26.0f);
+    float btnPad = 8.0f * app.contentScale * app.zoomFactor;
+    float rightEdge =
+        std::min(cb.bounds.right, app.scrollX + documentViewportWidth(app));
+    float copyX = rightEdge - btnW - btnPad;
+    float pngW = dpi(app, 52.0f);
+    float leftEdge = copyX - pngW - dpi(app, 6.0f);
+    if (cb.fitCandidate) {
+        float fitW = dpi(app, 44.0f);
+        leftEdge = leftEdge - fitW - dpi(app, 6.0f);
+    }
+    float zoomW = dpi(app, 56.0f);
+    float zoomX = leftEdge - zoomW - dpi(app, 6.0f);
+    float btnY = cb.bounds.top + btnPad;
+    return docX >= zoomX && docX <= zoomX + zoomW &&
+           docY >= btnY && docY <= btnY + btnH;
+}
+
 // True when (mouseX, mouseY) is on the hovered table's fit-to-width
 // toggle (drawn left of the copy-as-TSV button)
 static bool tableFitButtonAt(const App& app, int mouseX, int mouseY) {
@@ -4251,6 +4349,10 @@ void handleMouseUp(App& app, HWND hwnd, WPARAM, LPARAM lParam) {
         }
         app.hoveredCodeBlock = -1;
         InvalidateRect(hwnd, nullptr, FALSE);
+    } else if (diagramZoomButtonAt(app, app.mouseX, app.mouseY)) {
+        openDiagramLightbox(app, app.codeBlocks[app.hoveredCodeBlock]);
+        app.hoveredCodeBlock = -1;
+        InvalidateRect(hwnd, nullptr, FALSE);
     } else if (diagramFitButtonAt(app, app.mouseX, app.mouseY)) {
         toggleFitBlock(app, hwnd,
                        app.codeBlocks[app.hoveredCodeBlock].fitKey);
@@ -4359,6 +4461,11 @@ void handleMouseUp(App& app, HWND hwnd, WPARAM, LPARAM lParam) {
                 // Inline image: view it full size
                 openLightbox(app, img->bitmap.Get());
                 app.hasSelection = false;
+            } else if (const App::CodeBlockInfo* diag =
+                           diagramBlockAt(app, docX, docY)) {
+                // Rendered UML/Mermaid diagram: view it in the zoomable lightbox
+                openDiagramLightbox(app, *diag);
+                app.hasSelection = false;
             } else {
                 app.hasSelection = false;
             }
@@ -4384,6 +4491,9 @@ void handleMouseUp(App& app, HWND hwnd, WPARAM, LPARAM lParam) {
         } else if (const App::LayoutBitmap* img =
                        layoutBitmapAt(app, docX, docY)) {
             openLightbox(app, img->bitmap.Get());
+        } else if (const App::CodeBlockInfo* diag =
+                       diagramBlockAt(app, docX, docY)) {
+            openDiagramLightbox(app, *diag);
         }
     }
 }
@@ -4506,11 +4616,30 @@ bool handleKeyDown(App& app, HWND hwnd, WPARAM wParam) {
         return true;
     }
 
-    // Lightbox: dismiss keys close it, everything else is swallowed
+    // Lightbox: +/-/0 zoom, arrows pan, dismiss keys close it
     if (app.showLightbox) {
         if (wParam == VK_ESCAPE || wParam == VK_RETURN ||
             wParam == VK_SPACE) {
             closeLightbox(app);
+            InvalidateRect(hwnd, nullptr, FALSE);
+        } else if (wParam == VK_OEM_PLUS || wParam == VK_ADD) {
+            app.lightboxZoom = std::min(10.0f, app.lightboxZoom * 1.25f);
+            InvalidateRect(hwnd, nullptr, FALSE);
+        } else if (wParam == VK_OEM_MINUS || wParam == VK_SUBTRACT) {
+            app.lightboxZoom = std::max(0.2f, app.lightboxZoom / 1.25f);
+            InvalidateRect(hwnd, nullptr, FALSE);
+        } else if (wParam == '0' || wParam == VK_NUMPAD0) {
+            app.lightboxZoom = 1.0f;
+            app.lightboxPanX = 0.0f;
+            app.lightboxPanY = 0.0f;
+            InvalidateRect(hwnd, nullptr, FALSE);
+        } else if (wParam == VK_LEFT || wParam == VK_RIGHT ||
+                   wParam == VK_UP || wParam == VK_DOWN) {
+            float step = dpi(app, 60.0f);
+            if (wParam == VK_LEFT) app.lightboxPanX += step;
+            if (wParam == VK_RIGHT) app.lightboxPanX -= step;
+            if (wParam == VK_UP) app.lightboxPanY += step;
+            if (wParam == VK_DOWN) app.lightboxPanY -= step;
             InvalidateRect(hwnd, nullptr, FALSE);
         }
         return false;

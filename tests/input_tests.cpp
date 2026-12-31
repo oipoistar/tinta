@@ -1,5 +1,6 @@
 #include "input.h"
 #include "d2d_init.h"
+#include "export.h"
 #include "keystroke.h"
 #include "overlays.h"
 #include "settings.h"
@@ -174,6 +175,60 @@ void settingsDismissal() {
     state.reset();
     CoUninitialize();
 }
+
+void diagramLightboxZoom() {
+    auto state = std::make_unique<App>();
+    App& app = *state;
+    app.hwnd = CreateWindowExW(0, L"STATIC", L"Diagram lightbox tests", WS_POPUP,
+        100, 100, 1050, 900, nullptr, nullptr, nullptr, nullptr);
+    if (!app.hwnd || !initD2D(app) || !createRenderTarget(app)) {
+        check(false, "diagram lightbox renderer initializes");
+        if (app.hwnd) DestroyWindow(app.hwnd);
+        return;
+    }
+    app.width = 1050;
+    app.height = 900;
+    ID2D1Bitmap* bmp = renderDiagramBitmap(app, "flowchart LR\n  A[Start] --> B[End]\n", 2.0f);
+    check(bmp != nullptr, "mermaid diagram rasterizes to an ID2D1Bitmap");
+    if (bmp) {
+        openLightbox(app, bmp);
+        bmp->Release();
+        check(app.showLightbox && app.lightboxZoom == 1.0f, "diagram opens in lightbox at 100%");
+
+        // Keyboard zoom, pan, and reset
+        stroke(app, VK_OEM_PLUS, '+');
+        check(app.lightboxZoom > 1.2f, "lightbox + key zooms in");
+        stroke(app, VK_RIGHT);
+        check(app.lightboxPanX < 0.0f, "lightbox arrow key pans");
+        stroke(app, '0', '0');
+        check(app.lightboxZoom == 1.0f && app.lightboxPanX == 0.0f && app.lightboxPanY == 0.0f,
+              "lightbox 0 key resets zoom and pan");
+        stroke(app, VK_OEM_MINUS, '-');
+        check(app.lightboxZoom < 0.9f, "lightbox - key zooms out");
+
+        // Bottom HUD hit-testing and clicks
+        D2D1_RECT_F pill = lightboxHudRect(app);
+        float midY = (pill.top + pill.bottom) * 0.5f;
+        float resetX = (pill.left + pill.right) * 0.5f - 10.0f;
+        check(lightboxHudHitTest(app, pill.left + 15.0f, midY) == 1, "HUD hit-tests zoom out button");
+        check(lightboxHudHitTest(app, resetX, midY) == 2, "HUD hit-tests reset button");
+        check(lightboxHudHitTest(app, pill.right - 52.0f, midY) == 3, "HUD hit-tests zoom in button");
+        check(lightboxHudHitTest(app, pill.right - 15.0f, midY) == 4, "HUD hit-tests close button");
+        check(lightboxHudHitTest(app, 10.0f, 10.0f) == 0, "outside HUD returns 0");
+
+        LPARAM resetPt = MAKELPARAM((int)resetX, (int)midY);
+        handleMouseDown(app, app.hwnd, MK_LBUTTON, resetPt);
+        handleMouseUp(app, app.hwnd, 0, resetPt);
+        check(app.showLightbox && app.lightboxZoom == 1.0f, "clicking HUD reset keeps lightbox open at 100%");
+
+        LPARAM closePt = MAKELPARAM((int)(pill.right - 15.0f), (int)midY);
+        handleMouseDown(app, app.hwnd, MK_LBUTTON, closePt);
+        handleMouseUp(app, app.hwnd, 0, closePt);
+        check(!app.showLightbox, "clicking HUD close dismisses lightbox");
+    }
+    DestroyWindow(app.hwnd);
+    app.hwnd = nullptr;
+}
 }
 
 int runTabDropTests();
@@ -317,6 +372,7 @@ int main(int argc, char** argv) {
     if (argc == 7 && std::string(argv[1]) == "--cascade") return runTabDropLaunchProbe();
     testsTypeThroughKeystrokes();
     settingsDismissal();
+    diagramLightboxZoom();
     auto state = std::make_unique<App>();
     App& app = *state;
     app.hwnd = CreateWindowExW(0, L"STATIC", L"Tinta input tests", 0,
