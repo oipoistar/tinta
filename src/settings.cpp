@@ -70,6 +70,7 @@ void saveSettings(const Settings& settings) {
     file << "editorLive=" << (settings.editorLive ? 1 : 0) << "\n";
     file << "showWordCount=" << (settings.showWordCount ? 1 : 0) << "\n";
     file << "closeKeepsDrafts=" << (settings.closeKeepsDrafts ? 1 : 0) << "\n";
+    file << "timestampFormat=" << settings.timestampFormat << "\n";
     file << "printMarginMm=" << settings.printMarginMm << "\n";
     if (!settings.pandocPath.empty()) {
         file << "pandocPath=" << settings.pandocPath << "\n";
@@ -235,6 +236,14 @@ void persistOpenMode(const App& app) {
 void persistCloseKeepsDrafts(const App& app) {
     Settings settings = loadSettings();
     settings.closeKeepsDrafts = app.closeKeepsDrafts;
+    saveSettings(settings);
+}
+
+// The date and time's format (#378) is kept when picked, and the exit save
+// leaves the file's: one written into settings.ini by hand stays there
+void persistTimestampFormat(const App& app) {
+    Settings settings = loadSettings();
+    settings.timestampFormat = app.timestampFormat;
     saveSettings(settings);
 }
 
@@ -581,6 +590,8 @@ Settings loadSettings() {
             settings.showWordCount = (value == "1");
         } else if (key == "closeKeepsDrafts") {
             settings.closeKeepsDrafts = (value == "1");
+        } else if (key == "timestampFormat") {
+            if (!value.empty()) settings.timestampFormat.assign(value.data(), value.size());
         } else if (key == "printMarginMm") {
             float mm = 0.0f;
             if (parseFloatExact(value, mm) && std::isfinite(mm) && mm >= 5.0f && mm <= 50.0f)

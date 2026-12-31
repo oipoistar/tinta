@@ -8,6 +8,8 @@
 #include "settings.h"
 #include "utils.h"
 
+#include <winspool.h>
+
 #include "glyph_fonts.h"
 
 #include <algorithm>
@@ -373,6 +375,259 @@ void nestedFlowchart(App& app) {
     app.width = width;
 }
 
+// The marks at a link's ends and a database's rim (#375), as they are drawn.
+// The page and the printer draw what was laid out; HTML and Word build the
+// chart's parts anew.
+void linkMarks(App& app) {
+    const struct {
+        const char* link;
+        bool start, end;     // what is drawn beside the line, near each end
+        int strokes, dots;   // the parts the marks add to a line without any
+    } cases[] = {
+        {"---", false, false, 0, 0}, {"-->", false, true, 2, 0},  {"<-->", true, true, 4, 0},
+        {"==>", false, true, 2, 0},  {"<==>", true, true, 4, 0},  {"<-.->", true, true, 4, 0},
+        {"--o", false, true, 0, 1},  {"o--o", true, true, 0, 2},  {"--x", false, true, 2, 0},
+        {"x--x", true, true, 4, 0},
+    };
+    auto count = [](const mermaidext::Built& built, mermaidext::PrimType type) {
+        return (int)std::count_if(built.prims.begin(), built.prims.end(), [&](const auto& p) { return p.type == type; });
+    };
+    const auto bare = buildDiagramPrims(app, "flowchart LR\nA[One] --- B[Two]\n", 1.0f);
+    for (const auto& c : cases) {
+        const std::string link = c.link, source = "flowchart LR\nA[One] " + link + " B[Two]\n";
+        app.root = app.parser.parse("```mermaid\n" + source + "```\n").root;
+        layoutDocument(app);
+        check(app.layoutConnectors.size() == 1, link + " is one line on the page");
+        if (app.layoutConnectors.size() != 1) continue;
+        auto& line = app.layoutConnectors.front();
+        const auto from = line.points.front(), to = line.points.back();
+        const auto drawn = replay(app, 0, app.contentHeight, 0, 1050, 900);
+        line.startMark = line.endMark = mermaid::EdgeMark::None;
+        const auto plain = replay(app, 0, app.contentHeight, 0, 1050, 900);
+        check(!drawn.empty() && drawn.size() == plain.size() && to.x - from.x > line.arrowSize * 4, link + " draws");
+        if (drawn.empty() || drawn.size() != plain.size()) continue;
+        // Where the marks changed the picture, near the start and near the end
+        int atStart = 0, atEnd = 0, elsewhere = 0;
+        for (int y = 0; y < 900; ++y) {
+            for (int x = 0; x < 1050; ++x) {
+                const size_t p = ((size_t)y * 1050 + x) * 4;
+                if (std::memcmp(&drawn[p], &plain[p], 4) == 0) continue;
+                const bool level = std::fabs(y - from.y) <= line.arrowSize + 1;
+                if (level && x >= from.x - 2 && x <= from.x + line.arrowSize * 1.5f) ++atStart;
+                else if (level && x >= to.x - line.arrowSize * 1.5f && x <= to.x + 2) ++atEnd;
+                else ++elsewhere;
+            }
+        }
+        check((atStart > 8) == c.start && (atEnd > 8) == c.end && elsewhere == 0,
+              link + " has its marks at the ends that have one: " + std::to_string(atStart) + " and " +
+                  std::to_string(atEnd) + " pixels, " + std::to_string(elsewhere) + " elsewhere");
+        const auto built = buildDiagramPrims(app, source, 1.0f);
+        check(built.ok && count(built, mermaidext::PrimType::Line) == count(bare, mermaidext::PrimType::Line) + c.strokes &&
+                  count(built, mermaidext::PrimType::Ellipse) == count(bare, mermaidext::PrimType::Ellipse) + c.dots,
+              link + " has the same marks in HTML and Word");
+    }
+
+    // A database: the front of its rim crosses it, and its text is below that
+    const std::string source = "flowchart LR\nA[(Orders)] --> B[Two]\n";
+    app.root = app.parser.parse("```mermaid\n" + source + "```\n").root;
+    layoutDocument(app);
+    const auto shape = std::find_if(app.layoutShapes.begin(), app.layoutShapes.end(),
+                                    [](const auto& s) { return s.type == App::LayoutShapeType::Path; });
+    check(shape != app.layoutShapes.end() && shape->geometry, "a database has an outline of its own on the page");
+    if (shape == app.layoutShapes.end()) return;
+    const D2D1_RECT_F box = shape->rect;
+    const float scale = app.layoutConnectors.front().arrowSize / 8.0f;
+    const float front = box.top + 2.0f * mermaid::rimRadius(mermaid::NodeShape::Cylinder, box.right - box.left, scale);
+    float text = 0.0f;
+    for (const auto& run : app.layoutTextRuns)
+        if (run.bounds.left > box.left && run.bounds.right < box.right) text = std::max(text, run.bounds.top);
+    check(text >= front - 0.5f, "its text is below the rim on the page");
+    const auto pixels = replay(app, 0, app.contentHeight, 0, 1050, 900);
+    auto light = [&](float x, float y) {
+        const size_t p = ((size_t)std::lround(y) * 1050 + (size_t)std::lround(x)) * 4;
+        return pixels.empty() ? 0 : pixels[p] + pixels[p + 1] + pixels[p + 2];
+    };
+    const float middle = (box.left + box.right) * 0.5f;
+    const int fill = light(middle, (box.top + front) * 0.5f);
+    int contrast = 0;
+    for (float y = front - 2; y <= front + 1.5f; y += 1) contrast = std::max(contrast, std::abs(light(middle, y) - fill));
+    check(contrast > 60, "the front of the rim is drawn across it");
+    const auto built = buildDiagramPrims(app, source, 1.0f);
+    const auto rim = std::find_if(built.prims.begin(), built.prims.end(),
+                                  [](const auto& p) { return p.type == mermaidext::PrimType::Ellipse; });
+    const auto words = std::find_if(built.prims.begin(), built.prims.end(), [](const auto& p) {
+        return p.type == mermaidext::PrimType::Text && p.text.find("Orders") != std::string::npos;
+    });
+    check(built.ok && count(built, mermaidext::PrimType::Polygon) == 1 && rim != built.prims.end() &&
+              words != built.prims.end() && words->y1 >= rim->y2 - 0.5f,
+          "and in HTML and Word it is an outline, a rim and the text below it");
+}
+
+// A block wider than the paper prints shrunk, and its pages are cut by the
+// size it prints at. They were cut by the size it was laid out in: what lay
+// below the cut was drawn on neither page, and the paper below the drawing
+// could take a page of its own (#375).
+void shrunkBlockPages(App& app) {
+    const auto dir = std::filesystem::path(TINTA_PRINT_EXPORT_FIXTURE).parent_path();
+    const std::string source = read(dir / "mermaid-links-375.md");
+    const size_t from = source.find("```mermaid"), to = source.find("## Every link");
+    check(from != std::string::npos && to != std::string::npos, "the links fixture has the reported chart first");
+    if (from == std::string::npos || to == std::string::npos) return;
+    const std::string reported = "# As reported\n\n" + source.substr(from, to - from);
+    // The same chart after text, longer than a page even shrunk, and a table
+    std::string tall = "```mermaid\nflowchart TD\n";
+    for (int i = 0; i < 4; ++i) tall += "S0 --> W" + std::to_string(i) + "[A wide neighbour, number " + std::to_string(i) + "]\n";
+    for (int i = 0; i < 40; ++i) tall += "S" + std::to_string(i) + "[Step number " + std::to_string(i) + " of a long wide chart] --> S" + std::to_string(i + 1) + "\n";
+    tall += "```\n";
+    std::string above;
+    for (int i = 0; i < 9; ++i) above += "A line of text above the chart.\n\n";
+    auto wideTable = [](int columns, int rows) {
+        std::string table = "|";
+        for (int i = 0; i < columns; ++i) table += " Column number " + std::to_string(i) + " |";
+        table += "\n|";
+        for (int i = 0; i < columns; ++i) table += "---|";
+        for (int row = 0; row < rows; ++row) {
+            table += "\n|";
+            for (int i = 0; i < columns; ++i) table += " cell " + std::to_string(row) + "-" + std::to_string(i) + " |";
+        }
+        return table + "\n";
+    };
+    const std::string table = wideTable(30, 24);
+    // A callout and its table shrink as one block. Its rows are of one line
+    // each, every other one tinted
+    std::string callout = "> [!NOTE]\n> Before it.\n>\n> |";
+    for (int i = 0; i < 16; ++i) callout += " Quantity" + std::to_string(i) + " |";
+    callout += "\n> |";
+    for (int i = 0; i < 16; ++i) callout += "---|";
+    for (int row = 0; row < 70; ++row) {
+        callout += "\n> |";
+        for (int i = 0; i < 16; ++i) callout += " " + std::to_string(row * 100 + i) + " |";
+    }
+    callout += "\n";
+    struct Case { const char* name; std::string text; int pages; };
+    const Case cases[] = {
+        {"the reported chart", reported, 1},
+        // Text keeps its distance from where the block would have ended
+        {"the reported chart and a line", reported + "\nThe last line.\n", 2},
+        {"the reported chart after text", above + reported + "\nThe last line.\n", 2},
+        {"a chart longer than a page", tall + "\nThe last line.\n", 0},
+        {"a chart longer than a page, a line on", "One line.\n\n" + tall, 0},
+        {"a chart longer than a page at the end", tall, 0},
+        {"a wide table", above + table + "\nThe last line.\n", 0},
+        {"a wide table at the end", table, 0},
+        {"a callout longer than a page", callout + "\nThe last line.\n", 0},
+        {"a callout longer than a page, a line on", "One line.\n\n" + callout, 0},
+        {"a callout longer than a page, two lines on", "One line.\n\nAnd another.\n\n" + callout, 0},
+    };
+    const float savedMargin = app.printMarginMm;
+    app.printPreviewPaper = 0;
+    app.printPreviewLandscape = false;
+    app.printMarginMm = 19.05f;
+    applyTheme(app, 5);
+    for (const Case& item : cases) {
+        const std::string name = item.name;
+        auto doc = app.parser.parse(item.text);
+        check(doc.success && doc.root, name + " parses");
+        if (!doc.root) continue;
+        app.root = doc.root;
+        openPrintPreview(app, app.hwnd);
+        const auto& frames = app.printPreviewFrames;
+        const auto& bands = app.printShrinkBands;
+        check(app.showPrintPreview && !bands.empty() && !frames.empty(), name + " prints shrunk");
+        if (bands.empty() || frames.empty()) {
+            closePrintPreview(app, app.hwnd);
+            continue;
+        }
+        const float margin = app.printPreviewMarginMm * 96.0f / 25.4f;
+        const float pageW = app.printPreviewPageW, pageH = app.printPreviewPageH;
+        const float contentH = pageH - margin * 2;
+        if (item.pages) check((int)frames.size() == item.pages, name + " takes " + std::to_string(item.pages) + " page(s), not " + std::to_string(frames.size()));
+        check(bands.front().scale < 0.95f && bands.back().bottom > contentH, name + " is shrunk from a height the page would cut");
+
+        // Where the block that holds it prints a part of the page
+        auto printed = [&](const D2D1_RECT_F& at) {
+            for (const auto& band : bands) {
+                if (at.top < band.top - 0.5f || at.bottom > band.bottom + 0.5f) continue;
+                return D2D1::RectF(at.left * band.scale, band.top + (at.top - band.top) * band.scale,
+                                   at.right * band.scale, band.top + (at.bottom - band.top) * band.scale);
+            }
+            return at;
+        };
+        // Every line of text is on one page, where the block prints it
+        std::vector<std::vector<D2D1_RECT_F>> texts(frames.size());
+        int lost = 0;
+        for (const auto& run : app.layoutTextRuns) {
+            if (!run.layout || run.bounds.right <= run.bounds.left) continue;
+            const D2D1_RECT_F at = printed(run.bounds);
+            bool placed = false;
+            for (size_t i = 0; i < frames.size() && !placed; ++i) {
+                if (at.top < frames[i].yStart - 0.5f || at.bottom > frames[i].yEnd + 0.5f) continue;
+                texts[i].push_back({frames[i].x + at.left, frames[i].y + at.top - frames[i].yStart,
+                                    frames[i].x + at.right, frames[i].y + at.bottom - frames[i].yStart});
+                placed = texts[i].back().bottom <= pageH - margin + 0.5f;
+            }
+            if (!placed) ++lost;
+        }
+        check(lost == 0, name + ": " + std::to_string(lost) + " line(s) lie across a cut or below a page");
+        // Nor is a row's tint cut above its first line or below its last,
+        // which would leave a sliver of it on the other page
+        int slivers = 0;
+        for (const auto& rect : app.layoutRects) {
+            const D2D1_RECT_F box = printed(rect.rect);
+            for (size_t i = 1; i < frames.size(); ++i) {
+                const float cut = frames[i].yStart;
+                if (rect.color.a <= 0.0f || box.top > cut - 0.1f || box.bottom < cut + 0.1f) continue;
+                bool before = false, after = false;
+                for (const auto& run : app.layoutTextRuns) {
+                    const D2D1_RECT_F line = printed(run.bounds);
+                    if (line.top < box.top || line.bottom > box.bottom || line.right <= box.left || line.left >= box.right) continue;
+                    before = before || line.bottom < cut + 0.1f;
+                    after = after || line.top > cut - 0.1f;
+                }
+                if (before != after) ++slivers;
+            }
+        }
+        check(slivers == 0, name + ": " + std::to_string(slivers) + " row(s) leave a sliver of their tint on another page");
+        for (size_t i = 0; i < frames.size(); ++i) {
+            printPreviewSetPage(app, (int)i);
+            const std::string page = name + ", page " + std::to_string(i + 1);
+            check(!texts[i].empty() && previewDarkIn(app, margin, margin, pageW - margin, pageH - margin, 160) > 20,
+                  page + " is not blank");
+            check(previewDarkIn(app, 0, pageH - margin + 1, pageW, pageH, 252) == 0, page + " prints nothing below its margin");
+            int missing = 0;
+            for (const auto& at : texts[i])  // at a third of its size a lone "-" is a light grey
+                if (previewDarkIn(app, at.left - 1, at.top - 1, at.right + 1, at.bottom + 1, bands.front().scale < 0.5f ? 240 : 190) == 0) ++missing;
+            check(missing == 0, page + ": " + std::to_string(missing) + " of " + std::to_string(texts[i].size()) + " lines are not drawn");
+        }
+        closePrintPreview(app, app.hwnd);
+    }
+
+    // A document that ends in a shrunk block ends where that is drawn, also
+    // when this is at the very foot of a page: no page comes after it
+    int blank = 0, atFoot = 0;
+    for (int steps = 14; steps < 60; ++steps) {
+        std::string chart = "```mermaid\nflowchart TD\n";
+        for (int i = 0; i < 4; ++i) chart += "S0 --> W" + std::to_string(i) + "[A wide neighbour, number " + std::to_string(i) + "]\n";
+        for (int i = 0; i < steps; ++i) chart += "S" + std::to_string(i) + " --> S" + std::to_string(i + 1) + "\n";
+        auto doc = app.parser.parse(chart + "```\n");
+        app.root = doc.root;
+        openPrintPreview(app, app.hwnd);
+        const auto& frames = app.printPreviewFrames;
+        if (!app.printShrinkBands.empty() && !frames.empty()) {
+            const auto& band = app.printShrinkBands.back();
+            const float end = band.top + (band.bottom - band.top) * band.scale;
+            const float contentH = app.printPreviewPageH - app.printPreviewMarginMm * 96.0f / 25.4f * 2;
+            const float foot = std::fmod(end, contentH);
+            atFoot += foot > contentH - 40.0f;
+            blank += frames.back().yStart >= end - 0.5f;
+        }
+        closePrintPreview(app, app.hwnd);
+    }
+    check(atFoot > 0, "some of the charts end at the foot of a page: " + std::to_string(atFoot));
+    check(blank == 0, "no page comes after a chart that ends there: " + std::to_string(blank) + " do");
+    app.printMarginMm = savedMargin;
+}
+
 // A fenced block longer than the page is left runs over the break. The cut
 // falls between two rows, so the row above ends exactly where the next page
 // starts: it belongs to the page before only, and neither page draws into
@@ -646,6 +901,59 @@ void wordFonts(App& app, const std::filesystem::path& dir) {
     app.theme = saved;
     updateTextFormats(app);
 }
+
+// #384: a print job was called "Tinta - " and the document's whole path.
+// Microsoft Print to PDF makes that the PDF's title, so a PDF passed on told
+// the folder it came from.
+void documentName(App& app) {
+    namespace fs = std::filesystem;
+    const std::string saved = app.currentFile;
+    for (const char* path : {"C:\\Notes\\Private\\Plan.md", "C:/Notes/Private/Plan.md", "\\\\server\\share\\Plan.md", "Plan.md"}) {
+        app.currentFile = path;
+        check(printJobName(app) == L"Plan.md", std::string(path) + " prints under its file's name");
+    }
+    app.currentFile.clear();
+    check(printJobName(app) == L"Untitled", "a note without a file prints as Untitled");
+    app.currentFile = saved;
+
+    HANDLE printer = nullptr;
+    wchar_t pdfPrinter[] = L"Microsoft Print to PDF";
+    if (!OpenPrinterW(pdfPrinter, &printer, nullptr)) {
+        std::cout << "Print and export: PDF title skipped (no Microsoft Print to PDF)\n";
+        return;
+    }
+    ClosePrinter(printer);
+    const std::wstring folder = L"Private folder 384", name = L"\u5B63\u5EA6\u8BA1\u5212 (draft).md";
+    const fs::path dir = fs::current_path() / folder;
+    fs::create_directories(dir);
+    fs::copy_file(fs::path(TINTA_PRINT_EXPORT_FIXTURE).parent_path() / "pdf-title-384.md", dir / name,
+                  fs::copy_options::overwrite_existing);
+    check(openDocumentInViewer(app, (dir / name).wstring()), "the PDF title fixture opens");
+    ensureLayoutComplete(app);
+    check(exportPdfFile(app, (dir / L"plan.pdf").wstring()), "the PDF export succeeds");
+
+    // The title is a string of UTF-16 bytes in brackets, a backslash before
+    // each bracket or backslash among them
+    const std::string pdf = read(dir / L"plan.pdf");
+    std::string plain;
+    for (size_t i = 0; i < pdf.size(); ++i) {
+        if (pdf[i] == '\\' && i + 1 < pdf.size()) ++i;
+        plain += pdf[i];
+    }
+    auto utf16 = [](const std::wstring& text) {
+        std::string bytes;
+        for (wchar_t c : text) (bytes += (char)(c >> 8)) += (char)(c & 0xFF);
+        return bytes;
+    };
+    const std::string title = "(\xFE\xFF" + utf16(name) + ")";
+    size_t at = plain.rfind("/Title");
+    if (at != std::string::npos) at = plain.find('(', at);
+    check(at != std::string::npos && plain.compare(at, title.size(), title) == 0, "the PDF's title is the file's name and nothing else");
+    // The first folders are what the old title kept of a long path
+    const std::wstring path = dir.wstring();
+    check(plain.find(utf16(path.substr(0, 12))) == std::string::npos && plain.find(utf16(folder)) == std::string::npos,
+          "the PDF names no folder");
+}
 }  // namespace
 
 int runPrintExportTests() {
@@ -659,9 +967,12 @@ int runPrintExportTests() {
     app.height = 900;
     updateTextFormats(app);
     nestedFlowchart(app);
+    linkMarks(app);
     listMarkerPagination(app);
+    shrunkBlockPages(app);
     codeBlockPageBreak(app);
     boxEdgesAtPageBreak(app);
+    documentName(app);
     if (!installed(app, L"SimSun") || !installed(app, L"Courier New") ||
         !installed(app, L"Georgia") || !installed(app, L"Cambria")) {
         std::cout << "Print and export: font checks skipped (fixture font missing), " << failures << " failures\n";

@@ -34,6 +34,7 @@
 #include "folding.h"
 #include "i18n.h"
 #include "selection.h"
+#include "timestamp.h"
 #include "css.h"
 #include "inspector.h"
 #include "page_style.h"
@@ -942,16 +943,19 @@ static void settingsSliderApply(App& app, int which, float mx) {
 static void shortcutAssign(App& app, KeyBinding key) {
     int row = app.shortcutEditorRow;
     if (row < 0 || row >= KEY_ACTION_COUNT) return;
-    std::string value = keyIniName(key);
-    bool found = false;
-    for (auto& kv : app.keyOverrides) {
-        if (kv.first == KEY_ACTIONS[row].name) {
-            kv.second = value;
-            found = true;
-            break;
-        }
+    // The date and time's row waits for a key that can work while editing:
+    // a function key, and not the one Help answers to there (#378)
+    if (row == KA_TIMESTAMP &&
+        (!timestampBinding(key) || keyBindingMatches(app.keymap[KA_HELP], key.key, key.isChar))) {
+        return;
     }
-    if (!found) app.keyOverrides.push_back({KEY_ACTIONS[row].name, value});
+    // The other actions keep the keys the dialog shows beside them. The
+    // custom profile took its own for them, so that a key changed in the
+    // Windows profile moved Edit from E to : and Help from F1 to ? as well
+    app.keyOverrides.clear();
+    for (int i = 0; i < KEY_ACTION_COUNT; ++i) {
+        app.keyOverrides.push_back({KEY_ACTIONS[i].name, keyIniName(i == row ? key : app.keymap[i])});
+    }
     Settings s;
     s.keyOverrides = app.keyOverrides;
     s.keyProfile = "custom";
@@ -964,6 +968,7 @@ static void closeSettings(App& app, HWND hwnd) {
     app.settingsAnimation = 0;
     app.settingsLangOpen = false;
     app.settingsKeysOpen = false;
+    app.settingsStampOpen = false;
     app.settingsDragSlider = 0;
     app.settingsHits.clear();
     app.frontmatterMenu = app.frontmatterDrag = app.frontmatterDrop = -1;
@@ -973,8 +978,19 @@ static void closeSettings(App& app, HWND hwnd) {
 
 static void settingsAction(App& app, HWND hwnd, int action) {
     if (frontmatterAction(app, action)) return;
-    // Shortcut profile picks (checked first: their base is above the
-    // language pick base)
+    // Picks from the dropdowns' lists, the highest base first
+    if (action >= SET_STAMP_PICK_BASE) {
+        // The format now, for every key press from here on, and kept (#378).
+        // The one settings.ini brought is a row that changes nothing
+        const int pick = action - SET_STAMP_PICK_BASE;
+        if (pick < TIMESTAMP_FORMAT_COUNT) {
+            app.timestampFormat = TIMESTAMP_FORMATS[pick];
+            persistTimestampFormat(app);
+        }
+        app.settingsStampOpen = false;
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return;
+    }
     if (action >= SET_KEYS_PICK_BASE) {
         int pick = action - SET_KEYS_PICK_BASE;
         const char* ids[] = {"windows", "vim", "custom"};
@@ -1006,6 +1022,7 @@ static void settingsAction(App& app, HWND hwnd, int action) {
     }
     if (action != SET_LANG_DROPDOWN) app.settingsLangOpen = false;
     if (action != SET_KEYS_DROPDOWN) app.settingsKeysOpen = false;
+    if (action != SET_STAMP_DROPDOWN) app.settingsStampOpen = false;
     switch (action) {
         case SET_CLOSE: closeSettings(app, hwnd); return;
         case SET_SECTION_GENERAL: app.settingsSection = 0; app.settingsScroll = 0.0f; break;
@@ -1189,6 +1206,9 @@ static void settingsAction(App& app, HWND hwnd, int action) {
             break;
         case SET_KEYS_DROPDOWN:
             app.settingsKeysOpen = !app.settingsKeysOpen;
+            break;
+        case SET_STAMP_DROPDOWN:
+            app.settingsStampOpen = !app.settingsStampOpen;
             break;
         case SET_EDIT_KEYS:
             app.showSettings = false;
@@ -2717,11 +2737,14 @@ void handleMouseDown(App& app, HWND hwnd, WPARAM, LPARAM lParam, bool touchTap) 
         if (app.editorShowPreview && !app.editorReadingPreview) {
             float docX = (float)x - documentViewportX(app) + app.scrollX;
             float docY = (float)y + app.scrollY;
+            // The scrollbars lie over the page: a press on one scrolls, and
+            // reaches no cell or table action under it (#372)
+            const bool onScrollbar = documentScrollbarHover(app, hwnd, x, y);
             // Table actions sit above cells. Resolve the press itself rather
             // than relying on a hover frame, including a finger's first tap.
             const int oldHover = app.hoveredTable;
             bool tableAction = false;
-            for (int i = 0; i < (int)app.tableRects.size(); ++i) {
+            for (int i = 0; i < (int)app.tableRects.size() && !onScrollbar; ++i) {
                 app.hoveredTable = i;
                 if (tableCopyButtonAt(app, x, y) || tableFitButtonAt(app, x, y)) {
                     tableAction = true;
@@ -2735,7 +2758,7 @@ void handleMouseDown(App& app, HWND hwnd, WPARAM, LPARAM lParam, bool touchTap) 
                 return; // the existing release handler invokes Fit / Copy
             }
             app.hoveredTable = oldHover;
-            if (tableEditMouseDown(app, hwnd, docX, docY)) {
+            if (!onScrollbar && tableEditMouseDown(app, hwnd, docX, docY)) {
                 app.swallowNextMouseUp = true;
                 if (touchTap && app.tableEditActive) {
                     editorPositionImeWindow(app, hwnd);
@@ -3880,9 +3903,10 @@ void handleMouseUp(App& app, HWND hwnd, WPARAM, LPARAM lParam) {
             closeSettings(app, hwnd);
             return;
         }
-        if (app.settingsLangOpen || app.settingsKeysOpen) {
+        if (app.settingsLangOpen || app.settingsKeysOpen || app.settingsStampOpen) {
             app.settingsLangOpen = false;  // click elsewhere collapses them
             app.settingsKeysOpen = false;
+            app.settingsStampOpen = false;
             InvalidateRect(hwnd, nullptr, FALSE);
         }
         return;
@@ -4751,7 +4775,9 @@ bool handleKeyDown(App& app, HWND hwnd, WPARAM wParam) {
     // bar or from the text beside it. With the bar closed F3 opens it on
     // the word searched last. A command bound to F3 keeps the key
     if (wParam == VK_F3 && !ctrl && !app.confirmExitPending &&
-        translateActionKey(app.keymap, VK_F3, false) == VK_F3) {
+        translateActionKey(app.keymap, VK_F3, false) == VK_F3 &&
+        !(app.editMode && !shiftDown && !(app.showSearch && app.searchActive) &&
+          timestampKey(app.keymap, VK_F3))) {
         searchInputRepeat(app, hwnd, shiftDown);
         return true;
     }

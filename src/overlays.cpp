@@ -17,6 +17,7 @@
 #include "settings.h"
 #include "signals.h"
 #include "i18n.h"
+#include "timestamp.h"
 #include "ui_paint.h"
 #include "touch.h"
 #include "ui_scale.h"
@@ -622,7 +623,7 @@ void paintReaderLines(App& app, ReaderPainter& painter) {
     const float gap = app.foldSections ? dpi(app, 30) * app.zoomFactor : dpi(app, 8);
     const float right = app.layoutIndent - app.scrollX - gap;
     if (right < dpi(app, 10)) return;
-    const float height = dpi(app, 16);
+    const float height = dpi(app, kReaderLineHeight);
     float next = chromeTopHeight(app);
     auto ink = themeUiText(app.theme);
     ink.a = 0.68f;
@@ -635,15 +636,14 @@ void paintReaderLines(App& app, ReaderPainter& painter) {
         if (it->firstRun < app.layoutTextRuns.size() &&
             (it + 1 == marks.end() || it->firstRun < (it + 1)->firstRun)) {
             const auto& run = app.layoutTextRuns[it->firstRun];
-            const float lineHeight = std::min(run.bounds.bottom - run.bounds.top, dpi(app, 36) * app.zoomFactor);
-            y = run.bounds.top - app.scrollY + std::max(0.0f, (lineHeight - height) * 0.5f);
+            y = readerLineTop(app, run.bounds.top, run.bounds.bottom) - app.scrollY;
         }
         if (y < next || y >= app.height) continue;
         const auto label = std::to_wstring(it->sourceLine);
         const float x = right - measureText(app, label, app.signalSmallFormat);
         if (x < 0) continue;
         painter.label(label.c_str(), D2D1::RectF(x, y, right + dpi(app, 2), y + height), ink);
-        next = y + height;
+        next = y + dpi(app, 12);  // a digit's height and a little: zoomed-out code keeps all its numbers
     }
 }
 
@@ -2331,6 +2331,7 @@ std::vector<HelpSection> helpSections(const App& app) {
         {L"Shift+F10",     tr(app, "help.edit.menu")},
         {L"[[",            tr(app, "help.sheet.link")},
         {L"Ctrl+K",        tr(app, "help.edit.link")},
+        {keyLabel(app.keymap[KA_TIMESTAMP]), tr(app, "help.edit.timestamp")},
         {live ? L"Ctrl+/, Ctrl+E" : L"Ctrl+E", tr(app, "help.edit.preview")},
         {L"Ctrl+W",        tr(app, "help.edit.word_wrap")},
         {live ? L"Ctrl+E" : L"Ctrl+Shift+E", tr(app, "editor.read_help")},
@@ -3090,8 +3091,8 @@ std::vector<SettingsGroupSpec> settingsPage(App& app, int section) {
         const SettingsRowSpec browse{settingsChipWidth(app, tr(app, "settings.browse"))};
         const wchar_t* const* open = settingsOpenLabels(app);
         const SettingsRowSpec opening{settingsSegmentsWidth(app, {open[0], open[1], open[2]}, false)};
-        page.push_back(
-            {tr(app, "settings.group.editing"), {opening, toggle, toggle, toggle, toggle, toggle, toggle}});
+        page.push_back({tr(app, "settings.group.editing"),
+                        {opening, toggle, toggle, toggle, toggle, toggle, toggle, dropdown}});
         page.push_back({tr(app, "settings.group.tools"), {browse, browse}});
     }
     return page;
@@ -3175,6 +3176,7 @@ void settingsScrollTo(App& app, float y) {
     if (app.settingsScroll != before) {
         app.settingsLangOpen = false;  // their boxes move away under them
         app.settingsKeysOpen = false;
+        app.settingsStampOpen = false;
         InvalidateRect(app.hwnd, nullptr, FALSE);
     }
 }
@@ -3619,6 +3621,16 @@ void renderSettingsOverlay(App& app) {
         toggleRow("settings.close_drafts", "settings.close_drafts.hint",
                   app.closeKeepsDrafts, SET_TOGGLE_CLOSE_DRAFTS);
         {
+            // What the date and time's key writes (#378), shown as it would
+            // write it now; the pencil opens settings.ini for one's own
+            std::wstring hint = tr(app, "settings.timestamp.hint");
+            const size_t key = hint.find(L"%s");
+            if (key != std::wstring::npos) hint.replace(key, 2, keyLabel(app.keymap[KA_TIMESTAMP]));
+            const D2D1_RECT_F slot = row(tr(app, "settings.timestamp"), hint.c_str());
+            dropdown(slot, timestampNow(app), app.settingsStampOpen, SET_STAMP_DROPDOWN, SET_OPEN_INI,
+                     app.settingsStampBox);
+        }
+        {
             // Pandoc bridge: hint shows the resolved executable when found
             pandocResolve(app);
             const D2D1_RECT_F slot = row(tr(app, "settings.pandoc"),
@@ -3753,6 +3765,26 @@ void renderSettingsOverlay(App& app) {
             actions.push_back(SET_LANG_PICK_BASE + 1 + i);
         }
         popupList(app.settingsLangBox, labels, active, actions);
+    }
+
+    if (app.settingsStampOpen && app.settingsSection == 2) {
+        SYSTEMTIME now{};
+        GetLocalTime(&now);
+        std::vector<std::wstring> labels;
+        std::vector<int> actions;
+        int active = -1;
+        for (int i = 0; i < TIMESTAMP_FORMAT_COUNT; i++) {
+            if (app.timestampFormat == TIMESTAMP_FORMATS[i]) active = i;
+            labels.push_back(timestampText(toWide(TIMESTAMP_FORMATS[i]), now));
+            actions.push_back(SET_STAMP_PICK_BASE + i);
+        }
+        if (active < 0) {
+            // One of the user's own, from settings.ini
+            active = TIMESTAMP_FORMAT_COUNT;
+            labels.push_back(timestampNow(app));
+            actions.push_back(SET_STAMP_PICK_BASE + active);
+        }
+        popupList(app.settingsStampBox, labels, active, actions);
     }
 
     // Footer hint
@@ -4165,10 +4197,11 @@ void renderCreateRefDialog(App& app) {
 
 // --- Shortcut editor (profiles follow-up) ---
 //
-// Twelve action rows with their current binding. Clicking a row arms it;
+// A row for each action with its current binding. Clicking a row arms it;
 // the next keypress becomes the binding (letters/digits/F-keys via
-// keydown, punctuation via WM_CHAR so any keyboard layout works). Every
-// edit lands in the custom profile.
+// keydown, punctuation via WM_CHAR so any keyboard layout works; the date
+// and time's row takes function keys alone). Every edit lands in the
+// custom profile.
 static const char* shortcutActionNameKey(int i) {
     switch (i) {
         case KA_SEARCH:     return "help.view.search";
@@ -4184,6 +4217,7 @@ static const char* shortcutActionNameKey(int i) {
         case KA_EDIT:       return "help.edit.enter_edit";
         case KA_HELP:       return "help.view.help";
         case KA_ANNOTATE:   return "ctx.annotate";
+        case KA_TIMESTAMP:  return "help.edit.timestamp";
     }
     return "help.view.help";
 }
@@ -4199,9 +4233,12 @@ void renderShortcutEditor(App& app) {
     app.renderTarget->FillRectangle(
         D2D1::RectF(0, 0, (float)app.width, (float)app.height), app.brush);
 
-    float rowH = dpi(app, uiscale::rowMenu);
+    // The rows draw closer in a window too short for the dialog
+    const float aroundRows = dpi(app, 100.0f + 46.0f);
+    float rowH = std::clamp((app.height - dpi(app, uiscale::sp16) - aroundRows) / KEY_ACTION_COUNT,
+                            dpi(app, uiscale::rowList - uiscale::sp4), dpi(app, uiscale::rowMenu));
     float panelW = dpi(app, 432.0f);
-    float panelH = dpi(app, 100.0f) + rowH * KEY_ACTION_COUNT + dpi(app, 46.0f);
+    float panelH = rowH * KEY_ACTION_COUNT + aroundRows;
     float px = (app.width - panelW) / 2, py = (app.height - panelH) / 2;
     D2D1_ROUNDED_RECT panel = D2D1::RoundedRect(
         D2D1::RectF(px, py, px + panelW, py + panelH), dpi(app, 12.0f), dpi(app, 12.0f));
@@ -4231,6 +4268,7 @@ void renderShortcutEditor(App& app) {
     }
 
     float rowsTop = py + dpi(app, 88.0f);
+    const float textTop = (rowH - dpi(app, 4.0f + 20.0f)) * 0.5f;  // a line stands in its row's middle
     for (int i = 0; i < KEY_ACTION_COUNT; i++) {
         float ry = rowsTop + i * rowH;
         D2D1_RECT_F row = D2D1::RectF(px + dpi(app, 16.0f), ry,
@@ -4246,12 +4284,13 @@ void renderShortcutEditor(App& app) {
         D2D1_COLOR_F c = themeUiText(base); c.a = 0.9f;
         app.brush->SetColor(c);
         app.renderTarget->DrawText(name, (UINT32)wcslen(name), fmt,
-            D2D1::RectF(row.left + dpi(app, 8.0f), row.top + dpi(app, 4.0f),
+            D2D1::RectF(row.left + dpi(app, 8.0f), row.top + textTop,
                         row.right - dpi(app, 96.0f), row.bottom), app.brush);
 
         // Key chip, right-aligned
-        std::wstring key = armed ? tr(app, "shortcuts.editor.press")
-                                 : keyLabel(app.keymap[i]);
+        std::wstring key = !armed              ? keyLabel(app.keymap[i])
+                         : i == KA_TIMESTAMP   ? std::wstring(L"F1 \x2013 F12")
+                                               : std::wstring(tr(app, "shortcuts.editor.press"));
         float chipW = dpi(app, armed ? 110.0f : 72.0f);
         D2D1_RECT_F chip = D2D1::RectF(row.right - chipW - dpi(app, 6.0f),
                                        row.top + dpi(app, 2.0f),
@@ -4265,7 +4304,7 @@ void renderShortcutEditor(App& app) {
         c = themeUiText(base); c.a = 0.95f;
         app.brush->SetColor(c);
         app.renderTarget->DrawText(key.c_str(), (UINT32)key.size(), fmt,
-            D2D1::RectF(chip.left + dpi(app, 8.0f), chip.top + dpi(app, 2.0f),
+            D2D1::RectF(chip.left + dpi(app, 8.0f), row.top + textTop,
                         chip.right - dpi(app, 4.0f), chip.bottom), app.brush);
 
         app.shortcutHits.push_back({row, i});

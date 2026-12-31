@@ -61,6 +61,30 @@ int main() {
     check(translateActionKey(keys, '?', true) == '?', "invalid binding retains default");
     check(!parseKeyName("F13").key && !parseKeyName("F1garbage").key,
           "malformed function-key settings are rejected");
+
+    // The date and time's key (#378) is the editor's: a function key
+    for (const char* profile : {"windows", "vim", "custom"}) {
+        resolveKeymap(keys, profile, {});
+        check(timestampKey(keys, VK_F5) && !timestampKey(keys, VK_F6), "F5 writes the date and time in every profile");
+        check(translateActionKey(keys, VK_F5, false) == 0, "and is no command of the reader's");
+    }
+    resolveKeymap(keys, "custom", {{"timestamp", "F8"}});
+    check(timestampKey(keys, VK_F8) && !timestampKey(keys, VK_F5) && keyIniName(keys[KA_TIMESTAMP]) == "F8",
+          "[Keys] timestamp=F8 moves it");
+    for (const char* name : {"T", "5", "Space", "Tab", ";", "F10", "F13", "nothing"}) {
+        resolveKeymap(keys, "custom", {{"timestamp", name}});
+        check(timestampKey(keys, VK_F5) && keyIniName(keys[KA_TIMESTAMP]) == "F5",
+              "a key that types, or F10, leaves it on F5");
+        check(!timestampKey(keys, 'T') && !timestampKey(keys, VK_SPACE) && !timestampKey(keys, VK_F10),
+              "and is not taken from typing");
+    }
+    // A reader's command on the same key keeps it while reading
+    resolveKeymap(keys, "custom", {{"timestamp", "F11"}});
+    check(translateActionKey(keys, VK_F11, false) == VK_F11 && timestampKey(keys, VK_F11),
+          "F11 stays the full screen while reading");
+    resolveKeymap(keys, "custom", {{"timestamp", "F6"}, {"toc", "F6"}});
+    check(translateActionKey(keys, VK_F6, false) == KEY_ACTIONS[KA_TOC].defaultKey,
+          "a command put on its key works while reading");
     std::cout << "Keymap: " << failures << " failures\n";
     return failures ? 1 : 0;
 }

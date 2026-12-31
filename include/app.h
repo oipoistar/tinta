@@ -26,6 +26,7 @@
 #include <cmath>
 
 #include "markdown.h"
+#include "mermaid.h"
 #include "keymap.h"
 #include "plantuml.h"
 #include "plantuml_queue.h"
@@ -505,6 +506,8 @@ struct Settings {
     // Closing a window with unsaved edits skips the dialog and leaves them
     // as drafts, offered back on the next launch (#252)
     bool closeKeepsDrafts = false;
+    // What the date and time's key writes while editing (#378, timestamp.h)
+    std::string timestampFormat = "yyyy-MM-dd HH:mm";
     // Page margins on every side when printing and exporting PDF, in mm
     // (#257): the preview offers 12.7, 19.05 (0.75 in) and 25.4
     float printMarginMm = 19.05f;
@@ -1190,6 +1193,8 @@ struct App {
     std::string keyProfile = "windows";
     bool settingsKeysOpen = false;      // profile dropdown popup expanded
     D2D1_RECT_F settingsKeysBox{};      // dropdown value box (set in render)
+    bool settingsStampOpen = false;     // the date and time formats' (#378)
+    D2D1_RECT_F settingsStampBox{};
     // Session copy of the [Keys] overrides (the custom profile); the
     // shortcut editor edits these, WM_DESTROY writes them back
     std::vector<std::pair<std::string, std::string>> keyOverrides;
@@ -1748,7 +1753,8 @@ struct App {
         D2D1_COLOR_F color{};
         float stroke = 1.0f;
         float arrowSize = 8.0f;
-        bool directed = true;
+        mermaid::EdgeMark startMark = mermaid::EdgeMark::None;
+        mermaid::EdgeMark endMark = mermaid::EdgeMark::None;
         bool dashed = false;
     };
     // Clickable task checkboxes (document coordinates)
@@ -2004,6 +2010,7 @@ struct App {
     bool editorHighlight = true;     // #268
     bool showWordCount = true;       // #240
     bool closeKeepsDrafts = false;   // #252
+    std::string timestampFormat = "yyyy-MM-dd HH:mm";  // #378
     fm::Settings frontmatter;
     float editRailAnim = 0.0f;       // rail slide-in 0..1
     // Whether the last frame painted showed the rail: edit mode slides it

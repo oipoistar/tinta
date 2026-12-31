@@ -24,13 +24,6 @@ struct NodeSpec {
     size_t sourceOffset = 0;
 };
 
-struct ArrowSpec {
-    bool directed = true;
-    bool dashed = false;
-    float strokeScale = 1.0f;
-    std::string label;
-};
-
 struct Delimiter {
     std::string_view open;
     std::string_view close;
@@ -40,7 +33,7 @@ struct Delimiter {
 constexpr Delimiter kDelimiters[] = {
     { "((", "))", NodeShape::Circle },
     { "([", "])", NodeShape::Stadium },
-    { "[(", ")]", NodeShape::RoundedRectangle },
+    { "[(", ")]", NodeShape::Cylinder },
     { "[[", "]]", NodeShape::Rectangle },
     { "{{", "}}", NodeShape::Hexagon },
     { "[/", "/]", NodeShape::Rectangle },
@@ -96,19 +89,34 @@ std::string_view readWord(std::string_view value, size_t& position) {
     return value.substr(start, position - start);
 }
 
+// The most edges "A & B --> C & D" may bring a chart to: a short line of
+// names on each side would otherwise be an edge for every pair of them
+constexpr size_t kMaxFannedEdges = 2000;
+
 // A Mermaid link. A longer one (--->, ===>, -..->, ----) is the same edge
 // as its short form: Mermaid stretches it over more ranks, which Tinta's
 // layout does not, since an edge across ranks would go round them.
 struct Link {
-    size_t length = 0;         // 0: no whole link here
-    bool unsupported = false;  // circle or cross ends, ~~~: not drawn
-    bool directed = false;
+    size_t length = 0;  // 0: no whole link here
+    EdgeMark start = EdgeMark::None;
+    EdgeMark end = EdgeMark::None;
     bool dashed = false;
+    bool hidden = false;  // ~~~
     float strokeScale = 1.0f;
 };
 
+EdgeMark markOf(char c) {
+    switch (c) {
+        case '<':
+        case '>': return EdgeMark::Arrow;
+        case 'o': return EdgeMark::Circle;
+        case 'x': return EdgeMark::Cross;
+        default: return EdgeMark::None;
+    }
+}
+
 // The link at position, or the end of dotted edge text (.->, ..-) when
-// dottedEnd is set
+// dottedEnd is set. A mark at its start is markedLinkAt's.
 Link linkAt(std::string_view value, size_t position, bool dottedEnd = false) {
     auto at = [&](size_t i) { return i < value.size() ? value[i] : '\0'; };
     Link link;
@@ -123,28 +131,35 @@ Link linkAt(std::string_view value, size_t position, bool dottedEnd = false) {
         end++;
         link.dashed = true;
     } else if (first == '-' || first == '=') {
-        // Solid and thick: two or more before a '>', three or more open
+        // Solid and thick: two or more before a mark, three or more open
         while (at(end) == first) end++;
         if (end - position < 2) return link;
         link.strokeScale = first == '=' ? 2.0f : 1.0f;
-        if (at(end) != '>' && end - position < 3) {
-            // "--" and "==" open edge text, but --o and --x are ends
-            link.unsupported = at(end) == 'o' || at(end) == 'x';
-            return link;
-        }
+        // "--" and "==" on their own open edge text
+        if (end - position < 3 && (at(end) == '<' || markOf(at(end)) == EdgeMark::None)) return link;
     } else {
         while (at(end) == '~') end++;
-        link.unsupported = end - position >= 3;  // ~~~, an invisible link
+        link.hidden = end - position >= 3;
+        if (link.hidden) link.length = end - position;
         return link;
     }
-    if (at(end) == '>') {
-        link.directed = true;
-        end++;
-    } else if (at(end) == 'o' || at(end) == 'x') {
-        link.unsupported = true;
-        return link;
-    }
+    if (at(end) != '<' && markOf(at(end)) != EdgeMark::None) link.end = markOf(at(end++));
     link.length = end - position;
+    return link;
+}
+
+// linkAt with the mark a line may start with: <-->, o--o, x--x. As in
+// Mermaid it is drawn where the line ends in the same mark, and passed over
+// where it does not (<---, x-->).
+Link markedLinkAt(std::string_view value, size_t position, bool dottedEnd = false) {
+    Link link = linkAt(value, position, dottedEnd);
+    if (link.length > 0 || position >= value.size() || value[position] == '>') return link;
+    const EdgeMark start = markOf(value[position]);
+    if (start == EdgeMark::None) return link;
+    link = linkAt(value, position + 1, dottedEnd);
+    if (link.length == 0 || link.hidden) return Link{};
+    link.length++;
+    if (link.end == start) link.start = start;
     return link;
 }
 
@@ -154,9 +169,10 @@ bool opensLinkText(std::string_view value, size_t position) {
            startsWithAt(value, position, "-.");
 }
 
+// An arrow in a run of characters. The 'o' or 'x' before one belongs to the
+// name it ends (Ao--oB), and '<' ends a name by itself
 bool isArrowAt(std::string_view value, size_t position) {
-    const Link link = linkAt(value, position);
-    return link.length > 0 || link.unsupported || opensLinkText(value, position);
+    return linkAt(value, position).length > 0 || opensLinkText(value, position);
 }
 
 // The ']' closing the unquoted label of an asymmetric node (id>text])
@@ -525,7 +541,7 @@ bool parseNodeSpec(std::string_view line, size_t& position, size_t sourceOffset,
         position += 3;
         size_t classStart = position;
         while (position < line.size() && !isSpace(line[position]) &&
-               line[position] != ';' && !isArrowAt(line, position)) {
+               line[position] != ';' && line[position] != '<' && !isArrowAt(line, position)) {
             position++;
         }
         if (position == classStart) {
@@ -562,9 +578,9 @@ size_t skipQuotedString(std::string_view line, size_t position) {
     return position;
 }
 
-bool parseArrow(std::string_view line, size_t& position, ArrowSpec& arrow,
-                std::string& error,
-                std::unordered_set<std::string>* edgeIds = nullptr) {
+bool parseArrow(std::string_view line, size_t& position, Link& link,
+                std::string& label, std::string& error,
+                std::unordered_set<std::string>& edgeIds) {
     skipSpaces(line, position);
 
     // Mermaid 11 edge IDs ("A e1@--> B") name the edge for styling and
@@ -578,51 +594,56 @@ bool parseArrow(std::string_view line, size_t& position, ArrowSpec& arrow,
         }
         if (probe > position && probe + 1 < line.size() &&
             line[probe] == '@' &&
-            (line[probe + 1] == '-' || line[probe + 1] == '=' ||
-             line[probe + 1] == '.')) {
-            if (edgeIds) {
-                edgeIds->insert(
-                    std::string(line.substr(position, probe - position)));
-            }
+            (markedLinkAt(line, probe + 1).length > 0 ||
+             opensLinkText(line, probe + 1 + (markOf(line[probe + 1]) != EdgeMark::None)))) {
+            edgeIds.insert(
+                std::string(line.substr(position, probe - position)));
             position = probe + 1;
         }
     }
 
-    Link link = linkAt(line, position);
-    if (link.unsupported) {
-        error = "Unsupported edge syntax";
-        return false;
-    }
+    link = markedLinkAt(line, position);
+    const EdgeMark start = position < line.size() && line[position] != '>'
+        ? markOf(line[position]) : EdgeMark::None;
+    const size_t opening = position + (start != EdgeMark::None);
     if (link.length > 0) {
         position += link.length;
-    } else if (opensLinkText(line, position)) {
+    } else if (opensLinkText(line, opening)) {
         // "-- text -->", "== text ==>", "-. text .->": the text runs to the
         // first link of its own kind; a quoted text may hold anything, an
         // arrow included
-        const char kind = line[position + 1];
-        size_t textStart = position + 2;
-        skipSpaces(line, textStart);
-        size_t textEnd = skipQuotedString(line, textStart);
+        const char kind = line[opening + 1];
+        const size_t textStart = opening + 2;
+        size_t textEnd = textStart;
+        skipSpaces(line, textEnd);
+        textEnd = skipQuotedString(line, textEnd);
         for (; textEnd < line.size(); textEnd++) {
-            link = linkAt(line, textEnd, kind == '.');
-            if (link.length > 0 && (kind == '.' || (!link.dashed &&
-                                                    (link.strokeScale > 1.0f) == (kind == '=')))) {
+            // An 'o' or 'x' that ends a word of the text is no mark
+            const bool letter = line[textEnd] == 'o' || line[textEnd] == 'x';
+            if (letter && !isSpace(line[textEnd - 1])) continue;
+            link = markedLinkAt(line, textEnd);
+            if (kind == '.' && !(link.length > 0 && link.dashed)) {
+                link = markedLinkAt(line, textEnd, true);
+            }
+            if (link.length > 0 && !link.hidden && link.dashed == (kind == '.') &&
+                (link.strokeScale > 1.0f) == (kind == '=')) {
                 break;
             }
         }
-        if (textEnd >= line.size()) {
+        // A mark at the start has its twin at the end, or Mermaid has no
+        // such link
+        if (textEnd >= line.size() ||
+            (start != EdgeMark::None && (link.end != start || link.start != EdgeMark::None))) {
             error = "Unsupported edge syntax";
             return false;
         }
-        arrow.label = decodeEdgeLabel(line.substr(position + 2, textEnd - position - 2));
+        if (start != EdgeMark::None) link.start = start;
+        label = decodeEdgeLabel(line.substr(textStart, textEnd - textStart));
         position = textEnd + link.length;
     } else {
         error = "Expected a Mermaid edge";
         return false;
     }
-    arrow.directed = link.directed;
-    arrow.dashed = link.dashed;
-    arrow.strokeScale = link.strokeScale;
 
     skipSpaces(line, position);
     if (position < line.size() && line[position] == '|') {
@@ -631,7 +652,7 @@ bool parseArrow(std::string_view line, size_t& position, ArrowSpec& arrow,
             error = "Unterminated edge label";
             return false;
         }
-        arrow.label = decodeEdgeLabel(line.substr(position + 1, labelEnd - position - 1));
+        label = decodeEdgeLabel(line.substr(position + 1, labelEnd - position - 1));
         position = labelEnd + 1;
     }
     return true;
@@ -661,6 +682,25 @@ size_t ensureNode(Diagram& diagram, std::unordered_map<std::string, size_t>& nod
     if (!spec.className.empty()) node.className = spec.className;
     node.sourceOffset = std::min(node.sourceOffset, spec.sourceOffset);
     return existing->second;
+}
+
+// The nodes at one end of an edge: "A & B" names two. As in Mermaid the '&'
+// stands between blanks; A&B is one name
+bool parseNodes(std::string_view line, size_t& position, size_t sourceOffset,
+                Diagram& diagram, std::unordered_map<std::string, size_t>& nodeIds,
+                std::vector<size_t>& nodes, std::string& error) {
+    nodes.clear();
+    while (true) {
+        NodeSpec spec;
+        if (!parseNodeSpec(line, position, sourceOffset, spec, error)) return false;
+        nodes.push_back(ensureNode(diagram, nodeIds, spec));
+        skipSpaces(line, position);
+        if (position >= line.size() || line[position] != '&' || !isSpace(line[position - 1]) ||
+            (position + 1 < line.size() && !isSpace(line[position + 1]))) {
+            return true;
+        }
+        position++;
+    }
 }
 
 bool parseDirection(std::string_view value, Direction& direction) {
@@ -970,36 +1010,34 @@ ParseResult parse(std::string_view source) {
             } else {
                 position = 0;
                 size_t nodesBefore = result.diagram.nodes.size();
-                NodeSpec currentSpec;
+                std::vector<size_t> current, next;
                 std::string error;
-                if (!parseNodeSpec(line, position, lineOffset, currentSpec, error)) {
+                if (!parseNodes(line, position, lineOffset, result.diagram, nodeIds, current, error)) {
                     return fail(std::move(result), lineNumber, std::move(error));
                 }
-                size_t currentNode = ensureNode(result.diagram, nodeIds, currentSpec);
 
                 while (true) {
                     skipSpaces(line, position);
                     if (position >= line.size()) break;
 
-                    ArrowSpec arrow;
-                    if (!parseArrow(line, position, arrow, error, &edgeIds)) {
+                    Link link;
+                    std::string label;
+                    if (!parseArrow(line, position, link, label, error, edgeIds) ||
+                        !parseNodes(line, position, lineOffset, result.diagram, nodeIds, next, error)) {
                         return fail(std::move(result), lineNumber, std::move(error));
                     }
-
-                    NodeSpec nextSpec;
-                    if (!parseNodeSpec(line, position, lineOffset, nextSpec, error)) {
-                        return fail(std::move(result), lineNumber, std::move(error));
+                    auto& edges = result.diagram.edges;
+                    if (current.size() * next.size() > 1 &&
+                        edges.size() + current.size() * next.size() > kMaxFannedEdges) {
+                        return fail(std::move(result), lineNumber, "Too many edges");
                     }
-                    size_t nextNode = ensureNode(result.diagram, nodeIds, nextSpec);
-                    result.diagram.edges.push_back({
-                        currentNode,
-                        nextNode,
-                        std::move(arrow.label),
-                        arrow.directed,
-                        arrow.dashed,
-                        arrow.strokeScale,
-                    });
-                    currentNode = nextNode;
+                    for (size_t from : current) {
+                        for (size_t to : next) {
+                            edges.push_back({from, to, label, link.start, link.end,
+                                             link.dashed, link.strokeScale, link.hidden});
+                        }
+                    }
+                    current.swap(next);
                 }
 
                 // Nodes first defined inside an open subgraph belong to it
@@ -1095,31 +1133,150 @@ Rect groupBox(const Diagram& diagram, size_t subgraph,
     return box;
 }
 
-// What the edges of one layout share: the lanes taken beside the nodes and
-// the labels set down so far
+// The strip at the top of a group's box that its title takes
+Rect titleStrip(const Rect& box, float width, const LayoutOptions& options) {
+    const float middle = (box.left + box.right) * 0.5f;
+    return {middle - width * 0.5f, box.top, middle + width * 0.5f, box.top + options.groupTitle};
+}
+
+// An edge's label and where its centre may be moved to with the line still
+// through it: along the line, from `low` to `high`, and up to `aside` to
+// either side of it
+struct LabelTrack {
+    Rect* label = nullptr;
+    bool vertical = false;
+    float low = 0.0f;
+    float high = 0.0f;
+    float aside = 0.0f;
+};
+
+// What the edges of one layout share: the lanes taken beside the nodes, and
+// their labels
 struct EdgeLanes {
     size_t taken = 0;
-    std::vector<Rect> labels;
+    std::vector<LabelTrack> labels;
 };
+
+// Sets the labels of one layout. Each starts on the middle of its line and
+// stays there unless it meets another label, a node or a group's title. One
+// that does takes the nearest clear place on its own line, along it or a
+// little to its side, those with the shortest way to go first. Only where
+// that has no room the label stands beside its line (#375).
+void settleLabels(const std::vector<LabelTrack>& labels, const std::vector<Rect>& solids,
+                  const LayoutOptions& options) {
+    constexpr float touch = 0.01f;
+    auto meets = [&](const Rect& a, const Rect& b) {
+        return a.left + touch < b.right && a.right > b.left + touch &&
+               a.top + touch < b.bottom && a.bottom > b.top + touch;
+    };
+    std::vector<bool> settled(labels.size(), true);
+    std::vector<size_t> moving;
+    for (size_t i = 0; i < labels.size(); i++) {
+        const Rect& rect = *labels[i].label;
+        bool clear = std::none_of(solids.begin(), solids.end(),
+                                  [&](const Rect& solid) { return meets(rect, solid); });
+        for (size_t j = 0; clear && j < labels.size(); j++) {
+            clear = j == i || !meets(rect, *labels[j].label);
+        }
+        if (!clear) moving.push_back(i);
+    }
+    for (size_t i : moving) settled[i] = false;
+    std::stable_sort(moving.begin(), moving.end(), [&](size_t a, size_t b) {
+        return labels[a].high - labels[a].low < labels[b].high - labels[b].low;
+    });
+
+    // What lies along the line: where the label's centre cannot be, in the
+    // line's direction and across it
+    struct Taken {
+        float low, high;
+        float left, right;
+    };
+    std::vector<Taken> taken;
+    std::vector<float> asides;
+    for (size_t i : moving) {
+        const LabelTrack& track = labels[i];
+        Rect& label = *track.label;
+        const float halfX = (label.right - label.left) * 0.5f;
+        const float halfY = (label.bottom - label.top) * 0.5f;
+        const float start = track.vertical ? label.top + halfY : label.left + halfX;
+        const float line = track.vertical ? label.left + halfX : label.top + halfY;
+
+        float best = start, bestAside = 0.0f;
+        float shortest = kNoBox;  // the way there
+        auto search = [&](float aside) {
+            auto offer = [&](float from, float to) {
+                if (from > to) return;
+                const float at = std::min(std::max(start, from), to);
+                const float way = std::abs(at - start) + std::abs(aside);
+                if (way >= shortest) return;
+                shortest = way;
+                best = at;
+                bestAside = aside;
+            };
+            float low = track.low;
+            for (const Taken& other : taken) {
+                if (line + aside <= other.left + touch || line + aside >= other.right - touch) continue;
+                offer(low, std::min(other.low, track.high));
+                low = std::max(low, other.high);
+            }
+            offer(low, track.high);
+        };
+
+        // On the line, a gap away from everything; else as far to the side
+        // as it takes, where the label may touch
+        for (const bool onLine : {true, false}) {
+            const float gaps = onLine ? 1.0f : 0.0f;
+            taken.clear();
+            asides.assign(1, 0.0f);
+            auto avoid = [&](const Rect& other, float gap) {
+                const float x = halfX + gap, y = halfY + gap;
+                const Taken place = track.vertical
+                    ? Taken{other.top - y, other.bottom + y, other.left - x, other.right + x}
+                    : Taken{other.left - x, other.right + x, other.top - y, other.bottom + y};
+                if (place.low >= track.high || place.high <= track.low) return;
+                taken.push_back(place);
+                asides.push_back(place.left - line);
+                asides.push_back(place.right - line);
+            };
+            for (const Rect& solid : solids) avoid(solid, options.arrow * gaps);
+            for (size_t j = 0; j < labels.size(); j++) {
+                if (settled[j]) avoid(*labels[j].label, options.labelStep * gaps);
+            }
+            std::sort(taken.begin(), taken.end(), [](const Taken& a, const Taken& b) { return a.low < b.low; });
+            std::sort(asides.begin(), asides.end(), [](float a, float b) { return std::abs(a) < std::abs(b); });
+            for (const float aside : asides) {
+                if (std::abs(aside) >= shortest || (onLine && std::abs(aside) > track.aside)) break;
+                search(aside);
+            }
+            if (shortest < kNoBox) break;
+        }
+        shift(label, track.vertical ? bestAside : best - start, track.vertical ? best - start : bestAside);
+        settled[i] = true;
+    }
+}
 
 // What a rank of a layout covers along the layout's direction
 struct RankBand {
     float low = kNoBox;
     float high = -kNoBox;
     bool block = false;  // a block is among its items
+
+    void cover(const Rect& rect, bool vertical, bool isBlock) {
+        low = std::min(low, vertical ? rect.top : rect.left);
+        high = std::max(high, vertical ? rect.bottom : rect.right);
+        block = block || isBlock;
+    }
 };
 
 // Where an edge to the next rank bends: half way between its two nodes. A
 // block is far longer than a node of its rank, and half way from that node
 // can lie beside the block, the edge then running through it; the bend
 // moves into the gap between the two ranks
-float clearBend(float bend, const std::vector<RankBand>* bands, size_t fromRank,
+float clearBend(float bend, const std::vector<RankBand>& bands, size_t fromRank,
                 size_t toRank, float margin) {
-    if (!bands || fromRank >= bands->size() || toRank >= bands->size()) {
-        return bend;
-    }
-    const RankBand& from = (*bands)[fromRank];
-    const RankBand& to = (*bands)[toRank];
+    if (fromRank >= bands.size() || toRank >= bands.size()) return bend;
+    const RankBand& from = bands[fromRank];
+    const RankBand& to = bands[toRank];
     if (!from.block && !to.block) return bend;
     float low = from.high <= to.low ? from.high : to.high;
     float high = from.high <= to.low ? to.low : from.low;
@@ -1127,17 +1284,25 @@ float clearBend(float bend, const std::vector<RankBand>* bands, size_t fromRank,
     return std::min(std::max(bend, low + margin), high - margin);
 }
 
-// One edge between two nodes of a layout that runs along `direction`
-EdgeRoute routeEdge(const Diagram& diagram, size_t edgeIndex, Direction direction,
-                    const std::vector<Rect>& nodes,
-                    const std::vector<size_t>& ranks,
-                    const std::vector<float>& rankBends, const std::vector<Rect>& groups,
-                    const LayoutOptions& options, EdgeLanes& lanes,
-                    const std::vector<RankBand>* bands = nullptr) {
+bool hasLabel(const LayoutOptions& options, size_t edge) {
+    return edge < options.edgeLabels.size() &&
+           (options.edgeLabels[edge].width > 0.0f || options.edgeLabels[edge].height > 0.0f);
+}
+
+// One edge between two nodes of a layout that runs along `direction`. Its
+// label is on the middle of the line until settleLabels has seen them all,
+// so `route` stays where it is until then.
+void routeEdge(const Diagram& diagram, size_t edgeIndex, Direction direction,
+               const std::vector<Rect>& nodes,
+               const std::vector<size_t>& ranks,
+               const std::vector<float>& rankBends, const std::vector<Rect>& groups,
+               const LayoutOptions& options, EdgeLanes& lanes,
+               const std::vector<RankBand>& bands, EdgeRoute& route) {
     const Edge& edge = diagram.edges[edgeIndex];
+    // An invisible link with no text has nothing to draw, and takes no lane
+    if (edge.hidden && !hasLabel(options, edgeIndex)) return;
     const Rect& from = nodes[edge.from];
     const Rect& to = nodes[edge.to];
-    EdgeRoute route;
 
     // A node's left side at mid-height, where a notch has its tip
     auto leftSide = [&](size_t node) {
@@ -1209,10 +1374,8 @@ EdgeRoute routeEdge(const Diagram& diagram, size_t edgeIndex, Direction directio
                     const auto& box = groups[s];
                     if (isEmpty(box) || box.top >= node.top ||
                         box.top + options.groupTitle <= middleY) continue;
-                    const float cx = (box.left + box.right) * 0.5f;
-                    const float half = options.groupTitles[s] * 0.5f;
-                    if (std::abs(x - cx) < half)
-                        grow(blocked, {cx - half, box.top, cx + half, box.top + options.groupTitle});
+                    const Rect title = titleStrip(box, options.groupTitles[s], options);
+                    if (x > title.left && x < title.right) grow(blocked, title);
                 }
                 return blocked;
             };
@@ -1289,48 +1452,36 @@ EdgeRoute routeEdge(const Diagram& diagram, size_t edgeIndex, Direction directio
         }
     }
 
-    if (edgeIndex >= options.edgeLabels.size()) return route;
+    if (!hasLabel(options, edgeIndex)) return;
     const Size& label = options.edgeLabels[edgeIndex];
-    if (label.width <= 0.0f && label.height <= 0.0f) return route;
-
     size_t middle = route.points.size() / 2;
     if (!selfLoop && route.points.size() == 5 && direction == Direction::BottomToTop) ++middle;
-    const Point& middleStart = route.points[middle - 1];
-    const Point& middleEnd = route.points[middle];
+    const Point middleStart = route.points[middle - 1];
+    const Point middleEnd = route.points[middle];
     float centerX = (middleStart.x + middleEnd.x) * 0.5f;
     float centerY = (middleStart.y + middleEnd.y) * 0.5f;
-    auto chipAt = [&](float cx, float cy) {
-        return Rect{cx - label.width * 0.5f, cy - label.height * 0.5f,
-                    cx + label.width * 0.5f, cy + label.height * 0.5f};
-    };
-    Rect labelRect = chipAt(centerX, centerY);
-
-    // Parallel exterior lanes sit only a few pixels apart, so their
-    // midpoint chips stack on top of each other — slide an overlapping
-    // chip along its own segment until it finds space
-    bool segVertical = std::abs(middleEnd.x - middleStart.x) <
-                       std::abs(middleEnd.y - middleStart.y);
-    float stepX = segVertical ? 0.0f : label.width + options.labelStep;
-    float stepY = segVertical ? label.height + options.labelStep : 0.0f;
-    auto overlapsPlaced = [&](const Rect& rect) {
-        for (const auto& placed : lanes.labels) {
-            if (rect.left < placed.right && rect.right > placed.left &&
-                rect.top < placed.bottom && rect.bottom > placed.top) {
-                return true;
-            }
-        }
-        return false;
-    };
-    for (int attempt = 1; attempt <= 8 && overlapsPlaced(labelRect); attempt++) {
-        float side = (attempt % 2 == 1) ? 1.0f : -1.0f;
-        float magnitude = static_cast<float>((attempt + 1) / 2);
-        labelRect = chipAt(centerX + stepX * side * magnitude,
-                           centerY + stepY * side * magnitude);
-    }
-    lanes.labels.push_back(labelRect);
     route.hasLabel = true;
-    route.label = labelRect;
-    return route;
+    route.label = {centerX - label.width * 0.5f, centerY - label.height * 0.5f,
+                   centerX + label.width * 0.5f, centerY + label.height * 0.5f};
+
+    // It may move along that part of the line, past a corner too as long as
+    // the line still runs through it, or along all of a straight edge
+    LabelTrack track;
+    track.label = &route.label;
+    const float alongX = std::abs(middleEnd.x - middleStart.x);
+    const float alongY = std::abs(middleEnd.y - middleStart.y);
+    const bool straight = alongX == alongY;
+    track.vertical = straight ? isVertical(direction) : alongX < alongY;
+    const Point& first = straight ? route.points.front() : middleStart;
+    const Point& last = straight ? route.points.back() : middleEnd;
+    auto reach = [&](float length) {
+        return length * 0.5f - std::min(length * 0.25f, options.labelRankGap * 0.5f);
+    };
+    const float past = straight ? 0.0f : reach(track.vertical ? label.height : label.width);
+    track.low = (track.vertical ? std::min(first.y, last.y) : std::min(first.x, last.x)) - past;
+    track.high = (track.vertical ? std::max(first.y, last.y) : std::max(first.x, last.x)) + past;
+    track.aside = reach(track.vertical ? label.width : label.height);
+    lanes.labels.push_back(track);
 }
 
 // A flowchart is one layout, or several: a subgraph that has a direction of
@@ -1905,22 +2056,63 @@ private:
             return;
         }
         // A block's box holds its edges too: the lanes of those that turn
-        // back or skip a rank, and the labels
+        // back or skip a rank, and the labels. All as place() has them.
+        std::vector<RankBand> bands(ranks.size());
+        for (size_t i = 0; i < itemCount; i++) bands[rank[i]].cover(rects[i], vertical, items[i].block);
+        std::vector<Rect> solids = rects;
+        for (size_t s = 0; s < groupCount && s < options.groupTitles.size(); s++) {
+            if (!block[s] && groupScope[s] == scope && !isEmpty(result.groups[s])) {
+                solids.push_back(titleStrip(result.groups[s], options.groupTitles[s], options));
+            }
+        }
         EdgeLanes lanes;
-        for (size_t e : scopeEdges) {
-            EdgeRoute route = routeEdge(diagram, e, direction, result.nodes,
-                                        result.ranks, result.rankBends, result.groups, options, lanes);
-            for (const Point& point : route.points) {
+        std::vector<EdgeRoute> routes(scopeEdges.size());
+        for (size_t i = 0; i < scopeEdges.size(); i++) {
+            routeEdge(diagram, scopeEdges[i], direction, result.nodes, result.ranks,
+                      result.rankBends, result.groups, options, lanes, bands, routes[i]);
+        }
+        settleLabels(lanes.labels, solids, options);
+        for (size_t i = 0; i < routes.size(); i++) {
+            if (routes[i].hasLabel) grow(bounds, routes[i].label);
+            if (diagram.edges[scopeEdges[i]].hidden) continue;
+            for (const Point& point : routes[i].points) {
                 grow(bounds, {point.x - options.arrow, point.y - options.arrow,
                               point.x + options.arrow, point.y + options.arrow});
             }
-            if (route.hasLabel) grow(bounds, route.label);
         }
         blockBounds[scope] = bounds;
     }
 };
 
 } // namespace
+
+MarkShape markShape(EdgeMark mark, Point end, Point previous, float size) {
+    MarkShape shape;
+    float dx = end.x - previous.x;
+    float dy = end.y - previous.y;
+    const float length = std::sqrt(dx * dx + dy * dy);
+    if (mark == EdgeMark::None || length <= 0.001f) return shape;
+    dx /= length;
+    dy /= length;
+    const float half = size * 0.5f;
+    auto at = [&](float back, float side) {
+        return Point{end.x - dx * back + dy * side, end.y - dy * back - dx * side};
+    };
+    if (mark == EdgeMark::Circle) {
+        shape.centre = at(half, 0.0f);
+        shape.radius = half;
+        return shape;
+    }
+    // An arrow's wings meet at the end of the line; a cross stands just
+    // short of it
+    const bool cross = mark == EdgeMark::Cross;
+    for (const float side : {half, -half}) {
+        shape.tip[shape.strokes] = cross ? at(size * 0.25f, -side) : end;
+        shape.wing[shape.strokes] = at(cross ? size * 1.25f : size, side);
+        shape.strokes++;
+    }
+    return shape;
+}
 
 LayoutOptions drawingOptions(float scale) {
     LayoutOptions options;
@@ -1995,18 +2187,17 @@ Placement place(const Diagram& diagram, const Layout& layout,
         }
     }
 
-    // What each rank of each layout covers, for the edges that pass a block
+    // What each rank of each layout covers, for the edges that pass a block,
+    // and what the labels there keep clear of
     std::vector<std::vector<RankBand>> bands(groupCount + 1);
+    std::vector<std::vector<Rect>> solids(groupCount + 1);
     auto cover = [&](size_t scope, size_t rank, const Rect& rect, bool block) {
         if (scope >= bands.size()) return;
         Direction direction = scope == 0 ? diagram.direction
                                          : diagram.subgraphs[scope - 1].direction;
         if (bands[scope].size() <= rank) bands[scope].resize(rank + 1);
-        RankBand& band = bands[scope][rank];
-        band.low = std::min(band.low, isVertical(direction) ? rect.top : rect.left);
-        band.high = std::max(band.high,
-                             isVertical(direction) ? rect.bottom : rect.right);
-        if (block) band.block = true;
+        bands[scope][rank].cover(rect, isVertical(direction), block);
+        solids[scope].push_back(rect);
     };
     for (size_t node = 0; node < nodeCount; node++) {
         if (node < layout.ranks.size()) {
@@ -2014,8 +2205,12 @@ Placement place(const Diagram& diagram, const Layout& layout,
         }
     }
     for (size_t s = 0; s < groupCount; s++) {
-        if (layout.blocks[s] && !isEmpty(placed.groups[s])) {
+        if (isEmpty(placed.groups[s])) continue;
+        if (layout.blocks[s]) {
             cover(layout.groupScopes[s], layout.groupRanks[s], placed.groups[s], true);
+        } else if (s < options.groupTitles.size() && layout.groupScopes[s] < solids.size()) {
+            solids[layout.groupScopes[s]].push_back(
+                titleStrip(placed.groups[s], options.groupTitles[s], options));
         }
     }
 
@@ -2026,9 +2221,15 @@ Placement place(const Diagram& diagram, const Layout& layout,
         if (edge.from >= nodeCount || edge.to >= nodeCount) continue;
         size_t scope = layout.scopes[edge.from];
         if (scope >= lanes.size()) continue;
-        placed.edges[e] = routeEdge(diagram, e, layout.directions[edge.from],
-                                    placed.nodes, layout.ranks, layout.rankBends, placed.groups, options,
-                                    lanes[scope], &bands[scope]);
+        routeEdge(diagram, e, layout.directions[edge.from], placed.nodes, layout.ranks,
+                  layout.rankBends, placed.groups, options, lanes[scope], bands[scope],
+                  placed.edges[e]);
+    }
+    for (size_t scope = 0; scope < lanes.size(); scope++) {
+        settleLabels(lanes[scope].labels, solids[scope], options);
+    }
+    for (size_t e = 0; e < diagram.edges.size(); e++) {
+        if (diagram.edges[e].hidden) placed.edges[e].points.clear();
     }
     return placed;
 }

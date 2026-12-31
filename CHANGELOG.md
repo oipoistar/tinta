@@ -7,13 +7,20 @@
 - Preview themes from the title bar and switch between light and dark favorites. By @herbertyeung (#377)
 - Press Ctrl+B in reading view to preview nearby files and open them in tabs. Previews include unsaved edits from open tabs. By @herbertyeung (#377)
 - Choose vertical tabs in reading view and switch between open tabs and nearby files in one resizable sidebar. Suggested by @m2acgi (#376)
-- Show Markdown source line numbers beside rendered blocks under Settings → Appearance. Suggested by @Nuqear (#374)
+- Show Markdown source line numbers beside rendered blocks, list items and lines of code under Settings → Appearance. Suggested by @Nuqear (#374)
+- Press `F5` while editing to insert the date and time in Source, Live, a table cell or a sheet's card. Pick the format in Settings → Editor, or write your own in `settings.ini`. Change the key under Settings → General → Keyboard shortcuts. Suggested by @kaze-gif (#378)
+- Mermaid flowcharts draw links that point both ways (`<-->`, `<==>`, `<-.->`), end in a circle or a cross (`--o`, `--x`) or stay invisible (`~~~`), and join several nodes with `&`. Databases have their cylinder shape. Reported by @vimbackground (#375)
 - Links you have opened turn a muted shade of the link color until Tinta closes, so you can see which ones you have already followed.
 
 ### Fixed
 
 - A single document title now has the contrast of an active tab. Reported by @go4399 (#370)
 - Keep the selected range visible in Replace and select another passage without closing the bar. Reported by @a86022 (#373)
+- Dragging a scrollbar over a wide table scrolls instead of opening one of its cells. Reported by @moleculemove (#372)
+- Text on Mermaid links stays on its own line, or right beside it in a crowded chart, and no longer covers a node or other text. (#375)
+- Printouts and PDFs no longer lose lines or cut them in two where a diagram, table or code block is shrunk to fit the paper, and no blank page follows it. (#375)
+- Changing one shortcut in the Windows profile leaves the others alone. Edit moved from `E` to `:` and Help from `F1` to `?`. (#378)
+- A PDF's title and the print queue show the file's name without the folder it is in. The manual explains what else Windows writes into a PDF and how to remove it. Reported by @Tom-Furrer (#384)
 
 ## [v4.3.0] - 2026-12-17
 

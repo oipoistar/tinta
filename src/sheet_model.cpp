@@ -1588,8 +1588,13 @@ bool importFlowchart(std::string_view text, FlowImport& out, float cardWidth, fl
         out.cards.push_back(card);
     }
     for (const auto& edge : d.edges) {
-        if (edge.from >= d.nodes.size() || edge.to >= d.nodes.size()) continue;
-        out.links.push_back({(int)edge.from, (int)edge.to, edge.label, edge.directed});
+        if (edge.from >= d.nodes.size() || edge.to >= d.nodes.size() || edge.hidden) continue;
+        // A sheet's arrow has a head or none. A circle or a cross at one end
+        // still says which way it goes; at both ends it says nothing.
+        using Mark = mermaid::EdgeMark;
+        const bool back = edge.startMark == Mark::Arrow;
+        const bool arrow = back || (edge.endMark != Mark::None && edge.startMark == Mark::None);
+        out.links.push_back({(int)edge.from, (int)edge.to, edge.label, arrow, back});
     }
     // Subgraphs become groups. The parser keeps the nodes first defined in
     // a subgraph; a node defined earlier and named inside one belongs to it
