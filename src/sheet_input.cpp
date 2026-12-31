@@ -1163,7 +1163,9 @@ bool pasteFromClipboard(App& app, HWND hwnd, SheetDoc& doc, float x, float y) {
             if (ids[l.from].empty() || ids[l.to].empty()) continue;
             // (a link from a card to itself, or a second one between two
             // cards, adds no arrow: the last arrow there is is another one's)
-            if (addEdge(app, doc, ids[l.from], ids[l.to], l.label) && !l.arrow) doc.model.edges.back().toArrow = false;
+            if (!addEdge(app, doc, ids[l.from], ids[l.to], l.label)) continue;
+            doc.model.edges.back().toArrow = l.arrow;
+            doc.model.edges.back().fromArrow = l.arrowBack;
         }
         for (auto& g : flow.groups) {
             std::vector<int> members;

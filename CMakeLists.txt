@@ -233,6 +233,7 @@ set(SOURCES
     src/source_style.cpp
     src/ui_paint.cpp
     src/zotero.cpp
+    src/timestamp.cpp
     src/command_line.cpp
 )
 
@@ -262,7 +263,7 @@ if(MSVC)
         src/wordcount.cpp
         src/sheet_model.cpp src/sheet_doc.cpp src/sheet_render.cpp src/sheet_input.cpp
         src/live_text.cpp src/live_draw.cpp src/live_menu.cpp src/live_editor.cpp
-        src/source_style.cpp src/zotero.cpp
+        src/source_style.cpp src/zotero.cpp src/timestamp.cpp
     )
     set(HOT_SOURCES ${SOURCES})
     list(REMOVE_ITEM HOT_SOURCES ${COLD_SOURCES})
@@ -278,6 +279,7 @@ set(HEADERS
     include/app.h
     include/settings.h
     include/keymap.h
+    include/timestamp.h
     include/d2d_init.h
     include/gdi_frame1.h
     include/syntax.h
@@ -462,7 +464,7 @@ if(BUILD_TESTING)
     target_include_directories(tinta_test_app PRIVATE include ${md4c_SOURCE_DIR}/src)
     target_compile_definitions(tinta_test_app PRIVATE $<TARGET_PROPERTY:tinta,COMPILE_DEFINITIONS>)
     target_link_libraries(tinta_test_app PRIVATE $<TARGET_PROPERTY:tinta,LINK_LIBRARIES>)
-    add_executable(input_tests tests/input_tests.cpp tests/deleted_tab_tests.cpp tests/file_change_tests.cpp tests/pinned_tab_tests.cpp tests/reopen_closed_tab_tests.cpp tests/scholar_app_tests.cpp tests/paper_export_tests.cpp tests/citation_completion_tests.cpp tests/table_input_tests.cpp tests/docked_preview_tests.cpp tests/table_layout_tests.cpp tests/highlight_layout_tests.cpp tests/window_drag_tests.cpp tests/tab_drop_tests.cpp tests/tab_hover_card_tests.cpp tests/search_panel_tests.cpp tests/superscript_tests.cpp tests/sidepanel_tests.cpp tests/image_tests.cpp tests/search_input_tests.cpp tests/wrapped_cursor_tests.cpp tests/file_fragment_tests.cpp tests/editor_context_tests.cpp tests/editor_features_tests.cpp tests/ui_font_tests.cpp tests/monitor_text_tests.cpp tests/settings_layout_tests.cpp tests/ui_surfaces_tests.cpp tests/find_bar_tests.cpp tests/clipboard_keys_tests.cpp tests/open_mode_tests.cpp tests/reopen_tabs_tests.cpp tests/code_wrap_tests.cpp tests/html_table_tests.cpp tests/print_export_tests.cpp tests/scroll_sync_tests.cpp tests/notification_setting_tests.cpp tests/goto_line_tests.cpp tests/word_delete_tests.cpp tests/autoscroll_tests.cpp tests/tab_find_keys_tests.cpp tests/reading_position_tests.cpp tests/split_scrollbar_tests.cpp tests/touch_tests.cpp tests/editor_drag_tests.cpp tests/byte_order_mark_tests.cpp tests/sheet_tests.cpp tests/live_tests.cpp tests/source_highlight_tests.cpp tests/math_markdown_tests.cpp tests/folding_tests.cpp tests/case_fold_tests.cpp tests/live_parts_tests.cpp tests/preview_unsaved_tests.cpp tests/review_note_tests.cpp tests/link_open_tests.cpp tests/cold_start_tests.cpp tests/first_frame_tests.cpp tests/export_syntax_tests.cpp tests/char_ref_tests.cpp tests/reading_options_tests.cpp tests/text_layout_rest_tests.cpp ${CSL_RC})
+    add_executable(input_tests tests/input_tests.cpp tests/deleted_tab_tests.cpp tests/file_change_tests.cpp tests/pinned_tab_tests.cpp tests/reopen_closed_tab_tests.cpp tests/scholar_app_tests.cpp tests/paper_export_tests.cpp tests/citation_completion_tests.cpp tests/table_input_tests.cpp tests/docked_preview_tests.cpp tests/table_layout_tests.cpp tests/highlight_layout_tests.cpp tests/window_drag_tests.cpp tests/tab_drop_tests.cpp tests/tab_hover_card_tests.cpp tests/search_panel_tests.cpp tests/superscript_tests.cpp tests/sidepanel_tests.cpp tests/image_tests.cpp tests/search_input_tests.cpp tests/wrapped_cursor_tests.cpp tests/file_fragment_tests.cpp tests/editor_context_tests.cpp tests/editor_features_tests.cpp tests/ui_font_tests.cpp tests/monitor_text_tests.cpp tests/settings_layout_tests.cpp tests/ui_surfaces_tests.cpp tests/find_bar_tests.cpp tests/clipboard_keys_tests.cpp tests/open_mode_tests.cpp tests/reopen_tabs_tests.cpp tests/code_wrap_tests.cpp tests/html_table_tests.cpp tests/print_export_tests.cpp tests/scroll_sync_tests.cpp tests/notification_setting_tests.cpp tests/goto_line_tests.cpp tests/word_delete_tests.cpp tests/autoscroll_tests.cpp tests/tab_find_keys_tests.cpp tests/reading_position_tests.cpp tests/split_scrollbar_tests.cpp tests/touch_tests.cpp tests/editor_drag_tests.cpp tests/byte_order_mark_tests.cpp tests/sheet_tests.cpp tests/live_tests.cpp tests/source_highlight_tests.cpp tests/math_markdown_tests.cpp tests/folding_tests.cpp tests/case_fold_tests.cpp tests/live_parts_tests.cpp tests/preview_unsaved_tests.cpp tests/review_note_tests.cpp tests/link_open_tests.cpp tests/cold_start_tests.cpp tests/first_frame_tests.cpp tests/export_syntax_tests.cpp tests/char_ref_tests.cpp tests/reading_options_tests.cpp tests/text_layout_rest_tests.cpp tests/reader_lines_tests.cpp tests/timestamp_tests.cpp ${CSL_RC})
     add_dependencies(input_tests csl_bundle)
     target_sources(input_tests PRIVATE tests/performance_tests.cpp)
     if(MSVC)
@@ -742,6 +744,16 @@ if(BUILD_TESTING)
         -DTEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/reading-options-test-$<CONFIG>
         -DTEST_DOC=${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/reading-options.md
         -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_reading_options_tests.cmake)
+    add_test(NAME reader_lines COMMAND ${CMAKE_COMMAND}
+        -DTEST_BINARY=$<TARGET_FILE:input_tests>
+        -DTEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/reader-lines-test-$<CONFIG>
+        -DTEST_DOC=${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/source-lines-374.md
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_reader_lines_tests.cmake)
+    add_test(NAME timestamp COMMAND ${CMAKE_COMMAND}
+        -DTEST_BINARY=$<TARGET_FILE:input_tests>
+        -DTEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/timestamp-test-$<CONFIG>
+        -DTEST_DOC=${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/timestamp-378.md
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_timestamp_tests.cmake)
     add_test(NAME text_layout_rest COMMAND ${CMAKE_COMMAND}
         -DTEST_BINARY=$<TARGET_FILE:input_tests>
         -DTEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/text-layout-rest-test-$<CONFIG>
@@ -763,6 +775,7 @@ if(BUILD_TESTING)
         -DTEST_DOC=${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/split-scrollbars-280.md
         -DTEST_DOC2=${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/editor-scrollbar-291.md
         -DTEST_DOC3=${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/editor-long-lines-314.md
+        -DTEST_DOC4=${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/scrollbar-over-table-372.md
         -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_split_scrollbar_tests.cmake)
     add_test(NAME editor_drag_move COMMAND ${CMAKE_COMMAND}
         -DTEST_BINARY=$<TARGET_FILE:input_tests>

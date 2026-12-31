@@ -25,6 +25,7 @@ enum class NodeShape {
     Circle,
     Hexagon,
     Asymmetric,  // id>text]: a rectangle notched in on its left side
+    Cylinder,    // id[(text)]: a database
 };
 
 struct Color {
@@ -52,13 +53,18 @@ struct Node {
     size_t sourceOffset = 0;
 };
 
+// What an edge's line ends in at a node
+enum class EdgeMark { None, Arrow, Circle, Cross };
+
 struct Edge {
     size_t from = 0;
     size_t to = 0;
     std::string label;
-    bool directed = true;
+    EdgeMark startMark = EdgeMark::None;  // <-->, o--o and x--x have one at each end
+    EdgeMark endMark = EdgeMark::Arrow;
     bool dashed = false;
     float strokeScale = 1.0f;
+    bool hidden = false;  // ~~~: places its nodes and draws no line
 };
 
 struct Subgraph {
@@ -157,7 +163,7 @@ struct Layout {
 };
 
 struct EdgeRoute {
-    std::vector<Point> points;
+    std::vector<Point> points;  // none for a hidden edge
     bool hasLabel = false;
     Rect label;
 };
@@ -183,6 +189,27 @@ Placement place(const Diagram& diagram, const Layout& layout,
 inline float leftNotch(NodeShape shape, float height) {
     return shape == NodeShape::Asymmetric ? height * 0.5f : 0.0f;
 }
+
+// Half the height of a cylinder's rim, in Mermaid's proportions: the rim is
+// an ellipse as wide as the node, and its base bulges as far. Other shapes
+// have none. The label sits below the rim, so the node is a rim taller.
+inline float rimRadius(NodeShape shape, float width, float scale) {
+    return shape == NodeShape::Cylinder
+        ? width * 0.5f / (2.5f + width / (50.0f * scale)) : 0.0f;
+}
+
+// An edge mark as it is drawn: strokes that run from `tip` to `wing`, or a
+// filled circle
+struct MarkShape {
+    int strokes = 0;
+    Point tip[2];
+    Point wing[2];
+    Point centre;
+    float radius = 0.0f;
+};
+
+// The mark at the end of a line that comes from `previous`
+MarkShape markShape(EdgeMark mark, Point end, Point previous, float size);
 
 } // namespace mermaid
 

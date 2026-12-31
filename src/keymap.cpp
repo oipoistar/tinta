@@ -62,7 +62,7 @@ void resolveKeymap(KeyBinding (&keys)[KEY_ACTION_COUNT], const std::string& prof
         for (const auto& override : overrides) {
             if (override.first != KEY_ACTIONS[i].name) continue;
             KeyBinding binding = parseKeyName(override.second);
-            if (binding.key) keys[i] = binding;
+            if (binding.key && (i != KA_TIMESTAMP || timestampBinding(binding))) keys[i] = binding;
         }
     }
 }
@@ -75,8 +75,17 @@ bool keyBindingMatches(KeyBinding binding, unsigned key, bool isChar) {
     return binding.isChar == isChar && binding.key == key;
 }
 
+bool timestampBinding(KeyBinding binding) {
+    return !binding.isChar && binding.key >= VK_F1 && binding.key <= VK_F12 && binding.key != VK_F10;
+}
+
+bool timestampKey(const KeyBinding* keys, unsigned key) {
+    return timestampBinding({key}) && keyBindingMatches(keys[KA_TIMESTAMP], key, false);
+}
+
 unsigned translateActionKey(const KeyBinding* keys, unsigned key, bool isChar) {
     for (int i = 0; i < KEY_ACTION_COUNT; ++i) {
+        if (i == KA_TIMESTAMP) continue;  // no command of the reader's: its key keeps what it does there
         if (keyBindingMatches(keys[i], key, isChar)) return KEY_ACTIONS[i].defaultKey;
     }
     if (isChar) {

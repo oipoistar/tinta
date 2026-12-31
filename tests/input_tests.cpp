@@ -230,7 +230,9 @@ int runCharRefTests(const char* fixtureFile);
 int runReadingOptionsTests(const char* fixtureFile);
 int runTextLayoutRestTests(const char* fixtureDir);
 int runReadingPositionTests(const char* file);
-int runSplitScrollbarTests(const char* file, const char* frontMatterFile, const char* longLinesFile);
+int runSplitScrollbarTests(const char* file, const char* frontMatterFile, const char* longLinesFile, const char* wideFile);
+int runReaderLinesTests(const char* file);
+int runTimestampTests(const char* file);
 int runEditorDragTests(const char* file);
 int runTouchTests(const char* file);
 int runByteOrderMarkTests(const char* file, const char* frontMatterFile);
@@ -277,8 +279,11 @@ int main(int argc, char** argv) {
     if (argc == 3 && std::string(argv[1]) == "--reading-options-tests") return runReadingOptionsTests(argv[2]);
     if (argc == 3 && std::string(argv[1]) == "--text-layout-rest-tests") return runTextLayoutRestTests(argv[2]);
     if (argc == 3 && std::string(argv[1]) == "--reading-position-tests") return runReadingPositionTests(argv[2]);
-    if (argc >= 3 && argc <= 5 && std::string(argv[1]) == "--split-scrollbar-tests")
-        return runSplitScrollbarTests(argv[2], argc >= 4 ? argv[3] : nullptr, argc == 5 ? argv[4] : nullptr);
+    if (argc == 3 && std::string(argv[1]) == "--reader-lines-tests") return runReaderLinesTests(argv[2]);
+    if (argc == 3 && std::string(argv[1]) == "--timestamp-tests") return runTimestampTests(argv[2]);
+    if (argc >= 3 && argc <= 6 && std::string(argv[1]) == "--split-scrollbar-tests")
+        return runSplitScrollbarTests(argv[2], argc >= 4 ? argv[3] : nullptr, argc >= 5 ? argv[4] : nullptr,
+                                      argc == 6 ? argv[5] : nullptr);
     if (argc == 3 && std::string(argv[1]) == "--touch-tests") return runTouchTests(argv[2]);
     if (argc == 3 && std::string(argv[1]) == "--editor-drag-tests") return runEditorDragTests(argv[2]);
     if (argc == 4 && std::string(argv[1]) == "--byte-order-mark-tests")

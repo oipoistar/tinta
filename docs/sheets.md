@@ -51,6 +51,7 @@ second and draws a whole-sheet frame in about 20 ms.
 | Fold what follows a card | Its +N badge opens it again | Z (Shift+Z unfolds everything) |
 | Read a card from far out | Rest the pointer on it | Hold Alt |
 | Link another note | | [[ while typing in a card |
+| Write the [date and time](../MANUAL.md#date-and-time) | | F5 while typing in a card |
 | Undo | | Ctrl+Z, Ctrl+Y |
 | Copy and paste | | Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+D to duplicate |
 | Remove from the sheet | Context menu | Delete |

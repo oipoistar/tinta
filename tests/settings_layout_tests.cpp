@@ -128,6 +128,7 @@ void open(App& app, int section, int w, int h) {
     app.settingsScroll = 0.0f;
     app.settingsLangOpen = false;
     app.settingsKeysOpen = false;
+    app.settingsStampOpen = false;
     app.mouseX = app.mouseY = -100;
 }
 
@@ -233,6 +234,11 @@ int runSettingsLayoutTests(const char* fixture) {
     app.height = 900;
     updateTextFormats(app);
     applyTheme(app, 0);
+    {
+        Settings keys;  // a hint names the date and time's key
+        keys.keyProfile = "windows";
+        applyKeymap(app, keys);
+    }
     check(openDocumentInViewer(app, fs::path(fixture).wstring()), "the fixture opens behind the dialog");
     const float s = app.contentScale;
 
@@ -267,7 +273,7 @@ int runSettingsLayoutTests(const char* fixture) {
     }
 
     // --- Every page, in every language, at two widths, light and dark ---
-    const std::vector<int> pages[3] = {{4, 6, 1}, {7, 2, 2}, {7, 2}};  // General, Appearance and Editor
+    const std::vector<int> pages[3] = {{4, 6, 1}, {7, 2, 2}, {8, 2}};  // General, Appearance and Editor
     const char* languages[] = {"en", "de", "fr", "it", "ru", "zh", "ja", "ko"};
     int trimmedWide = 0, trimmedNarrow = 0;
     for (const char* language : languages) {
