@@ -11,6 +11,7 @@
 #include <winspool.h>
 
 #include "glyph_fonts.h"
+#include "editor.h"
 
 #include <algorithm>
 #include <cmath>
@@ -932,8 +933,9 @@ void documentName(App& app) {
     ensureLayoutComplete(app);
     check(exportPdfFile(app, (dir / L"plan.pdf").wstring()), "the PDF export succeeds");
 
-    // The title is a string of UTF-16 bytes in brackets, a backslash before
-    // each bracket or backslash among them
+    // The title is a string in brackets. Windows 11 writes it as UTF-16 with
+    // a backslash before each bracket or backslash among the bytes, Windows
+    // Server 2025 as plain UTF-8 with the brackets as they are
     const std::string pdf = read(dir / L"plan.pdf");
     std::string plain;
     for (size_t i = 0; i < pdf.size(); ++i) {
@@ -945,14 +947,30 @@ void documentName(App& app) {
         for (wchar_t c : text) (bytes += (char)(c >> 8)) += (char)(c & 0xFF);
         return bytes;
     };
-    const std::string title = "(\xFE\xFF" + utf16(name) + ")";
+    const std::string title = "(\xFE\xFF" + utf16(name) + ")", title8 = "(" + toUtf8(name) + ")";
     size_t at = plain.rfind("/Title");
     if (at != std::string::npos) at = plain.find('(', at);
-    check(at != std::string::npos && plain.compare(at, title.size(), title) == 0, "the PDF's title is the file's name and nothing else");
+    const bool titled = at != std::string::npos &&
+                        (plain.compare(at, title.size(), title) == 0 || plain.compare(at, title8.size(), title8) == 0);
+    check(titled, "the PDF's title is the file's name and nothing else");
+    if (!titled) {
+        // What was written instead, byte for byte
+        const size_t found = pdf.rfind("/Title");
+        std::cerr << "  the PDF has: ";
+        for (unsigned char c : found == std::string::npos ? std::string("no title") : pdf.substr(found, 160)) {
+            if (c >= 0x20 && c < 0x7F) std::cerr << (char)c;
+            else std::cerr << '<' << "0123456789ABCDEF"[c >> 4] << "0123456789ABCDEF"[c & 15] << '>';
+        }
+        std::cerr << '\n';
+    }
     // The first folders are what the old title kept of a long path
     const std::wstring path = dir.wstring();
-    check(plain.find(utf16(path.substr(0, 12))) == std::string::npos && plain.find(utf16(folder)) == std::string::npos,
-          "the PDF names no folder");
+    bool named = false;
+    for (const std::wstring& part : {path.substr(0, 12), folder}) {
+        named = named || plain.find(utf16(part)) != std::string::npos || plain.find(toUtf8(part)) != std::string::npos ||
+                pdf.find(toUtf8(part)) != std::string::npos;
+    }
+    check(!named, "the PDF names no folder");
 }
 }  // namespace
 
