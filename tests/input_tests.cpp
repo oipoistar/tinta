@@ -1,10 +1,15 @@
 #include "input.h"
 #include "d2d_init.h"
+#include "editor.h"
 #include "export.h"
 #include "keystroke.h"
 #include "overlays.h"
+#include "render.h"
 #include "settings.h"
+#include "tabs.h"
+#include "utils.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -226,6 +231,83 @@ void diagramLightboxZoom() {
         handleMouseUp(app, app.hwnd, 0, closePt);
         check(!app.showLightbox, "clicking HUD close dismisses lightbox");
     }
+
+    // A diagram wider than a bitmap can be still opens, drawn smaller
+    std::string wide = "flowchart LR\n";
+    for (int i = 0; i < 160; ++i)
+        wide += "  N" + std::to_string(i) + "[Waypoint number " + std::to_string(i) + "] --> N" + std::to_string(i + 1) + "\n";
+    if (ID2D1Bitmap* large = renderDiagramBitmap(app, wide)) {
+        const D2D1_SIZE_U size = large->GetPixelSize();
+        check(size.width > 4096 && size.width <= 16000 && (double)size.width * size.height <= 41e6,
+              "a very wide diagram is drawn as large as a bitmap holds");
+        large->Release();
+    } else {
+        check(false, "a very wide diagram is drawn");
+    }
+
+    // The page: a click on a label selects, beside it the diagram opens
+    const auto path = std::filesystem::current_path() / "diagram-zoom-386.md";
+    std::ofstream(path, std::ios::binary) << "# Diagram\n\n```mermaid\nflowchart LR\n  A[Startlabel] --> B[Endlabel]\n"
+                                             "  B --> C[Another label] --> D[The last one]\n```\n\nText below.\n";
+    Settings settings;
+    settings.keyProfile = "windows";
+    applyKeymap(app, settings);
+    updateTextFormats(app);
+    check(openDocumentInViewer(app, path.wstring()), "the diagram document opens");
+    tabsInit(app);
+    ensureLayoutComplete(app);
+    const size_t at = app.docText.find(L"Startlabel");
+    const auto label = std::find_if(app.textRects.begin(), app.textRects.end(), [&](const App::TextRect& r) {
+        return at != std::wstring::npos && r.docStart <= at && at < r.docStart + r.docLength;
+    });
+    check(app.codeBlocks.size() == 1 && app.codeBlocks[0].isDiagram && label != app.textRects.end(),
+          "the diagram and its label are laid out");
+    if (app.codeBlocks.size() == 1 && label != app.textRects.end()) {
+        auto click = [&](float docX, float docY) {
+            const LPARAM point = MAKELPARAM((int)(documentViewportX(app) + docX - app.scrollX), (int)(docY - app.scrollY));
+            handleMouseMove(app, app.hwnd, point);
+            handleMouseDown(app, app.hwnd, MK_LBUTTON, point);
+            handleMouseUp(app, app.hwnd, 0, point);
+        };
+        const float x = (label->rect.left + label->rect.right) * 0.5f, y = (label->rect.top + label->rect.bottom) * 0.5f;
+        app.clickCount = 0;
+        app.lastClickTime = {};
+        click(x, y);
+        check(!app.showLightbox, "a click on a diagram's label does not open the lightbox");
+        click(x, y);
+        check(!app.showLightbox && app.hasSelection && app.selFocus > app.selAnchor,
+              "a double click still selects the word");
+        // The diagram's corner has no text
+        const D2D1_RECT_F bounds = app.codeBlocks[0].bounds;
+        const float cornerX = bounds.left + 3.0f, cornerY = bounds.bottom - 3.0f;
+        check(!findTextRectAt(app, (int)cornerX, (int)cornerY), "the diagram's corner is beside its text");
+        app.clickCount = 0;
+        app.lastClickTime = {};
+        click(cornerX, cornerY);
+        check(app.showLightbox, "a click beside the text opens the diagram");
+        closeLightbox(app);
+    }
+
+    // With the editor open beside the preview, the lightbox takes every key
+    enterEditMode(app);
+    const std::wstring text = app.editorText;
+    ID2D1Bitmap* again = renderDiagramBitmap(app, "flowchart LR\n  A --> B\n");
+    check(app.editMode && again, "the editor is open and the diagram rasterizes");
+    if (again) {
+        openLightbox(app, again);
+        again->Release();
+        stroke(app, VK_OEM_PLUS, '+');
+        stroke(app, VK_OEM_MINUS, '-');
+        stroke(app, '0', '0');
+        stroke(app, 'X', 'x');
+        check(app.showLightbox && app.editorText == text, "keys over the lightbox type nothing into the document");
+        stroke(app, VK_SPACE, ' ');
+        check(!app.showLightbox && app.editorText == text && !app.editorDirty, "nor does the Space that closes it");
+    }
+    app.editorDirty = false;
+    exitEditMode(app);
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
     DestroyWindow(app.hwnd);
     app.hwnd = nullptr;
 }

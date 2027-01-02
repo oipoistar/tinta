@@ -206,9 +206,9 @@ the reading column. Use the same button to return to its natural size.
 | Content | How to use it |
 | --- | --- |
 | Tables | Write a Markdown table or use HTML for merged cells. Hover and choose **Copy** to paste tab-separated cells into a spreadsheet. |
-| Images | Click to open the full-size view, scroll to zoom, drag to pan and press `Esc` to close. Paste a screenshot into a saved note to store a PNG beside it and insert the link. |
+| Images | Click to open the full-size view. Scroll or press `+` and `-` to zoom, drag or use the arrow keys to pan, press `0` to start over and `Esc` to close. Paste a screenshot into a saved note to store a PNG beside it and insert the link. |
 | Code | Add a language name after the opening fence for [syntax highlighting](docs/syntax-highlighting.md). |
-| Diagrams | Use **Image** to copy a rendered diagram as a 2× PNG. HTML exports keep vector diagrams and Word embeds images. |
+| Diagrams | Click beside its text, or hover and choose **Zoom**, to open a diagram full size as you would an image. Use **Image** to copy it as a 2× PNG. HTML exports keep vector diagrams and Word embeds images. |
 
 **Mermaid** works directly in `.mmd` files and fenced `mermaid` blocks.
 For example, paste this block into a Markdown file in Source.

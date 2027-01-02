@@ -2125,8 +2125,10 @@ bool exportDocxFile(App& app, const std::wstring& path) {
 }
 
 // Rasterizes a native Mermaid diagram into an ID2D1Bitmap for the lightbox.
-// Clamps the raster size to 4096px per axis so huge diagrams stay crisp and
-// light on memory. Caller owns the returned COM reference.
+// Up to 4096 px per axis it is drawn larger than on the page, so that it
+// stays crisp zoomed in; a diagram bigger than that is drawn at its own size,
+// and smaller only where a bitmap could not hold it or would take more than
+// 160 MB. Caller owns the returned COM reference.
 ID2D1Bitmap* renderDiagramBitmap(App& app, const std::string& sourceUtf8,
                                  float scale) {
     if (!app.renderTarget) return nullptr;
@@ -2138,6 +2140,17 @@ ID2D1Bitmap* renderDiagramBitmap(App& app, const std::string& sourceUtf8,
         float shrink = std::min(kMaxDim / std::max(1.0f, built.width),
                                 kMaxDim / std::max(1.0f, built.height));
         effectiveScale = std::max(1.0f, effectiveScale * shrink);
+        built = buildDiagramPrims(app, sourceUtf8, effectiveScale);
+        if (!built.ok || built.prims.empty()) return nullptr;
+    }
+    const float most = (float)std::min<UINT32>(16000, app.renderTarget->GetMaximumBitmapSize());
+    constexpr float kMostPixels = 40e6f;
+    // Text does not shrink in exact proportion, so look again
+    for (int pass = 0; pass < 3; ++pass) {
+        const float shrink = std::min({most / std::max(1.0f, built.width), most / std::max(1.0f, built.height),
+                                       std::sqrt(kMostPixels / std::max(1.0f, built.width * built.height))});
+        if (shrink >= 1.0f) break;
+        effectiveScale *= shrink * 0.98f;
         built = buildDiagramPrims(app, sourceUtf8, effectiveScale);
         if (!built.ok || built.prims.empty()) return nullptr;
     }

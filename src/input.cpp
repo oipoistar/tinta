@@ -78,9 +78,12 @@ static bool diagramFitButtonAt(const App& app, int mouseX, int mouseY);
 static bool diagramZoomButtonAt(const App& app, int mouseX, int mouseY);
 static void toggleFitBlock(App& app, HWND hwnd, unsigned key);
 
-// Rendered diagram (Mermaid or PlantUML) under the document point, or nullptr
+// Rendered diagram (Mermaid or PlantUML) under the document point, or nullptr.
+// Its text is not it: a click there is for selecting, as a double click on a
+// word does, and the Zoom button opens the diagram from anywhere
 static const App::CodeBlockInfo* diagramBlockAt(const App& app, float docX,
                                                 float docY) {
+    if (findTextRectAt(app, (int)docX, (int)docY)) return nullptr;
     for (const auto& cb : app.codeBlocks) {
         if (cb.isDiagram && docX >= cb.bounds.left &&
             docX <= cb.bounds.right && docY >= cb.bounds.top &&
@@ -1722,10 +1725,13 @@ void handleMouseMove(App& app, HWND hwnd, LPARAM lParam) {
             app.lightboxPanX = app.lightboxDragPanX + (float)dx;
             app.lightboxPanY = app.lightboxDragPanY + (float)dy;
             InvalidateRect(hwnd, nullptr, FALSE);
-        } else {
-            InvalidateRect(hwnd, nullptr, FALSE);
         }
         int hudHit = lightboxHudHitTest(app, (float)app.mouseX, (float)app.mouseY);
+        if (hudHit != app.lightboxHudHover) {
+            // Only the zoom bar's highlight follows the pointer
+            app.lightboxHudHover = hudHit;
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
         D2D1_RECT_F img = lightboxImageRect(app);
         bool over = hudHit > 0 ||
                     ((float)app.mouseX >= img.left &&
@@ -2189,7 +2195,7 @@ void handleMouseMove(App& app, HWND hwnd, LPARAM lParam) {
             diagramPngButtonAt(app, app.mouseX, app.mouseY) ||
             diagramFitButtonAt(app, app.mouseX, app.mouseY) ||
             diagramZoomButtonAt(app, app.mouseX, app.mouseY) ||
-            (!app.editMode && cb.isDiagram)) {
+            (!app.editMode && cb.isDiagram && !app.overText)) {
             SetCursor(cursorHand);
         } else if (app.overText) {
             SetCursor(cursorIBeam);
@@ -3608,6 +3614,7 @@ static bool diagramZoomButtonAt(const App& app, int mouseX, int mouseY) {
     }
     float zoomW = dpi(app, 56.0f);
     float zoomX = leftEdge - zoomW - dpi(app, 6.0f);
+    if (zoomX < cb.bounds.left) return false;  // no room for it: not drawn
     float btnY = cb.bounds.top + btnPad;
     return docX >= zoomX && docX <= zoomX + zoomW &&
            docY >= btnY && docY <= btnY + btnH;
@@ -4616,7 +4623,9 @@ bool handleKeyDown(App& app, HWND hwnd, WPARAM wParam) {
         return true;
     }
 
-    // Lightbox: +/-/0 zoom, arrows pan, dismiss keys close it
+    // Lightbox: +/-/0 zoom, arrows pan, dismiss keys close it. Every key is
+    // taken: one left over goes on as a character, and with the editor open
+    // beside the preview it was typed into the text under the lightbox
     if (app.showLightbox) {
         if (wParam == VK_ESCAPE || wParam == VK_RETURN ||
             wParam == VK_SPACE) {
@@ -4642,7 +4651,7 @@ bool handleKeyDown(App& app, HWND hwnd, WPARAM wParam) {
             if (wParam == VK_DOWN) app.lightboxPanY -= step;
             InvalidateRect(hwnd, nullptr, FALSE);
         }
-        return false;
+        return true;
     }
 
     // Annotation note editor owns the keyboard while open (#126)

@@ -688,6 +688,7 @@ struct App {
     float lightboxDragPanX = 0.0f;
     float lightboxDragPanY = 0.0f;
     bool lightboxDragMoved = false;
+    int lightboxHudHover = 0;  // the zoom bar's button under the pointer (lightboxHudHitTest)
 
     // DirectWrite
     IDWriteFactory* dwriteFactory = nullptr;
