@@ -814,6 +814,19 @@ struct App {
     D2D1_RECT_F themeChooserViewport{};
     int themeChooserPreviewBase = -1;
 
+    // One step of the editor's undo history (undoStack, redoStack)
+    struct EditAction {
+        enum Type { Insert, Delete, Replace };
+        Type type;
+        size_t position;
+        std::wstring text;
+        size_t cursorBefore, cursorAfter;
+        std::wstring replacement; // atomic automatic metadata change
+        // Actions sharing a nonzero group undo and redo as one step: an
+        // edit at several carets, a line move (#251)
+        unsigned group = 0;
+    };
+
     // --- Tabbed interface (Win11 Notepad-style tabs in the title bar) ---
     // Keep the last readable source too: temporary files can disappear
     // while their tabs are still open. nullopt differs from an empty file.
@@ -835,6 +848,7 @@ struct App {
         // the view Markdown files open in (#322)
         bool openModePending = false;
         std::wstring editorText;   // parked edit buffer (editMode only)
+        std::vector<EditAction> undoStack, redoStack;  // and its history (#388)
         bool editorBom = false;    // its file starts with a byte order mark
         float editorScrollY = 0.0f;
         size_t editorCursor = 0;
@@ -1822,6 +1836,7 @@ struct App {
     std::vector<BlockSpan> blockSpans;
     unsigned layoutSerial = 0;  // counts layouts begun
     std::vector<size_t> editorLineByteOffsets;  // UTF-8 byte offset per editor line
+    size_t editorSourceBytes = 0;               // and where the last line ends
 
     size_t searchMatchCursor = 0;
 
@@ -2132,18 +2147,7 @@ struct App {
     struct PropertyOverflow { D2D1_RECT_F rect; std::wstring text; };
     std::vector<PropertyOverflow> frontmatterOverflow;
 
-    // Undo/redo
-    struct EditAction {
-        enum Type { Insert, Delete, Replace };
-        Type type;
-        size_t position;
-        std::wstring text;
-        size_t cursorBefore, cursorAfter;
-        std::wstring replacement; // atomic automatic metadata change
-        // Actions sharing a nonzero group undo and redo as one step: an
-        // edit at several carets, a line move (#251)
-        unsigned group = 0;
-    };
+    // Undo/redo of the buffer in the editor; a parked tab keeps its own
     std::vector<EditAction> undoStack;
     std::vector<EditAction> redoStack;
     unsigned editorUndoGroup = 0;        // group of the edit in progress

@@ -401,13 +401,41 @@ size_t editorTopVisibleLine(App& app) {
     return row;
 }
 
+// The bytes of the source a line of the editor spans, with its line break
+static std::pair<size_t, size_t> editorLineBytes(const App& app, size_t line) {
+    const auto& starts = app.editorLineByteOffsets;
+    return {starts[line], line + 1 < starts.size() ? starts[line + 1] : app.editorSourceBytes};
+}
+
+// The place in the source at the editor's top: where the top line starts,
+// and in a line that wraps, further in by the share of its rows above the
+// top. A paragraph is one line however many rows it fills, and the preview
+// waited at its start until the next one came (#389)
+static size_t editorTopByteOffset(App& app) {
+    const size_t line = std::min(editorTopVisibleLine(app), app.editorLineByteOffsets.size() - 1);
+    const auto [start, end] = editorLineBytes(app, line);
+    if (!editorWrapOn(app) || line + 1 >= app.editorRowStarts.size() || end <= start) return start;
+    const size_t firstRow = app.editorRowStarts[line], rows = app.editorRowStarts[line + 1] - firstRow;
+    if (rows < 2) return start;
+    const float lineHeight = app.editorTextFormat ? app.editorTextFormat->GetFontSize() * 1.5f : 20.0f;
+    const double above = ((double)app.editorScrollY / lineHeight - (double)firstRow) / (double)rows;
+    return start + (size_t)(std::clamp(above, 0.0, 1.0) * (double)(end - start));
+}
+
 // The other way round from syncPreviewToEditor: the editor scrolls to the
-// source line at the preview's top, and the next sync keeps the preview
-// there. A drag on the preview's scrollbar moves both panes (#280), as the
-// wheel over the preview does. Live's page has no source beside it.
+// place in the source at the preview's top, and the next sync keeps the
+// preview there. A drag on the preview's scrollbar moves both panes (#280),
+// as the wheel over the preview does. Live's page has no source beside it.
 void editorFollowPreview(App& app) {
     if (!editSplitPreview(app) || app.scrollAnchors.empty() ||
         app.editorLineByteOffsets.empty() || app.editorLineStarts.empty()) {
+        return;
+    }
+    // A page at its top means a source at its top, as in the sync. The first
+    // block starts after its marker, and in a heading that wraps those two
+    // characters were a few pixels of its rows (#389)
+    if (app.scrollY <= 0.5f) {
+        app.editorScrollY = 0.0f;
         return;
     }
     // The page's point at the preview's top, as the sync aligns it
@@ -429,7 +457,7 @@ void editorFollowPreview(App& app) {
         bytes = (double)anchors[lo + 1].sourceOffset - (double)anchors[lo].sourceOffset;
     } else {
         span = app.contentHeight - anchors[lo].renderedY;
-        bytes = (double)app.editorLineByteOffsets.back() - (double)anchors[lo].sourceOffset;
+        bytes = (double)app.editorSourceBytes - (double)anchors[lo].sourceOffset;
     }
     if (span > 0.0f && bytes > 0.0 && y > anchors[lo].renderedY) {
         offset += std::min(1.0f, (y - anchors[lo].renderedY) / span) * bytes;
@@ -451,7 +479,14 @@ void editorFollowPreview(App& app) {
     float row = (float)line;
     if (editorWrapOn(app)) {
         ensureEditorRowMetrics(app);
-        if (line < app.editorRowStarts.size()) row = (float)app.editorRowStarts[line];
+        if (line + 1 < app.editorRowStarts.size()) {
+            // Into a line that wraps, as editorTopByteOffset reads it back (#389)
+            const size_t rows = app.editorRowStarts[line + 1] - app.editorRowStarts[line];
+            const auto [start, end] = editorLineBytes(app, line);
+            row = (float)app.editorRowStarts[line];
+            if (rows > 1 && end > start)
+                row += (float)(std::clamp((offset - (double)start) / (double)(end - start), 0.0, 1.0) * (double)rows);
+        }
     }
     const float editorMax = std::max(0.0f, app.editorContentHeight - (float)app.height);
     app.editorScrollY = std::clamp(row * lineHeight, 0.0f, editorMax);
@@ -461,18 +496,15 @@ void editorFollowPreview(App& app) {
     }
 }
 
-// The edit-mode preview follows the editor: the editor's top line maps
-// through the source-offset scroll anchors the layout records to a
+// The edit-mode preview follows the editor: the source at the editor's top
+// maps through the source-offset scroll anchors the layout records to a
 // preview scroll position (#77, #85). Called once per frame. Live's page
 // scrolls on its own: following the source, whose height a visit to it
 // had measured, held the page still under the wheel and pulled it back
 // from the caret (#307)
 void syncPreviewToEditor(App& app) {
     if (editSplitPreview(app) && !app.scrollAnchors.empty() && !app.editorLineByteOffsets.empty()) {
-        // Find the editor's top visible line (row-aware in wrap mode)
-        int topLine = (int)editorTopVisibleLine(app);
-        topLine = std::max(0, std::min(topLine, (int)app.editorLineByteOffsets.size() - 1));
-        size_t topByteOffset = app.editorLineByteOffsets[topLine];
+        const size_t topByteOffset = editorTopByteOffset(app);
 
         // Binary search for the anchor just before this byte offset
         size_t lo = 0, hi = app.scrollAnchors.size();
@@ -504,7 +536,7 @@ void syncPreviewToEditor(App& app) {
             targetY = app.scrollAnchors[lo].renderedY;
             if (app.contentHeight > app.scrollAnchors[lo].renderedY) {
                 size_t lastOffset = app.scrollAnchors[lo].sourceOffset;
-                size_t totalBytes = app.editorLineByteOffsets.back();
+                size_t totalBytes = app.editorSourceBytes;
                 if (totalBytes > lastOffset) {
                     float t = (float)(topByteOffset - lastOffset) / (float)(totalBytes - lastOffset);
                     t = std::max(0.0f, std::min(t, 1.0f));
@@ -1772,6 +1804,7 @@ void editorReparse(App& app, bool force) {
             app.editorLineByteOffsets.push_back(i + 1);
         }
     }
+    app.editorSourceBytes = utf8.size();
 
     auto result = parseDocument(app.parser, utf8, app.currentFile);
     if (result.success) {
@@ -1895,6 +1928,7 @@ static void enterEditModeWithContent(App& app, const std::string& content,
     for (size_t i = 0; i < content.size(); i++) {
         if (content[i] == '\n') app.editorLineByteOffsets.push_back(i + 1);
     }
+    app.editorSourceBytes = content.size();
 
     app.editorText = std::move(normalized);
 
@@ -4442,6 +4476,10 @@ void editorCiteAnswer(App& app, HWND hwnd, WPARAM request, LPARAM answer) {
             const size_t at = std::min(tab.editorCursor, tab.editorText.size());
             tab.editorText.insert(at, citation);
             tab.editorCursor = at + citation.size();
+            // A step of its own in the tab's history: the ones before it
+            // hold positions in the text without it (#388)
+            tab.undoStack.push_back({App::EditAction::Insert, at, citation, at, tab.editorCursor});
+            tab.redoStack.clear();
             tab.editorDirty = true;
             InvalidateRect(hwnd, nullptr, FALSE);
         }

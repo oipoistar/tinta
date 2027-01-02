@@ -101,6 +101,8 @@ void parkActiveEditBuffer(App& app) {
     tab.editMode = true;
     tab.editorDirty = app.editorDirty;
     tab.editorText = std::move(app.editorText);
+    tab.undoStack = std::move(app.undoStack);
+    tab.redoStack = std::move(app.redoStack);
     tab.editorBom = app.editorBom;
     tab.editorScrollY = app.editorScrollY;
     tab.editorCursor = app.editorCursorPos;
@@ -359,7 +361,15 @@ bool tabActivate(App& app, HWND hwnd, int index) {
         app.editorWordWrap = tab.wordWrap;
         restoreEditBuffer(app, tab.editorText, tab.editorDirty,
                           tab.editorScrollY, tab.editorCursor, tab.editorBom);
+        // Undo goes on where it was (#388). Its steps hold positions in the
+        // text they were made in, so they come back to that text only
+        if (app.editorText == tab.editorText) {
+            app.undoStack = std::move(tab.undoStack);
+            app.redoStack = std::move(tab.redoStack);
+        }
         tab.editorText.clear();  // ownership moved back to the app
+        tab.undoStack.clear();
+        tab.redoStack.clear();
         // The buffer is the file as it was when parked: a change on disk
         // since then still reloads it or asks (#311), though the viewer
         // just read the file's time as it is now
@@ -534,6 +544,8 @@ void tabCloseIndex(App& app, HWND hwnd, int index, TabClose how) {
             parkActiveEditBuffer(app);
             app.tabs[index].editMode = false;
             app.tabs[index].editorText.clear();
+            app.tabs[index].undoStack.clear();
+            app.tabs[index].redoStack.clear();
         }
         // A deleted neighbor can refuse activation when retention is off.
         // Only erase the active tab after a surviving document took ownership.
@@ -594,6 +606,8 @@ void becomeStartPage(App& app, HWND hwnd) {
     tab.editMode = false;
     tab.editorDirty = false;
     tab.editorText.clear();
+    tab.undoStack.clear();
+    tab.redoStack.clear();
     tab.viewerSource.reset();
     tab.fileMissing = false;
     app.sourceText.clear();

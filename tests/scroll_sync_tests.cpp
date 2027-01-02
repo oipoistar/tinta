@@ -143,6 +143,159 @@ void followsEditor(App& app, const std::string& source, const char* path, int wi
     exitEditMode(app);
 }
 
+// A frame: the page is laid out, the source paints, the page follows it
+void frame(App& app) {
+    ensureLayoutComplete(app);
+    paintEditor(app);
+    syncPreviewToEditor(app);
+}
+
+// The wheel over the source, from the top to the page's end and back up.
+// Inside a long paragraph the page stood still, caught up at the end and
+// was thrown back to the paragraph's start by the first notch up (#389)
+void wheelThrough(App& app, bool everyNotchMoves, const std::string& where) {
+    app.editorScrollY = app.scrollY = app.targetScrollY = 0;
+    frame(app);
+    app.mouseX = (int)(editorPaneWidth(app) / 2); app.mouseY = app.height / 2;
+    const float previewMax = std::max(0.0f, app.contentHeight - (float)app.height);
+    auto turn = [&](int units) {
+        handleMouseWheel(app, app.hwnd, MAKEWPARAM(0, (short)units), 0);
+        frame(app);
+    };
+    float previous = app.scrollY;
+    bool forward = true;
+    int stalled = 0;
+    for (int notch = 0; notch < 2000 && app.scrollY < previewMax - 0.5f; ++notch) {
+        turn(-WHEEL_DELTA);
+        forward = forward && app.scrollY >= previous - 0.5f;
+        if (app.scrollY <= previous + 0.5f) ++stalled;
+        previous = app.scrollY;
+    }
+    check(forward && std::abs(app.scrollY - previewMax) <= 1.0f, "the wheel takes the page down to its end" + where);
+    // The notch that brings the source to its own end can be a short one
+    check(!everyNotchMoves || stalled <= 1,
+          "every notch moves the page: " + std::to_string(stalled) + " did not" + where);
+    turn(WHEEL_DELTA);
+    check(previous - app.scrollY <= (float)app.height,
+          "the first notch up moves the page by " + std::to_string((int)(previous - app.scrollY)) + " px" + where);
+    bool back = true;
+    for (int notch = 0; notch < 2000 && app.editorScrollY > 0.0f; ++notch) {
+        previous = app.scrollY;
+        turn(WHEEL_DELTA);
+        back = back && app.scrollY <= previous + 0.5f;
+    }
+    check(back && app.scrollY == 0.0f, "and back up to its top" + where);
+}
+
+// The page's own scrollbar: the source goes to the same place, and the page
+// stays where it was put
+void sourceFollows(App& app, float tolerance, const std::string& where) {
+    const float previewMax = std::max(0.0f, app.contentHeight - (float)app.height);
+    const float editorMax = std::max(0.0f, app.editorContentHeight - (float)app.height);
+    float before = 0.0f;
+    for (float part : {0.2f, 0.4f, 0.6f, 0.8f}) {
+        const float wanted = part * previewMax;
+        app.scrollY = app.targetScrollY = wanted;
+        editorFollowPreview(app);
+        frame(app);
+        const std::string at = " at " + std::to_string((int)(part * 100)) + "%" + where;
+        check(std::abs(app.scrollY - wanted) <= tolerance,
+              "the page stays where its scrollbar put it" + at + ": " + std::to_string((int)app.scrollY) +
+                  ", put at " + std::to_string((int)wanted));
+        check(app.editorScrollY > before || app.editorScrollY >= editorMax - 1.0f, "the source goes along" + at);
+        before = app.editorScrollY;
+    }
+}
+
+// #389: a paragraph is one line of the source however many rows it wraps
+// to, and the page followed by line. Returns the long paragraphs.
+std::wstring longParagraphs(App& app, const std::string& path, int width, int height) {
+    const std::string where = " (" + std::to_string(width) + "x" + std::to_string(height) + ", long paragraphs)";
+    app.width = width;
+    app.height = height;
+    app.currentFile = path;
+    enterEditMode(app);
+    app.editorShowPreview = true;
+    app.editorWordWrap = true;
+    editorReparse(app);
+    rebuildLineStarts(app);
+    app.editorScrollY = 0;
+    frame(app);
+    check(app.editorContentHeight > 2.0f * height && app.contentHeight > 2.0f * height,
+          "both panes are more than two windows long" + where);
+
+    // A word in the middle of a paragraph, its row at the source's top: the
+    // page shows that word at its top too. The panes break their rows at
+    // different words, so a few rows off is as near as it gets
+    const float editorMax = std::max(0.0f, app.editorContentHeight - (float)height);
+    const float previewMax = std::max(0.0f, app.contentHeight - (float)height);
+    int reached = 0;
+    for (const std::wstring& word : {std::wstring(L"Halfwaystone"), std::wstring(L"\u534A\u8DEF\u77F3")}) {
+        const size_t inSource = app.editorText.find(word), onPage = app.docText.find(word);
+        app.editorScrollY = 0;
+        D2D1_POINT_2F caret{};
+        const auto rect = std::find_if(app.textRects.begin(), app.textRects.end(), [&](const App::TextRect& r) {
+            return r.docStart <= onPage && onPage < r.docStart + r.docLength;
+        });
+        const bool placed = inSource != std::wstring::npos && onPage != std::wstring::npos &&
+                            rect != app.textRects.end() && editorCaretPointAt(app, inSource, false, caret);
+        check(placed, "the word in the middle of the paragraph is in both panes" + where);
+        if (!placed) continue;
+        const float scroll = caret.y - chromeTopHeight(app) - dpi(app, 8.0f);
+        const float place = rect->rect.top - documentContentTop(app);
+        if (scroll > editorMax - 1.0f || place > previewMax) continue;  // too near the end to be at the top
+        app.editorScrollY = scroll;
+        syncPreviewToEditor(app);
+        check(std::abs(place - app.scrollY) <= 150.0f,
+              "the word at the source's top is at the page's top, off by " +
+                  std::to_string((int)(place - app.scrollY)) + " px" + where);
+        ++reached;
+    }
+    check(reached > 0, "one of the two paragraphs has its middle at the top" + where);
+
+    wheelThrough(app, false, where);
+    sourceFollows(app, std::max(90.0f, 0.04f * previewMax), where);
+
+    std::wstring paragraphs;
+    for (size_t line = 0; line < app.editorLineStarts.size(); ++line) {
+        const size_t start = app.editorLineStarts[line];
+        const size_t end = std::min(app.editorText.find(L'\n', start), app.editorText.size());
+        if (end - start < 500) continue;
+        if (!paragraphs.empty()) paragraphs += L' ';
+        paragraphs += app.editorText.substr(start, end - start);
+    }
+    exitEditMode(app);
+    return paragraphs;
+}
+
+// The reporter's case: a new note, one long paragraph pasted into it, the
+// caret at its end. The page showed the paragraph's start (#389)
+void pastedParagraph(App& app, const std::wstring& paragraph, int width, int height) {
+    const std::string where = " (" + std::to_string(width) + "x" + std::to_string(height) + ", a pasted paragraph)";
+    app.width = width;
+    app.height = height;
+    enterQuickNoteMode(app);
+    app.editorShowPreview = true;
+    app.editorWordWrap = true;
+    app.editorText = paragraph;
+    rebuildLineStarts(app);
+    app.editorCursorPos = app.editorSelStart = app.editorSelEnd = paragraph.size();
+    editorReparse(app);
+    frame(app);
+    editorRevealCaret(app);
+    frame(app);
+    const float previewMax = app.contentHeight - (float)height;
+    check(app.editorLineStarts.size() == 1 && app.editorContentHeight > 2.0f * height && previewMax > (float)height,
+          "one line of source, more than two windows long in both panes" + where);
+    check(app.scrollY >= previewMax - (float)height,
+          "with the caret at the paragraph's end the page is there too: at " + std::to_string((int)app.scrollY) +
+              " of " + std::to_string((int)previewMax) + where);
+    wheelThrough(app, true, where);
+    sourceFollows(app, 4.0f, where);
+    app.editorDirty = false;
+    exitEditMode(app);
+}
+
 // Four local images take more space than their Markdown. With no source
 // scrollbar, the wheel must be able to take the preview back up too (#369).
 void shortSource(App& app, const std::string& path, int width, bool wrap) {
@@ -331,6 +484,13 @@ int runScrollSyncTests(const char* path) {
     const auto shortPath = (fs::path(path).parent_path() / "short-source-369.md").string();
     for (int width : {1400, 900})
         for (bool wrap : {false, true}) shortSource(app, shortPath, width, wrap);
+    const auto longPath = (fs::path(path).parent_path() / "long-paragraph-389.md").string();
+    for (auto size : {std::pair<int, int>{1400, 760}, std::pair<int, int>{1050, 600}}) {
+        const std::wstring paragraph = longParagraphs(app, longPath, size.first, size.second);
+        check(paragraph.size() > 4000, "the document's long paragraphs are found");
+        // Twice, to fill more than two of the larger windows as well
+        pastedParagraph(app, paragraph + L" " + paragraph, size.first, size.second);
+    }
     DestroyWindow(app.hwnd); app.hwnd = nullptr; state.reset(); CoUninitialize();
     std::cout << "Scroll sync: " << failures << " failures\n";
     return failures ? 1 : 0;

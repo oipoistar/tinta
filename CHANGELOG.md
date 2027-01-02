@@ -20,6 +20,8 @@
 - Printouts and PDFs no longer lose lines or cut them in two where a diagram, table or code block is shrunk to fit the paper, and no blank page follows it. (#375)
 - Changing one shortcut in the Windows profile leaves the others alone. Edit moved from `E` to `:` and Help from `F1` to `?`. (#378)
 - A PDF's title and the print queue show the file's name without the folder it is in. The manual explains what else Windows writes into a PDF and how to remove it. Reported by @Tom-Furrer (#384)
+- Undo and redo still reach edits made before you went to another tab and came back. Reported by @WxyWxy255 (#388)
+- The preview follows the source row by row inside a long wrapped paragraph, and no longer jumps back to the paragraph's start. Reported by @a86022 (#389)
 
 ## [v4.3.0] - 2026-12-17
 

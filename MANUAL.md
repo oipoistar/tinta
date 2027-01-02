@@ -143,8 +143,9 @@ to the reader without a keyboard.
 
 ### Live or Source
 
-Both modes edit the same Markdown and share undo history. Choose a mode
-at the top of the editor toolbar or press `Ctrl+/`. Tinta remembers your choice.
+Both modes edit the same Markdown and share undo history, which each tab
+keeps while you visit another. Choose a mode at the top of the editor
+toolbar or press `Ctrl+/`. Tinta remembers your choice.
 
 | Mode | Where you type | What `Ctrl+E` does |
 | --- | --- | --- |

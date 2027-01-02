@@ -3,6 +3,7 @@
 // #335: F3 and Shift+F3 go to the next and the previous match, from the
 // find bar or from the text beside it, and with the bar closed F3 opens it
 // on the word searched last.
+// #388: a tab keeps its undo history while another one is in front.
 //
 // Keys go through keystroke(), as the message loop delivers them.
 #include "d2d_init.h"
@@ -328,6 +329,117 @@ void findKeys(App& app, const std::vector<fs::path>& files) {
     app.showSettings = false;
 }
 
+// A frame as the window draws one: Live is typed in where its page is laid out
+void paint(App& app) {
+    if (app.layoutDirty || !app.layoutComplete) ensureLayoutComplete(app);
+    app.renderTarget->BeginDraw();
+    if (editorLiveOn(app)) {
+        D2D1_MATRIX_3X2_F saved;
+        app.renderTarget->GetTransform(&saved);
+        app.renderTarget->SetTransform(D2D1::Matrix3x2F::Translation(documentViewportX(app), 0) * saved);
+        renderLivePage(app);
+        app.renderTarget->SetTransform(saved);
+    } else if (app.editMode) {
+        renderEditor(app, editorPaneWidth(app));
+    }
+    app.renderTarget->EndDraw();
+}
+
+// Ctrl+Z or Ctrl+Y until the text is `wanted`, or the steps run out
+bool stepsTo(App& app, unsigned key, const std::wstring& wanted) {
+    for (int i = 0; i < 12 && app.editorText != wanted; i++) {
+        keystroke(app, key, kCtrl);
+        paint(app);
+    }
+    return app.editorText == wanted;
+}
+
+// #388: a parked tab kept its unsaved text and lost the way back from it
+void undoAcrossTabs(App& app, const fs::path& file, const fs::path& other) {
+    check(tabOpenPath(app, app.hwnd, toUtf8(other.wstring()), true), "#388: the other file is in a tab");
+    const int second = app.activeTab;
+    check(tabOpenPath(app, app.hwnd, toUtf8(file.wstring()), true), "#388: the file to edit opens");
+    const int first = app.activeTab;
+    check(first != second, "#388: two tabs");
+
+    for (bool live : {false, true}) {
+        // Away to the other tab, to a new one, to a new note, and back
+        for (int way = 0; way < 3; way++) {
+            const std::string where = std::string(live ? " (Live, " : " (Source, ") +
+                                      (way == 0 ? "another tab)" : way == 1 ? "a new tab)" : "a new note)");
+            tabActivate(app, app.hwnd, first);
+            paint(app);
+            enterEditMode(app);
+            if (editorLiveOn(app) != live) keystroke(app, VK_OEM_2, kCtrl);
+            paint(app);
+            check(app.editMode && editorLiveOn(app) == live, "#388: the editor opens" + where);
+            const std::wstring opened = app.editorText;
+            keystroke(app, VK_HOME, kCtrl);
+            paint(app);
+            typeKeys(app, L"XY");
+            paint(app);
+            const std::wstring once = app.editorText;
+            keystroke(app, VK_END, kCtrl);
+            paint(app);
+            typeKeys(app, L"end");
+            paint(app);
+            const std::wstring twice = app.editorText;
+            check(once != opened && twice != once, "#388: a word is typed at either end" + where);
+            // One step back, so that there is one to redo as well
+            check(stepsTo(app, 'Z', once), "#388: Ctrl+Z takes the second word back" + where);
+
+            if (way == 0) {
+                tabActivate(app, app.hwnd, second);
+            } else if (way == 1) {
+                tabOpenStartPage(app, app.hwnd);
+            } else {
+                tabOpenQuickNote(app, app.hwnd);
+            }
+            paint(app);
+            check(app.activeTab != first && app.undoStack.empty() && app.redoStack.empty(),
+                  "#388: what comes to the front starts with no history" + where);
+            if (way) tabCloseIndex(app, app.hwnd, app.activeTab);
+            tabActivate(app, app.hwnd, first);
+            paint(app);
+            check(app.editMode && app.editorDirty && app.editorText == once, "#388: the text comes back as it was" + where);
+
+            check(stepsTo(app, 'Y', twice), "#388: Ctrl+Y brings back what was undone before the visit" + where);
+            check(stepsTo(app, 'Z', opened), "#388: Ctrl+Z goes back to the text as it was opened" + where);
+            keystroke(app, 'Z', kCtrl);
+            check(app.editorText == opened, "#388: and no further" + where);
+            check(stepsTo(app, 'Y', twice) && stepsTo(app, 'Z', opened), "#388: there and back again" + where);
+            app.editorDirty = false;
+            exitEditMode(app);
+            check(!app.editMode, "#388: the reading view is back" + where);
+        }
+    }
+
+    // Both tabs in the editor, each with a history of its own
+    std::wstring opened[2];
+    const int tabs[2] = {first, second};
+    for (int i = 0; i < 2; i++) {
+        tabActivate(app, app.hwnd, tabs[i]);
+        paint(app);
+        enterEditMode(app);
+        if (editorLiveOn(app)) keystroke(app, VK_OEM_2, kCtrl);
+        opened[i] = app.editorText;
+        typeKeys(app, i ? L"second" : L"first");
+        check(app.editorText != opened[i], "#388: both tabs are edited");
+    }
+    for (int i = 0; i < 2; i++) {
+        tabActivate(app, app.hwnd, tabs[i]);
+        paint(app);
+        check(stepsTo(app, 'Z', opened[i]), "#388: each tab undoes its own edit");
+        keystroke(app, 'Z', kCtrl);
+        check(app.editorText == opened[i], "#388: and not the other's");
+    }
+    for (int i = 0; i < 2; i++) {
+        tabActivate(app, app.hwnd, tabs[i]);
+        app.editorDirty = false;
+        exitEditMode(app);
+    }
+}
+
 }  // namespace
 
 int runTabFindKeysTests(const char* fixtureDir) {
@@ -337,6 +449,9 @@ int runTabFindKeysTests(const char* fixtureDir) {
     fs::copy(fixtureDir, dir, fs::copy_options::recursive, ec);
     check(!ec, "the fixture folder copies");
     const std::vector<fs::path> files = {dir / "Find next.md", dir / "Second tab.md", dir / "Third tab.md"};
+    const fs::path undo = dir / "Tab undo.md";
+    fs::copy_file(fs::path(fixtureDir).parent_path() / "tab-undo-388.md", undo, ec);
+    check(!ec, "the undo fixture copies");
 
     auto state = std::make_unique<App>();
     App& app = *state;
@@ -353,6 +468,7 @@ int runTabFindKeysTests(const char* fixtureDir) {
 
     tabKeys(app, files);
     findKeys(app, files);
+    undoAcrossTabs(app, undo, files[1]);
 
     DestroyWindow(app.hwnd);
     app.hwnd = nullptr;

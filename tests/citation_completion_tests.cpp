@@ -556,6 +556,10 @@ void zoteroPicker(App& app, const fs::path& fixtures, const fs::path& out) {
 
     // The answer goes to the document that asked, though another is in front
     openInEditor(app, fixtures / "completion.md", false);
+    const std::wstring opened = app.editorText;
+    placeCaret(app, app.editorText.size());
+    typeKeys(app, L"later");  // an edit further down than the citation (#388)
+    const std::wstring typed = app.editorText;
     placeCaret(app, endOf(app, L"The last paragraph."));
     const int asking = app.tabs.empty() ? -1 : app.tabs[app.activeTab].id;
     const size_t caret = app.editorCursorPos;
@@ -578,6 +582,16 @@ void zoteroPicker(App& app, const fs::path& fixtures, const fs::path& out) {
     }
     check(app.editorText.find(L"The last paragraph.[@hart2023]") != std::wstring::npos,
           "the tab brings it back to the editor");
+    // It is a step of its own in that tab's history: the one before it was
+    // made in the text without it (#388)
+    const std::wstring cited = app.editorText;
+    keystroke(app, 'Z', {true, false, false});
+    check(app.editorText == typed, "#388: Ctrl+Z takes out the citation that came in behind another tab");
+    keystroke(app, 'Z', {true, false, false});
+    check(app.editorText == opened, "#388: and then the edit made before it");
+    keystroke(app, 'Y', {true, false, false});
+    keystroke(app, 'Y', {true, false, false});
+    check(app.editorText == cited, "#388: Ctrl+Y brings both back");
     // A picker that fails says so, and puts nothing in
     const std::wstring kept = app.editorText;
     app.signalChips.clear();
