@@ -398,6 +398,22 @@ mermaidext::Prim flowShapePrim(const mermaid::Node& node,
                          {rect.left + mermaid::leftNotch(node.shape, h),
                           rect.top + h * 0.5f}};
             break;
+        case mermaid::NodeShape::Cylinder: {
+            // The outline: over the back of the rim, then under the base
+            const float rim = mermaid::rimRadius(node.shape, w, scale);
+            constexpr int kSteps = 24;
+            shape.type = PrimType::Polygon;
+            for (int side = 0; side < 2; side++) {
+                for (int i = 0; i <= kSteps; i++) {
+                    const float angle = 3.14159265f * static_cast<float>(i) / kSteps;
+                    const float x = std::cos(angle) * w * 0.5f, y = std::sin(angle) * rim;
+                    shape.pts.push_back(side == 0
+                        ? mermaidext::Point{rect.left + w * 0.5f - x, rect.top + rim - y}
+                        : mermaidext::Point{rect.left + w * 0.5f + x, rect.bottom - rim + y});
+                }
+            }
+            break;
+        }
         case mermaid::NodeShape::Circle:
             shape.type = PrimType::Ellipse;
             shape.x1 = rect.left;
@@ -473,6 +489,7 @@ mermaidext::Built buildFlowchartPrims(App& app, const std::string& source,
             height = diameter;
         }
         width += mermaid::leftNotch(node.shape, height);
+        height += 2.0f * mermaid::rimRadius(node.shape, width, scale);
         labels.push_back(std::move(label));
         nodeSizes.push_back({width, height});
         styles.push_back(flowResolveStyle(app, diagram, node, scale));
@@ -545,7 +562,8 @@ mermaidext::Built buildFlowchartPrims(App& app, const std::string& source,
         std::vector<D2D1_POINT_2F> points;
         float stroke = 1.4f;
         bool dashed = false;
-        bool directed = true;
+        mermaid::EdgeMark startMark = mermaid::EdgeMark::None;
+        mermaid::EdgeMark endMark = mermaid::EdgeMark::None;
     };
     struct FlowChip {
         mermaid::Rect rect;
@@ -571,7 +589,8 @@ mermaidext::Built buildFlowchartPrims(App& app, const std::string& source,
         const mermaid::EdgeRoute& route = placed.edges[edgeIndex];
         FlowConn conn;
         conn.stroke = 1.4f * scale * edge.strokeScale;
-        conn.directed = edge.directed;
+        conn.startMark = edge.startMark;
+        conn.endMark = edge.endMark;
         conn.dashed = edge.dashed;
 
         conn.points.reserve(route.points.size());
@@ -651,31 +670,36 @@ mermaidext::Built buildFlowchartPrims(App& app, const std::string& source,
             segment.dashed = conn.dashed;
             result.prims.push_back(std::move(segment));
         }
-        if (conn.directed && conn.points.size() >= 2) {
-            const auto& tip = conn.points.back();
-            const auto& previous = conn.points[conn.points.size() - 2];
-            float dx = tip.x - previous.x;
-            float dy = tip.y - previous.y;
-            float length = std::sqrt(dx * dx + dy * dy);
-            if (length > 0.001f) {
-                dx /= length;
-                dy /= length;
-                float wing = arrowSize * 0.5f;
-                const float wings[2][2] = {{dy, -dx}, {-dy, dx}};
-                for (const auto& side : wings) {
-                    Prim stroke;
-                    stroke.type = PrimType::Line;
-                    stroke.x1 = tip.x - dx * arrowSize + side[0] * wing;
-                    stroke.y1 = tip.y - dy * arrowSize + side[1] * wing;
-                    stroke.x2 = tip.x;
-                    stroke.y2 = tip.y;
-                    stroke.stroke = Role::Custom;
-                    primCustom(stroke, connectorColor);
-                    stroke.strokeWidth = conn.stroke;
-                    result.prims.push_back(std::move(stroke));
-                }
+        if (conn.points.size() < 2) continue;
+        auto addMark = [&](mermaid::EdgeMark mark, const D2D1_POINT_2F& end, const D2D1_POINT_2F& previous) {
+            const mermaid::MarkShape shape = mermaid::markShape(
+                mark, {end.x, end.y}, {previous.x, previous.y}, arrowSize);
+            for (int i = 0; i < shape.strokes; i++) {
+                Prim stroke;
+                stroke.type = PrimType::Line;
+                stroke.x1 = shape.wing[i].x;
+                stroke.y1 = shape.wing[i].y;
+                stroke.x2 = shape.tip[i].x;
+                stroke.y2 = shape.tip[i].y;
+                stroke.stroke = Role::Custom;
+                primCustom(stroke, connectorColor);
+                stroke.strokeWidth = conn.stroke;
+                result.prims.push_back(std::move(stroke));
             }
-        }
+            if (shape.radius > 0.0f) {
+                Prim dot;
+                dot.type = PrimType::Ellipse;
+                dot.x1 = shape.centre.x - shape.radius;
+                dot.y1 = shape.centre.y - shape.radius;
+                dot.x2 = shape.centre.x + shape.radius;
+                dot.y2 = shape.centre.y + shape.radius;
+                dot.fill = Role::Custom;
+                primCustom(dot, connectorColor);
+                result.prims.push_back(std::move(dot));
+            }
+        };
+        addMark(conn.startMark, conn.points.front(), conn.points[1]);
+        addMark(conn.endMark, conn.points.back(), conn.points[conn.points.size() - 2]);
     }
 
     for (const auto& chip : chips) {
@@ -747,6 +771,19 @@ mermaidext::Built buildFlowchartPrims(App& app, const std::string& source,
             shape.strokeWidth = style.strokeWidth;
             result.prims.push_back(std::move(shape));
         }
+        const float rim = mermaid::rimRadius(node.shape, rect.right - rect.left, scale);
+        if (rim > 0.0f) {
+            Prim edge;
+            edge.type = PrimType::Ellipse;
+            edge.x1 = rect.left;
+            edge.y1 = rect.top;
+            edge.x2 = rect.right;
+            edge.y2 = rect.top + rim * 2.0f;
+            edge.stroke = style.customStroke ? Role::Custom : Role::Stroke;
+            if (style.customStroke) primCustom(edge, style.stroke);
+            edge.strokeWidth = style.strokeWidth;
+            result.prims.push_back(std::move(edge));
+        }
 
         float insetX = paddingX;
         float insetY = paddingY;
@@ -765,7 +802,7 @@ mermaidext::Built buildFlowchartPrims(App& app, const std::string& source,
         primCustom(label, style.text);
         label.x1 = rect.left +
                    mermaid::leftNotch(node.shape, rect.bottom - rect.top) + insetX;
-        label.y1 = rect.top + insetY;
+        label.y1 = rect.top + rim * 2.0f + insetY;
         label.x2 = rect.right - insetX;
         label.y2 = rect.bottom - insetY;
         texts.push_back(std::move(label));

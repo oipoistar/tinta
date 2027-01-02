@@ -5,6 +5,7 @@
 #include "d2d_init.h"
 #include "document.h"
 #include "editor.h"
+#include "i18n.h"
 #include "paper.h"
 #include "settings.h"
 #include "utils.h"
@@ -113,12 +114,37 @@ void enterPrintLayout(App& app, SavedView& saved, float zoom = 1.0f) {
     updateTextFormats(app);
 }
 
+// An oversized block is drawn shrunk about its own top (computeShrinkBands),
+// so what it holds lands higher on the paper than it was laid out, and the
+// rest of its height is blank. Only the block that a cut at `y` runs through
+// can have moved anything across that cut.
+struct ShrunkAt {
+    const App::PrintShrinkBand* band = nullptr;
+
+    ShrunkAt(const App& app, float y) {
+        for (const auto& b : app.printShrinkBands) {
+            if (b.top < y && b.bottom >= y) band = &b;
+        }
+    }
+    float drawn(float y) const { return band->top + (y - band->top) * band->scale; }
+    float laidOut(float y) const { return band->top + (y - band->top) / band->scale; }
+    bool holds(float top, float bottom) const {
+        return band && top >= band->top - 0.5f && bottom <= band->bottom + 0.5f;
+    }
+    // Where a stretch of the document is drawn, if the block holds it
+    void place(float& top, float& bottom) const {
+        if (!holds(top, bottom)) return;
+        top = drawn(top);
+        bottom = drawn(bottom);
+    }
+};
+
 // Blocks wider than the printable area cannot reflow (mermaid diagrams and
 // tables have fixed layouts), so they print shrunk to fit the margins. Each
 // overflowing primitive seeds a vertical band that grows to swallow every
 // primitive it overlaps — the whole diagram or table scales together about
 // its own top-left, leaving whitespace below rather than moving later
-// content (pagination keeps using the unscaled bounds). Above `fromY` lies
+// content (ShrunkAt says where that puts what it holds). Above `fromY` lies
 // a title block spanning both columns, which stays as it is.
 void computeShrinkBands(App& app, float contentW, float fromY = 0.0f) {
     app.printShrinkBands.clear();
@@ -188,6 +214,21 @@ void computeShrinkBands(App& app, float contentW, float fromY = 0.0f) {
         float scale = std::max(0.1f, contentW / b.right);
         app.printShrinkBands.push_back({b.top, b.bottom, scale});
     }
+
+    // A document that ends in a shrunk block ends where that is drawn: the
+    // whitespace below it is no page of its own
+    float laidOut = 0.0f, drawn = 0.0f;
+    for (const auto& it : items) {
+        float bottom = it.bottom;
+        for (const auto& b : app.printShrinkBands) {
+            if (it.top < b.top - eps || it.bottom > b.bottom + eps) continue;
+            bottom = b.top + (it.bottom - b.top) * b.scale;
+            break;
+        }
+        laidOut = std::max(laidOut, it.bottom);
+        drawn = std::max(drawn, bottom);
+    }
+    app.contentHeight -= laidOut - drawn;
 }
 
 // Re-layouts the document at page-content width and finds the oversized
@@ -301,14 +342,39 @@ struct CutPadding {
     float tail = 0.0f, lead = 0.0f;
 };
 
+// What a cut makes of one box. The padding is as it prints; where the box
+// closes above the cut and opens below it is as it is laid out, which a
+// shrunk block draws elsewhere.
+struct CutBox {
+    bool cut = false;
+    CutPadding pad;
+    float closes = 0.0f, opens = 0.0f;
+};
+
+CutBox cutBox(const App& app, const App::LayoutRect& rect, const ShrunkAt& shrunk, float at) {
+    CutBox box;
+    const bool held = shrunk.holds(rect.rect.top, rect.rect.bottom);
+    auto printed = [&](float y) { return held ? shrunk.drawn(y) : y; };
+    auto laidOut = [&](float y) { return held ? shrunk.laidOut(y) : y; };
+    const float top = printed(rect.rect.top), bottom = printed(rect.rect.bottom);
+    if (!(top < at - 0.01f && bottom > at + 0.01f) || !paintedBox(rect)) return box;
+    const BoxEdges edges = boxEdges(app, rect.rect);
+    if (!edges.found) return box;
+    box.cut = true;
+    box.pad.tail = std::clamp(bottom - printed(edges.tailBottom), 0.0f, kMaxCutPadding);
+    box.pad.lead = std::clamp(printed(edges.headTop) - top, 0.0f, kMaxCutPadding);
+    box.closes = laidOut(std::min(bottom, at + box.pad.tail));
+    box.opens = laidOut(std::max(top, at - box.pad.lead));
+    return box;
+}
+
 CutPadding cutPadding(const App& app, float cut) {
     CutPadding pad;
+    const ShrunkAt shrunk(app, cut);
     for (const auto& rect : app.layoutRects) {
-        if (!(rect.rect.top < cut - 0.01f && rect.rect.bottom > cut + 0.01f) || !paintedBox(rect)) continue;
-        const BoxEdges edges = boxEdges(app, rect.rect);
-        if (!edges.found) continue;
-        pad.tail = std::max(pad.tail, std::clamp(rect.rect.bottom - edges.tailBottom, 0.0f, kMaxCutPadding));
-        pad.lead = std::max(pad.lead, std::clamp(edges.headTop - rect.rect.top, 0.0f, kMaxCutPadding));
+        const CutBox box = cutBox(app, rect, shrunk, cut);
+        pad.tail = std::max(pad.tail, box.pad.tail);
+        pad.lead = std::max(pad.lead, box.pad.lead);
     }
     return pad;
 }
@@ -327,7 +393,9 @@ float breakAfter(const App& app, float pageTop, float pageContentH, bool tallerF
     float proposed = pageTop + pageContentH;
     for (int pass = 0; pass < 4; pass++) {
         float adjusted = proposed;
+        const ShrunkAt shrunk(app, proposed);
         auto consider = [&](float top, float bottom) {
+            shrunk.place(top, bottom);
             if (top < adjusted && bottom > adjusted && (top > pageTop || (tallerFollows && top >= pageTop))) {
                 adjusted = top;
             }
@@ -339,20 +407,30 @@ float breakAfter(const App& app, float pageTop, float pageContentH, bool tallerF
         for (const auto& bmp : app.layoutBitmaps) consider(bmp.destRect.top, bmp.destRect.bottom);
         for (const auto& shape : app.layoutShapes) consider(shape.rect.top, shape.rect.bottom);
         // Shrink bands page-break as a unit: a scaled diagram split
-        // across pages would render discontinuously
-        for (const auto& band : app.printShrinkBands) consider(band.top, band.bottom);
+        // across pages would render discontinuously. A block that would
+        // leave most of the stretch empty is cut between its lines
+        auto keep = [&](float top, float bottom) {
+            float at = top, end = bottom;
+            shrunk.place(at, end);
+            if (at >= pageTop + pageContentH * 0.3f || tallerFollows) consider(top, bottom);
+        };
+        for (const auto& band : app.printShrinkBands) keep(band.top, band.bottom);
         // A box keeps its edges: pages are clipped to their stretch, so a
         // cut in a box's padding would leave a sliver of it alone on a page
         for (const auto& rect : app.layoutRects) {
-            if (!(rect.rect.top < adjusted && rect.rect.bottom > adjusted)) continue;
+            float top = rect.rect.top, bottom = rect.rect.bottom;
+            shrunk.place(top, bottom);
+            if (!(top < adjusted && bottom > adjusted)) continue;
             if (rect.color.a <= 0.0f && !(rect.strokeWidth > 0.0f && rect.stroke.a > 0.0f)) continue;
             const BoxEdges edges = boxEdges(app, rect.rect);
             if (!edges.found) continue;
             consider(rect.rect.top, edges.headBottom);
             consider(edges.tailTop, rect.rect.bottom);
-            if (!(rect.rect.top < adjusted && rect.rect.bottom > adjusted)) continue;
+            if (!(top < adjusted && bottom > adjusted)) continue;
             const std::vector<float> rows = boxRowTops(app, rect.rect);
-            const size_t before = std::lower_bound(rows.begin(), rows.end(), adjusted - 0.01f) - rows.begin();
+            const float at = adjusted - 0.01f;
+            const bool held = shrunk.holds(rect.rect.top, rect.rect.bottom);
+            const size_t before = std::lower_bound(rows.begin(), rows.end(), held ? shrunk.laidOut(at) : at) - rows.begin();
             const size_t after = rows.size() - before;
             if (before == 0 || after == 0 || (before >= kMinBoxRows && after >= kMinBoxRows)) continue;
             // The first row the next page should open with; a box too short
@@ -369,8 +447,12 @@ float breakAfter(const App& app, float pageTop, float pageContentH, bool tallerF
     }
     // Monster atom (taller than 70% of a page): slice it instead
     if (proposed - pageTop < pageContentH * 0.3f && !tallerFollows) {
-        return pageTop + pageContentH;
+        proposed = pageTop + pageContentH;
     }
+    // In the whitespace below a shrunk block nothing is left of it to draw:
+    // the next page starts with what follows
+    const ShrunkAt shrunk(app, proposed);
+    if (shrunk.band && shrunk.drawn(shrunk.band->bottom) <= proposed + 0.5f) proposed = shrunk.band->bottom;
     return proposed;
 }
 
@@ -406,8 +488,12 @@ void drawDocumentRange(App& app, ID2D1DeviceContext* dc,
     // What ends exactly at yStart belongs to the stretch before: a page break
     // is cut along the top of a row, and the row above it, whose bottom is
     // that same Y, must not be replayed over the next page as well. A rule
-    // with no height of its own goes with the stretch it starts in.
+    // with no height of its own goes with the stretch it starts in. What a
+    // shrunk block holds goes with the stretch it is drawn in.
+    const ShrunkAt shrunkFirst(app, yStart), shrunkLast(app, yEnd);
     auto inRange = [&](float top, float bottom) {
+        shrunkFirst.place(top, bottom);
+        if (shrunkLast.band != shrunkFirst.band) shrunkLast.place(top, bottom);
         return top < yEnd && (bottom > yStart || (bottom == yStart && top == bottom));
     };
     float dx = offsetX;
@@ -437,15 +523,10 @@ void drawDocumentRange(App& app, ID2D1DeviceContext* dc,
         if (!inRange(rect.rect.top, rect.rect.bottom)) continue;
         bool banded = applyBand(rect.rect.top, rect.rect.bottom);
         D2D1_RECT_F drawn = rect.rect;
-        if (closeCutBoxes && (drawn.top < yStart - 0.01f || drawn.bottom > yEnd + 0.01f) && paintedBox(rect)) {
-            const BoxEdges edges = boxEdges(app, rect.rect);
-            if (edges.found) {
-                if (drawn.top < yStart - 0.01f)
-                    drawn.top = std::max(drawn.top, yStart - std::clamp(edges.headTop - rect.rect.top, 0.0f, kMaxCutPadding));
-                if (drawn.bottom > yEnd + 0.01f)
-                    drawn.bottom = std::min(drawn.bottom,
-                                            yEnd + std::clamp(rect.rect.bottom - edges.tailBottom, 0.0f, kMaxCutPadding));
-            }
+        if (closeCutBoxes) {
+            const CutBox first = cutBox(app, rect, shrunkFirst, yStart), last = cutBox(app, rect, shrunkLast, yEnd);
+            if (first.cut) drawn.top = first.opens;
+            if (last.cut) drawn.bottom = last.closes;
         }
         const D2D1_RECT_F box = D2D1::RectF(drawn.left + dx, drawn.top + dy, drawn.right + dx, drawn.bottom + dy);
         if (rect.color.a > 0.0f) {
@@ -491,27 +572,7 @@ void drawDocumentRange(App& app, ID2D1DeviceContext* dc,
                          brush, connector.stroke,
                          strokeStyle);
         }
-        if (connector.directed) {
-            const auto& tip = connector.points.back();
-            const auto& prev = connector.points[connector.points.size() - 2];
-            float vx = tip.x - prev.x, vy = tip.y - prev.y;
-            float len = std::sqrt(vx * vx + vy * vy);
-            if (len > 0.001f) {
-                vx /= len; vy /= len;
-                float wing = connector.arrowSize * 0.5f;
-                D2D1_POINT_2F left = D2D1::Point2F(
-                    tip.x - vx * connector.arrowSize + vy * wing,
-                    tip.y - vy * connector.arrowSize - vx * wing);
-                D2D1_POINT_2F right = D2D1::Point2F(
-                    tip.x - vx * connector.arrowSize - vy * wing,
-                    tip.y - vy * connector.arrowSize + vx * wing);
-                D2D1_POINT_2F screenTip = D2D1::Point2F(tip.x + dx, tip.y + dy);
-                dc->DrawLine(screenTip, D2D1::Point2F(left.x + dx, left.y + dy),
-                             brush, connector.stroke);
-                dc->DrawLine(screenTip, D2D1::Point2F(right.x + dx, right.y + dy),
-                             brush, connector.stroke);
-            }
-        }
+        drawConnectorMarks(dc, brush, connector, dx, dy);
         resetBand(banded);
     }
 
@@ -703,7 +764,8 @@ std::vector<App::PrintFrame> paperFrames(const App& app, const PaperSetup& setup
             // and under the page number. A box cut by it closes inside the
             // page, and opens the next one with its padding over the rows.
             const float room = geo.contentH - lead;
-            const Cut cut = y + room >= end ? Cut{end + 1.0f, {}} : cutWithin(app, y, room);
+            Cut cut = y + room >= end ? Cut{end + 1.0f, {}} : cutWithin(app, y, room);
+            if (cut.at > end) cut = {end + 1.0f, {}};  // the document ends in the shrunk block it is cut below
             const D2D1_RECT_F clip =
                 D2D1::RectF(0.0f, geo.margin, geo.pageW, geo.margin + lead + (cut.at - y) + cut.pad.tail);
             frames.push_back({page, y, cut.at, geo.margin, geo.margin + lead, clip});
@@ -1012,6 +1074,14 @@ int renderPages(App& app, const PageGeometry& geo, const PaperSetup& setup, Emit
 
 } // namespace
 
+// Anyone at a shared printer or with the PDF can read this. Microsoft Print
+// to PDF keeps its first 63 characters as the title.
+std::wstring printJobName(const App& app) {
+    const size_t slash = app.currentFile.find_last_of("/\\");
+    const std::string name = slash == std::string::npos ? app.currentFile : app.currentFile.substr(slash + 1);
+    return name.empty() ? std::wstring(tr(app, "title.untitled")) : toWide(name);
+}
+
 bool printDocument(App& app) {
     // Standard printer picker; PD_RETURNDC so the paper size can be read
     PRINTDLGW pd{};
@@ -1073,7 +1143,7 @@ bool printDocument(App& app) {
                                 CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory)))) {
         return false;
     }
-    std::wstring jobName = L"Tinta - " + toWide(app.currentFile);
+    const std::wstring jobName = printJobName(app);
     IPrintDocumentPackageTarget* target = nullptr;
     HRESULT hr = factory->CreateDocumentPackageTargetForPrintJob(
         printerName.c_str(), jobName.c_str(), nullptr, nullptr, &target);
@@ -1371,7 +1441,7 @@ bool exportPdfFile(App& app, const std::wstring& path) {
         fileStream->Release();
         return false;
     }
-    std::wstring jobName = L"Tinta - " + toWide(app.currentFile);
+    const std::wstring jobName = printJobName(app);
     IPrintDocumentPackageTarget* target = nullptr;
     HRESULT hr = factory->CreateDocumentPackageTargetForPrintJob(
         L"Microsoft Print to PDF", jobName.c_str(), fileStream, nullptr,

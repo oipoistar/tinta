@@ -22,6 +22,7 @@
 #include "input.h"
 #include "sidepanels.h"
 #include "source_style.h"
+#include "timestamp.h"
 #include "touch.h"
 
 #include "export.h"
@@ -3431,6 +3432,14 @@ void handleEditorKeyDown(App& app, HWND hwnd, WPARAM wParam) {
                 return;
         }
         return; // Don't process other ctrl+key combos as text
+    }
+
+    // The date and time at every caret (#378), in place of a selection: one
+    // undo for all of it
+    if (!shift && timestampKey(app.keymap, (unsigned)wParam)) {
+        UndoGroupScope group(app);
+        editorPasteAtCarets(app, hwnd, timestampNow(app));
+        return;
     }
 
     // Non-Ctrl keys

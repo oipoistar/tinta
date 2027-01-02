@@ -19,6 +19,7 @@
 #include "paper.h"
 #include "plantuml_app.h"
 #include "plantuml_queue.h"
+#include "reader_paint.h"
 
 #include <algorithm>
 #include <atomic>
@@ -392,6 +393,64 @@ static void rollbackTo(App& app, const LayoutSnapshot& s) {
     app.scrollAnchors.resize(s.scrollAnchors);
 }
 
+// The optional numbers of the source lines, in the margin (#374)
+static bool numbersLines(const App& app) {
+    return app.readerLines && !app.editMode && !app.printLayout;
+}
+
+// The line of a place in the source, counted on from the last number
+static unsigned sourceLineAt(const App& app, size_t offset) {
+    const auto& marks = app.readerLineMarks;
+    const size_t from = marks.empty() ? 0 : marks.back().sourceOffset;
+    const unsigned line = marks.empty() ? 1 : marks.back().sourceLine;
+    return line + (unsigned)std::count(app.sourceText.begin() + from, app.sourceText.begin() + offset, '\n');
+}
+
+// Numbers what the page shows next, which starts at this place in the
+// source. A list and its first item start on one line: the inner one's
+// number takes the other's place. HTML has no places in the source, and
+// what is shown out of its order gets no number.
+static void numberLine(App& app, size_t offset, float top) {
+    auto& marks = app.readerLineMarks;
+    if (offset > app.sourceText.size() || (!marks.empty() && offset < marks.back().sourceOffset)) return;
+    const unsigned line = sourceLineAt(app, offset);
+    if (!marks.empty() && marks.back().sourceLine == line) marks.pop_back();
+    marks.push_back({offset, app.layoutTextRuns.size(), line, top});
+}
+
+// A number for every line of a code block, beside the first of the rows it
+// wraps to
+struct CodeLineNumbers {
+    size_t offset = SIZE_MAX;  // the start of the next line; SIZE_MAX for no numbers
+    unsigned line = 0;
+
+    // The parser gives the block the place of its first text, which blank
+    // lines may come before
+    void begin(App& app, const std::string& code, size_t text) {
+        auto& marks = app.readerLineMarks;
+        const std::string& source = app.sourceText;
+        if (!numbersLines(app) || text > source.size() || (!marks.empty() && text < marks.back().sourceOffset)) return;
+        const auto first = code.begin() + std::min(code.find_first_not_of(" \t\r\n"), code.size());
+        auto blank = std::count(code.begin(), first, '\n');
+        size_t at = text;
+        for (;; --at) {
+            if (at > 0 && source[at - 1] != '\n') continue;
+            if (at == 0 || blank-- == 0) break;
+        }
+        // The lines' own numbers instead of one for the block
+        while (!marks.empty() && marks.back().sourceOffset >= at) marks.pop_back();
+        line = sourceLineAt(app, at);
+        offset = at;
+    }
+
+    void next(App& app, float top, float lineHeight) {
+        if (offset == SIZE_MAX) return;
+        app.readerLineMarks.push_back({offset, app.layoutTextRuns.size(), line++, readerLineTop(app, top, top + lineHeight)});
+        const size_t end = app.sourceText.find('\n', offset);
+        offset = end == std::string::npos ? SIZE_MAX : end + 1;
+    }
+};
+
 // Horizontal alignment only changes rectangles added since the snapshot.
 // Buckets are sorted by top, but cells can insert lines before a preceding
 // cell's wrapped lines. Bound the search by the new rectangles' actual tops
@@ -731,6 +790,7 @@ static std::vector<ElementPtr> withGenerated(App& app, const page::Style& css, c
 }
 
 static void layoutElement(App& app, const ElementPtr& elem, float& y, float indent, float maxWidth);
+static size_t findFirstSourceOffset(const ElementPtr& elem);
 static void layoutImage(App& app, const ElementPtr& elem, float& y, float indent, float maxWidth);
 
 // --- UAX#14 line-break analysis ---
@@ -1959,6 +2019,7 @@ static App::LayoutShapeType mermaidShapeType(mermaid::NodeShape shape) {
         case mermaid::NodeShape::Hexagon:
             return App::LayoutShapeType::Hexagon;
         case mermaid::NodeShape::Asymmetric:  // a Path once its outline is built
+        case mermaid::NodeShape::Cylinder:
         case mermaid::NodeShape::Rectangle:
         default:
             return App::LayoutShapeType::Rectangle;
@@ -1968,6 +2029,7 @@ static App::LayoutShapeType mermaidShapeType(mermaid::NodeShape shape) {
 static ID2D1PathGeometry* buildPolygonGeometry(
         App& app, const std::vector<mermaidext::Point>& points,
         float originX, float originY);
+static ID2D1PathGeometry* buildCylinderGeometry(App& app, float width, float height, float rim);
 
 static bool layoutMermaidDiagram(App& app, const std::string& source,
                                  size_t sourceOffset, float& y,
@@ -2026,6 +2088,7 @@ static bool layoutMermaidDiagram(App& app, const std::string& source,
             height = diameter;
         }
         width += mermaid::leftNotch(node.shape, height);
+        height += 2.0f * mermaid::rimRadius(node.shape, width, scale);
 
         labels.push_back(std::move(label));
         nodeSizes.push_back({width, height});
@@ -2193,7 +2256,8 @@ static bool layoutMermaidDiagram(App& app, const std::string& source,
         connector.color = connectorColor;
         connector.stroke = 1.4f * scale * edge.strokeScale;
         connector.arrowSize = 8.0f * scale;
-        connector.directed = edge.directed;
+        connector.startMark = edge.startMark;
+        connector.endMark = edge.endMark;
         connector.dashed = edge.dashed;
 
         // Routed by the layout: straight to the next rank, or along a lane
@@ -2223,12 +2287,12 @@ static bool layoutMermaidDiagram(App& app, const std::string& source,
         diagramTop = std::min(diagramTop, connector.bounds.top);
         diagramRight = std::max(diagramRight, connector.bounds.right);
         diagramBottom = std::max(diagramBottom, connector.bounds.bottom);
-        app.layoutConnectors.push_back(std::move(connector));
+        if (!connector.points.empty()) app.layoutConnectors.push_back(std::move(connector));
 
         if (route.hasLabel) {
             const auto& edgeLabel = edgeLabels[edgeIndex];
             // Set on the middle of the edge by the layout, and slid along
-            // it where the label of another edge sat there already
+            // it where something else is there already
             D2D1_RECT_F labelRect = D2D1::RectF(
                 route.label.left, route.label.top,
                 route.label.right, route.label.bottom);
@@ -2262,6 +2326,7 @@ static bool layoutMermaidDiagram(App& app, const std::string& source,
         const auto& rect = nodeRects[i];
         const auto& style = styles[i];
         const float notch = mermaid::leftNotch(node.shape, rect.bottom - rect.top);
+        const float rim = mermaid::rimRadius(node.shape, rect.right - rect.left, scale);
 
         App::LayoutShape shape = {
             mermaidShapeType(node.shape),
@@ -2280,6 +2345,9 @@ static bool layoutMermaidDiagram(App& app, const std::string& source,
                 app, {{0.0f, 0.0f}, {w, 0.0f}, {w, h}, {0.0f, h}, {notch, h * 0.5f}},
                 0.0f, 0.0f);
             if (shape.geometry) shape.type = App::LayoutShapeType::Path;
+        } else if (rim > 0.0f) {
+            shape.geometry = buildCylinderGeometry(app, rect.right - rect.left, rect.bottom - rect.top, rim);
+            if (shape.geometry) shape.type = App::LayoutShapeType::Path;
         }
         app.layoutShapes.push_back(shape);
 
@@ -2294,7 +2362,7 @@ static bool layoutMermaidDiagram(App& app, const std::string& source,
 
         D2D1_RECT_F textRect = D2D1::RectF(
             rect.left + notch + insetX,
-            rect.top + insetY,
+            rect.top + rim * 2.0f + insetY,
             rect.right - insetX,
             rect.bottom - insetY);
         textItems.push_back({labels[i], textRect, style.text});
@@ -2591,6 +2659,36 @@ static ID2D1PathGeometry* buildPolygonGeometry(
     return geometry;
 }
 
+// A database's cylinder in its own space: the outline, filled, and the front
+// of its rim as a line across it
+static ID2D1PathGeometry* buildCylinderGeometry(App& app, float width, float height, float rim) {
+    if (!ensureD2D(app)) return nullptr;
+    ID2D1PathGeometry* geometry = nullptr;
+    if (FAILED(app.d2dFactory->CreatePathGeometry(&geometry)) || !geometry) {
+        return nullptr;
+    }
+    ID2D1GeometrySink* sink = nullptr;
+    if (FAILED(geometry->Open(&sink)) || !sink) {
+        geometry->Release();
+        return nullptr;
+    }
+    auto arcTo = [&](float x, float y, D2D1_SWEEP_DIRECTION sweep) {
+        sink->AddArc(D2D1::ArcSegment(D2D1::Point2F(x, y), D2D1::SizeF(width * 0.5f, rim), 0.0f,
+                                      sweep, D2D1_ARC_SIZE_SMALL));
+    };
+    sink->BeginFigure(D2D1::Point2F(0.0f, rim), D2D1_FIGURE_BEGIN_FILLED);
+    arcTo(width, rim, D2D1_SWEEP_DIRECTION_CLOCKWISE);
+    sink->AddLine(D2D1::Point2F(width, height - rim));
+    arcTo(0.0f, height - rim, D2D1_SWEEP_DIRECTION_CLOCKWISE);
+    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+    sink->BeginFigure(D2D1::Point2F(0.0f, rim), D2D1_FIGURE_BEGIN_HOLLOW);
+    arcTo(width, rim, D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE);
+    sink->EndFigure(D2D1_FIGURE_END_OPEN);
+    sink->Close();
+    sink->Release();
+    return geometry;
+}
+
 static ID2D1PathGeometry* buildSliceGeometry(App& app, float radius,
                                              float a0, float a1) {
     if (!ensureD2D(app)) return nullptr;
@@ -2717,7 +2815,7 @@ static bool layoutMermaidExtDiagram(App& app, mermaidext::Kind kind,
                 connector.stroke = prim.strokeWidth;
                 connector.dashed = prim.dashed;
                 connector.arrowSize = 8.0f * scale;
-                connector.directed = prim.openArrow;
+                if (prim.openArrow) connector.endMark = mermaid::EdgeMark::Arrow;
                 float endX = x2, endY = y2;
                 if (prim.arrow) {
                     // Filled triangle head: shorten the line, add a polygon
@@ -3225,6 +3323,9 @@ static void layoutCodeBlock(App& app, const ElementPtr& elem, float& y, float in
         return info;
     };
 
+    CodeLineNumbers numbers;
+    numbers.begin(app, code, elem->sourceOffset);
+
     std::vector<SyntaxToken> tokens;
     while (lineStart < wcode.length()) {
         checkLayoutBudget(app, lineCount);
@@ -3328,6 +3429,7 @@ static void layoutCodeBlock(App& app, const ElementPtr& elem, float& y, float in
             maxLineWidth = std::max(maxLineWidth, rowWidth);
         };
 
+        numbers.next(app, textY, lineHeight);
         rows.clear();
         if (wraps && lineWidth > innerWidth) codeRows(app, lineView, innerWidth, lineHeight, rows);
         if (!rows.empty()) {
@@ -3709,6 +3811,8 @@ static void layoutList(App& app, const ElementPtr& elem, float& y, float indent,
             app.layoutShapes.push_back(listBullet(indent + listIndent, bulletBaseline,
                 itemFormat->GetFontSize(), listDepth - 1, markerColor));
         }
+
+        if (numbersLines(app)) numberLine(app, findFirstSourceOffset(child), y);
 
         const LayoutSnapshot contentStart = takeSnapshot(app);
         const size_t headingStart = app.headings.size();
@@ -4826,7 +4930,10 @@ static void layoutElement(App& app, const ElementPtr& elem, float& y, float inde
                 page::Block ruleBlock(app, rule);
                 layoutHorizontalRule(app, y, indent, maxWidth);
             }
+            const size_t numbers = app.readerLineMarks.size();
             for (const auto& child : elem->children) layoutElement(app, child, y, indent, maxWidth);
+            // Notes are shown away from their place in the source: no numbers
+            app.readerLineMarks.resize(std::min(numbers, app.readerLineMarks.size()));
             break;
         }
         case ElementType::FootnoteDefinition: {
@@ -5020,6 +5127,7 @@ struct PendingCodeBlock final : PendingLayoutBlock {
     };
 
     std::wstring wcode;
+    CodeLineNumbers numbers;
     int language = 0;
     float lineHeight = 20.0f;
     float pad[4] = {12.0f, 12.0f, 12.0f, 12.0f};
@@ -5160,6 +5268,7 @@ struct PendingCodeBlock final : PendingLayoutBlock {
                 maxLineWidth = std::max(maxLineWidth, rowWidth);
             };
 
+            numbers.next(app, textY, lineHeight);
             rows.clear();
             if (wraps && lineWidth > innerWidth) codeRows(app, lineView, innerWidth, lineHeight, rows);
             if (!rows.empty()) {
@@ -5252,6 +5361,7 @@ static std::shared_ptr<PendingCodeBlock> tryStartResumableCodeBlock(
     auto pb = std::make_shared<PendingCodeBlock>();
     pb->firstRun = app.layoutTextRuns.size();
     pb->wcode = toWide(code);
+    pb->numbers.begin(app, code, elem->sourceOffset);
     pb->language = detectLanguage(toWide(elem->language));
     pb->lineHeight = page::lineHeight(app, css, app.codeFormat, 20.0f * scale);
     for (int side = 0; side < 4; ++side) {
@@ -6031,15 +6141,7 @@ bool layoutStep(App& app, float targetY, int64_t budgetUs) {
         if (offset != SIZE_MAX && child->type != ElementType::Footnotes &&
             (app.scrollAnchors.empty() || app.scrollAnchors.back().sourceOffset < offset)) {
             app.scrollAnchors.push_back({offset, y});
-            // Only top-level blocks have numbers. Internal diagram anchors
-            // also participate in scroll sync but are not source blocks.
-            if (app.readerLines && !app.editMode && !app.printLayout && offset <= app.sourceText.size()) {
-                auto& marks = app.readerLineMarks;
-                const size_t from = marks.empty() ? 0 : marks.back().sourceOffset;
-                const unsigned line = marks.empty() ? 1 : marks.back().sourceLine;
-                const auto n = std::count(app.sourceText.begin() + from, app.sourceText.begin() + offset, '\n');
-                marks.push_back({offset, app.layoutTextRuns.size(), line + (unsigned)n, y});
-            }
+            if (numbersLines(app)) numberLine(app, offset, y);
         }
         float top = y;
         if (incremental && child->type == ElementType::CodeBlock) {
@@ -6465,6 +6567,31 @@ void ensureLayoutComplete(App& app) {
     }
 }
 
+
+int drawConnectorMarks(ID2D1RenderTarget* target, ID2D1Brush* brush,
+                       const App::LayoutConnector& connector, float dx, float dy) {
+    const auto& points = connector.points;
+    if (points.size() < 2) return 0;
+    int calls = 0;
+    auto draw = [&](mermaid::EdgeMark mark, const D2D1_POINT_2F& end, const D2D1_POINT_2F& previous) {
+        const mermaid::MarkShape shape = mermaid::markShape(
+            mark, {end.x, end.y}, {previous.x, previous.y}, connector.arrowSize);
+        for (int i = 0; i < shape.strokes; i++) {
+            target->DrawLine(D2D1::Point2F(shape.tip[i].x + dx, shape.tip[i].y + dy),
+                             D2D1::Point2F(shape.wing[i].x + dx, shape.wing[i].y + dy),
+                             brush, connector.stroke);
+            calls++;
+        }
+        if (shape.radius > 0.0f) {
+            target->FillEllipse(D2D1::Ellipse(D2D1::Point2F(shape.centre.x + dx, shape.centre.y + dy),
+                                              shape.radius, shape.radius), brush);
+            calls++;
+        }
+    };
+    draw(connector.startMark, points.front(), points[1]);
+    draw(connector.endMark, points.back(), points[points.size() - 2]);
+    return calls;
+}
 
 // Public face of the role resolver for the exporters (the implementation
 // lives in this file's anonymous namespace beside the palette helpers)

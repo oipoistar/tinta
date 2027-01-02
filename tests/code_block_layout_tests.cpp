@@ -369,7 +369,7 @@ void testMermaidAsymmetricShape(App& app) {
             ++edges;
             dotted += connector.dashed;
             thick += connector.stroke > 2.0f * scale;
-            open += !connector.directed;
+            open += connector.endMark == mermaid::EdgeMark::None;
         }
         check(edges == 9 && dotted == 3 && thick == 3 && open == 3,
               "longer links draw as their short forms (" + std::to_string(edges) + " edges, " +

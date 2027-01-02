@@ -423,6 +423,21 @@ void mermaidBridge() {
               flow.cards[2].x == flow.cards[3].x && flow.cards[2].y < flow.cards[3].y &&
               flow.cards[1].y < flow.cards[2].y,
           "a subgraph's own direction places its cards");
+    // Links that end in more than one arrow (#375)
+    auto linksOf = [&] {
+        std::string text;
+        for (const auto& l : flow.links) {
+            text += (text.empty() ? "" : " ") + flow.cards[l.from].id + (l.arrowBack ? "<" : "") + "-" +
+                    (l.arrow ? ">" : "") + flow.cards[l.to].id;
+        }
+        return text;
+    };
+    check(importFlowchart("flowchart LR\nA <--> B\nA <==>|both| C\nA --o D\nA --x E\nA o--o F\nA x--x G\nA --- H\n", flow, 240, 120) &&
+              linksOf() == "A<->B A<->C A->D A->E A-F A-G A-H",
+          "links keep the ways they point: " + linksOf());
+    check(importFlowchart("flowchart LR\nA ~~~ B\nB & C --> D\n", flow, 240, 120) && flow.cards.size() == 4 &&
+              linksOf() == "B->D C->D" && flow.cards[0].x < flow.cards[1].x,
+          "an invisible link places its card and is no arrow: " + linksOf());
     check(!importFlowchart("sequenceDiagram\nA->>B: hi\n", flow, 200, 100), "other diagrams do not");
     check(!importFlowchart("just text", flow, 200, 100), "plain text does not");
 
@@ -449,6 +464,12 @@ void mermaidBridge() {
     check(importFlowchart(text, round, 200, 100) && round.cards.size() == 3 && round.links.size() == 2 &&
               round.groups.size() == 1,
           "the export imports again");
+    s.edges[0].fromArrow = true;
+    text = exportFlowchart(s, [](const Node& n) { return n.id; });
+    check(text.find("n1 <-->|goes ' on| n2") != std::string::npos, "an arrow with two heads: " + text);
+    check(importFlowchart(text, round, 200, 100) && round.cards.size() == 3 && round.links.size() == 2 &&
+              round.links[0].arrow && round.links[0].arrowBack && !round.links[1].arrow && !round.links[1].arrowBack,
+          "an arrow with two heads imports again");
 }
 
 void geometry() {

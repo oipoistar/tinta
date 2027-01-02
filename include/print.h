@@ -8,6 +8,9 @@
 // "Microsoft Print to PDF" — from the standard dialog. Rendering uses a
 // dedicated light print palette in the active theme's fonts.
 bool printDocument(App& app);
+// What the print queue and a PDF's properties call the document: its file's
+// name, as an HTML export has it, and never the folder it is in (#384)
+std::wstring printJobName(const App& app);
 
 // Print preview overlay: Ctrl+P opens it, the user flips through the
 // paginated pages, then confirms into the printer dialog or cancels.

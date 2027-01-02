@@ -52,6 +52,7 @@ enum SettingsAction {
     SET_OPEN_READING, SET_OPEN_LIVE, SET_OPEN_SOURCE,  // the view files open in (#322)
     SET_LANG_DROPDOWN, SET_OPEN_LANGS_INI,
     SET_KEYS_DROPDOWN, SET_EDIT_KEYS,
+    SET_STAMP_DROPDOWN,  // the date and time's formats (#378)
     SET_CLOSE,
     // Language picks encode as SET_LANG_PICK_BASE + i: 0 = Auto, then the
     // registry languages in order (the list is dynamic via languages.ini)
@@ -59,6 +60,9 @@ enum SettingsAction {
     // Shortcut profile picks: SET_KEYS_PICK_BASE + profile index, with
     // KEY_PROFILE_COUNT meaning the custom [Keys] profile
     SET_KEYS_PICK_BASE = 2000,
+    // The date and time's formats: SET_STAMP_PICK_BASE + its place in
+    // TIMESTAMP_FORMATS (the front matter's actions start at 3000)
+    SET_STAMP_PICK_BASE = 2500,
 };
 // TOC panel X for the configured side at the current animation state;
 // geometry shared between render and the input hit tests

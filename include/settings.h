@@ -34,6 +34,7 @@ void settingsGiveThemes(const Settings& settings, int& current, int& light, int&
 void persistEditorMode(const App& app);
 void persistWordCount(const App& app);
 void persistCloseKeepsDrafts(const App& app);
+void persistTimestampFormat(const App& app);
 // The view Markdown files open in (#322), and its name in settings.ini:
 // reading, live or source
 void persistOpenMode(const App& app);

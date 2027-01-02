@@ -67,7 +67,8 @@ supported for display; this is not a complete YAML processor.
 
 The strip and table appear in the reader and in print. HTML and DOCX export
 the document body without frontmatter. Markdown headings remain independent
-of a large title property.
+of a large title property. A PDF's own [properties](../MANUAL.md#pdf-properties),
+such as its author, do not come from the frontmatter either.
 
 ## Samples
 

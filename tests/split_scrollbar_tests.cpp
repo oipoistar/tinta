@@ -4,6 +4,7 @@
 #include "d2d_init.h"
 #include "editor.h"
 #include "input.h"
+#include "keystroke.h"
 #include "render.h"
 #include "settings.h"
 #include "sidepanels.h"
@@ -240,7 +241,86 @@ void acrossBar(App& app, const char* path, int width) {
     exitEditMode(app);
 }
 
-int runSplitScrollbarTests(const char* path, const char* frontMatterPath, const char* longLinesPath) {
+// #372: the preview's bars lie over its page. Over a table wider and taller
+// than the pane, a press on a bar opened the cell under it or pressed the
+// table's Copy button, and the page did not scroll
+void overTable(App& app, const char* path, int width) {
+    const std::string where = " (" + std::to_string(width) + ")";
+    app.width = width;
+    check(openDocumentInViewer(app, toWide(path)), "the wide table opens" + where);
+    enterEditMode(app);
+    app.editorShowPreview = true;
+    app.editorWordWrap = true;
+    rebuildLineStarts(app);
+    frame(app);
+    const float left = documentViewportX(app), right = left + documentViewportWidth(app);
+    const float barX = right - dpi(app, 6.0f), barY = (float)app.height - dpi(app, 6.0f);
+    const float midX = left + (right - left) * 0.4f, midY = (float)app.height * 0.7f;
+    const bool ready = app.contentWidth > right - left && app.verticalScrollbarVisible && app.tableRects.size() == 2 &&
+                       app.tableRects[0].bounds.bottom - app.tableRects[0].bounds.top > app.height * 1.2f;
+    check(ready, "the table is wider and taller than the preview" + where);
+    if (!ready) return exitEditMode(app);
+    const D2D1_RECT_F table = app.tableRects[0].bounds;
+    // Puts a height of the page at a height of the window
+    auto place = [&](float docY, float y) { app.scrollY = app.targetScrollY = docY - y; app.scrollX = app.targetScrollX = 0.0f; };
+    auto cellUnder = [&](float x, float y) {
+        const float docX = x - left + app.scrollX, docY = y + app.scrollY;
+        return std::any_of(app.tableCellRects.begin(), app.tableCellRects.end(), [&](const App::TableCellRect& cell) {
+            return docX > cell.rect.left && docX < cell.rect.right && docY > cell.rect.top && docY < cell.rect.bottom;
+        });
+    };
+    auto pressBar = [&](float x, float y, bool vertical, const std::string& what) {
+        const float scrollX = app.scrollX, scrollY = app.scrollY;
+        handleMouseDown(app, app.hwnd, MK_LBUTTON, MAKELPARAM((int)x, (int)y));
+        const bool taken = vertical ? app.scrollbarDragging : app.hScrollbarDragging;
+        check(taken && !app.tableEditActive, what + where + ": the press takes the scrollbar and opens no cell");
+        if (taken) {
+            cursorAfterMove(app, vertical ? x : x + 60.0f, vertical ? y - 60.0f : y);
+            check(vertical ? app.scrollY != scrollY : app.scrollX != scrollX, what + where + ": the page scrolls with it");
+            handleMouseUp(app, app.hwnd, 0, MAKELPARAM((int)midX, (int)midY));
+        } else {
+            // Not released: over the Copy button that would copy the table
+            if (GetCapture() == app.hwnd) ReleaseCapture();
+            app.mouseDown = app.swallowNextMouseUp = app.tableEditActive = false;
+        }
+        check(!app.scrollbarDragging && !app.hScrollbarDragging, what + where + ": the release ends the drag");
+    };
+
+    // Cells under both bars
+    place(table.top, app.height * 0.3f);
+    check(cellUnder(barX, midY) && cellUnder(midX, barY), "cells lie under both bars" + where);
+    pressBar(barX, midY, true, "the bar on the right over a cell");
+    place(table.top, app.height * 0.3f);
+    pressBar(midX, barY, false, "the bar along the foot over a cell");
+
+    // The table's Copy button under both, at the table's top right corner
+    const float pad = 8.0f * app.contentScale * app.zoomFactor;
+    place(table.top, app.height * 0.3f);
+    pressBar(right - pad - dpi(app, 3.0f), app.height * 0.3f + pad + dpi(app, 8.0f), true, "the bar on the right over the Copy button");
+    place(table.top + pad + dpi(app, 8.0f), barY);
+    pressBar(right - pad - dpi(app, 30.0f), barY, false, "the bar along the foot over the Copy button");
+
+    // Just off the bars the cell opens, and what was typed there is kept
+    // when a bar is taken next
+    for (bool vertical : {true, false}) {
+        const std::string word = vertical ? "beside" : "above";
+        place(table.top, app.height * 0.3f);
+        handleMouseDown(app, app.hwnd, MK_LBUTTON, vertical ? MAKELPARAM((int)(right - dpi(app, 18.0f)), (int)midY)
+                                                            : MAKELPARAM((int)midX, (int)(app.height - dpi(app, 18.0f))));
+        check(app.tableEditActive, "a press " + word + " the bar still opens the cell" + where);
+        handleMouseUp(app, app.hwnd, 0, MAKELPARAM((int)midX, (int)midY));
+        typeKeys(app, toWide(word));
+        check(app.tableEditActive && app.editorText.find(toWide(word)) == std::wstring::npos, "the word is in the open cell" + where);
+        pressBar(vertical ? barX : midX, vertical ? midY : barY, vertical, "with the cell open");
+        check(app.editorText.find(toWide(word)) != std::wstring::npos, "the cell's text went into the source" + where);
+        ensureLayoutComplete(app);
+    }
+    app.editorDirty = false;  // the next scenario opens another document
+    exitEditMode(app);
+}
+
+int runSplitScrollbarTests(const char* path, const char* frontMatterPath, const char* longLinesPath,
+                           const char* widePath) {
     auto state = std::make_unique<App>();
     App& app = *state;
     app.hwnd = CreateWindowExW(0, L"STATIC", L"Split scrollbar tests", WS_POPUP, 0, 0, 1050, 900,
@@ -263,6 +343,7 @@ int runSplitScrollbarTests(const char* path, const char* frontMatterPath, const 
                 }
             }
             if (longLinesPath) acrossBar(app, longLinesPath, width);
+            if (widePath) overTable(app, widePath, width);
         }
     }
     DestroyWindow(app.hwnd);

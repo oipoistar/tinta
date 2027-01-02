@@ -397,35 +397,8 @@ render_document:
             app.drawCalls++;
         }
 
-        if (connector.directed) {
-            const auto& tip = connector.points.back();
-            const auto& previous = connector.points[connector.points.size() - 2];
-            float dx = tip.x - previous.x;
-            float dy = tip.y - previous.y;
-            float length = std::sqrt(dx * dx + dy * dy);
-            if (length > 0.001f) {
-                dx /= length;
-                dy /= length;
-                float wing = connector.arrowSize * 0.5f;
-                D2D1_POINT_2F left = D2D1::Point2F(
-                    tip.x - dx * connector.arrowSize + dy * wing,
-                    tip.y - dy * connector.arrowSize - dx * wing);
-                D2D1_POINT_2F right = D2D1::Point2F(
-                    tip.x - dx * connector.arrowSize - dy * wing,
-                    tip.y - dy * connector.arrowSize + dx * wing);
-                D2D1_POINT_2F screenTip =
-                    D2D1::Point2F(tip.x - app.scrollX, tip.y - app.scrollY);
-                app.renderTarget->DrawLine(
-                    screenTip,
-                    D2D1::Point2F(left.x - app.scrollX, left.y - app.scrollY),
-                    app.brush, connector.stroke);
-                app.renderTarget->DrawLine(
-                    screenTip,
-                    D2D1::Point2F(right.x - app.scrollX, right.y - app.scrollY),
-                    app.brush, connector.stroke);
-                app.drawCalls += 2;
-            }
-        }
+        app.drawCalls += drawConnectorMarks(app.renderTarget, app.brush, connector,
+                                            -app.scrollX, -app.scrollY);
     }
     // Draws a cached polygon geometry (built lazily in local space) at the
     // shape's screen position via a translation transform
@@ -1949,8 +1922,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     std::max(settings.editHintsShown, app->editHintsShown);
                 settings.editorAssists = app->editorAssists;
                 settings.editorHighlight = app->editorHighlight;
-                // showWordCount, closeKeepsDrafts and printMarginMm persist
-                // when changed and stay as on disk here, like openInTabs below
+                // showWordCount, closeKeepsDrafts, timestampFormat and
+                // printMarginMm persist when changed and stay as on disk
+                // here, like openInTabs below
                 settings.followSystemTheme = app->followSystemTheme;
                 // checkUpdates is saved at toggle time. Preserve a change
                 // made in a different window while this one was open.
@@ -2221,6 +2195,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
     app.showWordCount = savedSettings.showWordCount;
     app.printMarginMm = savedSettings.printMarginMm;
     app.closeKeepsDrafts = savedSettings.closeKeepsDrafts;
+    app.timestampFormat = savedSettings.timestampFormat;
     app.frontmatter = savedSettings.frontmatter;
     app.pandocUserPath = toWide(savedSettings.pandocPath);
     app.plantumlUserPath = toWide(savedSettings.plantumlPath);
