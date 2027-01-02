@@ -51,14 +51,15 @@ rewrote it with qpdf 12.2:
 ## Checks
 
 - `print_and_word_export` checks the name for a Windows path, a path with
-  forward slashes, a network path, a bare file name and a new note. It then
-  exports [pdf-title-384.md](fixtures/pdf-title-384.md) under a Chinese name
-  with brackets from a folder of its own and reads the title in the PDF. Where
-  Microsoft Print to PDF is not installed it says so and leaves that part out.
+  forward slashes, a network path, a bare file name, a Chinese name and a new
+  note. It then exports [pdf-title-384.md](fixtures/pdf-title-384.md) under a
+  name with brackets from a folder of its own and reads the title in the PDF.
+  Where Microsoft Print to PDF is not installed it says so and leaves that
+  part out.
 - Each part undone in a copy of the sources made it fail: the old name in the
   PDF export, the whole path, only backslashes ending a folder, and no name
   for a new note.
-- pypdf reads the same title from that PDF.
+- pypdf reads a Chinese name with brackets from a PDF exported on Windows 11.
 - The PDFs of 2f1cbb0 and of this change have the same pages, drawing
   commands and text.
 - I searched the PDF, HTML and Word exports of one document with a picture, a
@@ -69,9 +70,22 @@ The release build has no errors, passed the CPU checks and all 96 eligible
 tests: 28 without a window in parallel (9.83 seconds) and 68 with one, one
 after the other (117.22 seconds). notification_setting, copy_file_path and
 code_block_layout are left out on this PC because they write to its clipboard.
-No Windows build server has run this change yet. The executable is 5,778,944
-bytes, 512 more than 2f1cbb0. Starting and drawing do not touch the change, so
-I did not time them.
+The executable is 5,778,944 bytes, 512 more than 2f1cbb0. Starting and drawing
+do not touch the change, so I did not time them.
+
+## Windows Server 2022
+
+The first run on a GitHub server (build 20348) failed. Its Microsoft Print to
+PDF keeps the low byte of each character: the title of `季度计划 (draft).md`,
+the name the test exported under at first, came out as `c¦¡ (draft).md`.
+Windows 11 keeps the whole name, and Tinta passes it on as it is. The test now
+exports under an English name and checks a Chinese one before the printer
+driver gets it.
+
+With that, all 99 tests passed there in 138 seconds, the three left out here
+among them. #382 was in the same tree. With the old job name put back the test
+fails on the title and on the folder in it. The changed test has run on the
+server only. Its reading of a title also works on a PDF from Windows 11.
 
 Not checked: a real printer and its queue. The Windows print dialog has to be
 clicked for that.
