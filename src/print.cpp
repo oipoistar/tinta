@@ -434,13 +434,11 @@ float breakAfter(const App& app, float pageTop, float pageContentH, bool tallerF
             const size_t after = rows.size() - before;
             if (before == 0 || after == 0 || (before >= kMinBoxRows && after >= kMinBoxRows)) continue;
             // The first row the next page should open with; a box too short
-            // to leave enough on both pages goes to the next one whole
+            // to leave enough on both pages goes to the next one whole. Its
+            // few rows can hold tall pictures: a break so far up the page
+            // would be given up below, and the page cut at its foot
             const size_t first = rows.size() - std::min(rows.size(), kMinBoxRows);
-            if (before < kMinBoxRows || first < kMinBoxRows) {
-                consider(rect.rect.top, rect.rect.bottom);
-            } else {
-                consider(rows[first], rect.rect.bottom);
-            }
+            keep(before < kMinBoxRows || first < kMinBoxRows ? rect.rect.top : rows[first], rect.rect.bottom);
         }
         if (adjusted == proposed) break;
         proposed = adjusted;

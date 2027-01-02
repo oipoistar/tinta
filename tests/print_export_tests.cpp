@@ -958,6 +958,61 @@ void boxEdgesAtPageBreak(App& app) {
     app.printMarginMm = savedMargin;
 }
 
+// A box of few lines can hold tall pictures. Keeping two of its lines on
+// each page must not pull a break so far up that the page is cut at its foot
+// instead, through a picture or a line of text.
+void picturesInBoxes(App& app) {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::current_path() / "pictures-in-boxes";
+    fs::create_directories(dir);
+    // A style prints its colours when it has a rule for print
+    std::ofstream(dir / "tinta.css") << "blockquote.alert-note { background-color: #dfe9f7; padding: 12px 16px; }\n"
+                                        "@media print { blockquote { color: #222222; } }\n";
+    auto picture = [&](const char* name, int width, int height) {
+        const int row = (width * 3 + 3) / 4 * 4;
+        std::string file(54 + (size_t)row * height, '\x60');
+        std::fill(file.begin(), file.begin() + 54, '\0');
+        auto put = [&](size_t at, unsigned value) { for (int i = 0; i < 4; ++i) file[at + i] = (char)(value >> (8 * i)); };
+        file[0] = 'B', file[1] = 'M', file[26] = 1, file[28] = 24;
+        put(2, (unsigned)file.size()), put(10, 54), put(14, 40), put(18, (unsigned)width), put(22, (unsigned)height);
+        std::ofstream(dir / name, std::ios::binary) << file;
+    };
+    picture("short.bmp", 560, 260);
+    picture("tall.bmp", 560, 600);
+    struct Case { const char* name; const char* text; size_t pictures; };
+    const Case cases[] = {
+        {"two pictures and a line", "> [!NOTE]\n> ![a](short.bmp)\n>\n> ![b](tall.bmp)\n>\n> The last line.\n", 2},
+        {"a picture between the last two lines",
+         "> [!NOTE]\n> The first line.\n>\n> The line above.\n>\n> ![a](tall.bmp)\n>\n> The last line.\n", 1},
+    };
+    applyTheme(app, 0);
+    const float savedMargin = app.printMarginMm;
+    app.printPreviewPaper = 0;
+    app.printPreviewLandscape = false;
+    for (const Case& c : cases) {
+        const fs::path file = dir / "boxed.md";
+        std::ofstream(file, std::ios::binary) << "# Pictures in a box\n\nBefore the box.\n\nStill before it.\n\n" << c.text << "\nAfter it.\n";
+        check(openDocumentInViewer(app, file.wstring()), std::string(c.name) + ": the document opens");
+        int cutBoxes = 0;
+        for (float mm = 12.0f; mm <= 30.0f; mm += 0.5f) {
+            app.printMarginMm = mm;
+            openPrintPreview(app, app.hwnd);
+            const std::string at = std::string(c.name) + ", margin " + std::to_string(mm);
+            check(app.layoutBitmaps.size() == c.pictures, at + ": the pictures are laid out");
+            for (size_t i = 1; i + 1 < app.printPreviewBounds.size(); ++i) {
+                const float cut = app.printPreviewBounds[i];
+                auto crosses = [&](const D2D1_RECT_F& r) { return r.top < cut - 0.5f && r.bottom > cut + 0.5f; };
+                for (const auto& rect : app.layoutRects) cutBoxes += rect.color.a > 0.0f && crosses(rect.rect);
+                for (const auto& bitmap : app.layoutBitmaps) check(!crosses(bitmap.destRect), at + ": no picture is cut in two");
+                for (const auto& run : app.layoutTextRuns) check(!crosses(run.bounds), at + ": no line of text is cut in two");
+            }
+            closePrintPreview(app, app.hwnd);
+        }
+        check(cutBoxes > 0, std::string(c.name) + ": some pages end inside the box");
+    }
+    app.printMarginMm = savedMargin;
+}
+
 // #256: Word names the faces the screen draws CJK in
 void wordFonts(App& app, const std::filesystem::path& dir) {
     const std::wstring bodyHan = facesOf(app, app.textFormat, kHan);
@@ -1085,6 +1140,7 @@ int runPrintExportTests() {
     codeBlockPageBreak(app);
     shrunkCardPages(app);
     boxEdgesAtPageBreak(app);
+    picturesInBoxes(app);
     documentName(app);
     if (!installed(app, L"SimSun") || !installed(app, L"Courier New") ||
         !installed(app, L"Georgia") || !installed(app, L"Cambria")) {
