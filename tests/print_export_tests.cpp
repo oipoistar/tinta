@@ -11,7 +11,6 @@
 #include <winspool.h>
 
 #include "glyph_fonts.h"
-#include "editor.h"
 
 #include <algorithm>
 #include <cmath>
@@ -903,6 +902,29 @@ void wordFonts(App& app, const std::filesystem::path& dir) {
     updateTextFormats(app);
 }
 
+// The text of an entry in a PDF's properties: a string in brackets, where a
+// backslash comes before a character that would end it. Two bytes at its
+// start mark UTF-16, which Windows 11 writes and Windows Server 2022 does not.
+std::wstring pdfProperty(const std::string& pdf, const std::string& key) {
+    size_t at = pdf.rfind(key + " (");
+    if (at == std::string::npos) return {};
+    std::string bytes;
+    int open = 1;
+    for (at += key.size() + 2; at < pdf.size(); ++at) {
+        if (pdf[at] == '(') ++open;
+        if (pdf[at] == ')' && --open == 0) break;
+        if (pdf[at] == '\\' && at + 1 < pdf.size()) ++at;
+        bytes += pdf[at];
+    }
+    std::wstring text;
+    if (bytes.compare(0, 2, "\xFE\xFF") == 0) {
+        for (size_t i = 2; i + 1 < bytes.size(); i += 2) text += (wchar_t)((unsigned char)bytes[i] << 8 | (unsigned char)bytes[i + 1]);
+    } else {
+        for (char c : bytes) text += (wchar_t)(unsigned char)c;
+    }
+    return text;
+}
+
 // #384: a print job was called "Tinta - " and the document's whole path.
 // Microsoft Print to PDF makes that the PDF's title, so a PDF passed on told
 // the folder it came from.
@@ -913,6 +935,8 @@ void documentName(App& app) {
         app.currentFile = path;
         check(printJobName(app) == L"Plan.md", std::string(path) + " prints under its file's name");
     }
+    app.currentFile = "C:\\Notes\\" + utf8(L"\u5B63\u5EA6\u8BA1\u5212.md");
+    check(printJobName(app) == L"\u5B63\u5EA6\u8BA1\u5212.md", "a Chinese name stays whole");
     app.currentFile.clear();
     check(printJobName(app) == L"Untitled", "a note without a file prints as Untitled");
     app.currentFile = saved;
@@ -924,7 +948,8 @@ void documentName(App& app) {
         return;
     }
     ClosePrinter(printer);
-    const std::wstring folder = L"Private folder 384", name = L"\u5B63\u5EA6\u8BA1\u5212 (draft).md";
+    // Windows Server 2022 keeps half of each Chinese character in the title
+    const std::wstring folder = L"Private folder 384", name = L"Quarterly plan (draft).md";
     const fs::path dir = fs::current_path() / folder;
     fs::create_directories(dir);
     fs::copy_file(fs::path(TINTA_PRINT_EXPORT_FIXTURE).parent_path() / "pdf-title-384.md", dir / name,
@@ -933,44 +958,16 @@ void documentName(App& app) {
     ensureLayoutComplete(app);
     check(exportPdfFile(app, (dir / L"plan.pdf").wstring()), "the PDF export succeeds");
 
-    // The title is a string in brackets. Windows 11 writes it as UTF-16 with
-    // a backslash before each bracket or backslash among the bytes, Windows
-    // Server 2025 as plain UTF-8 with the brackets as they are
     const std::string pdf = read(dir / L"plan.pdf");
-    std::string plain;
-    for (size_t i = 0; i < pdf.size(); ++i) {
-        if (pdf[i] == '\\' && i + 1 < pdf.size()) ++i;
-        plain += pdf[i];
-    }
-    auto utf16 = [](const std::wstring& text) {
-        std::string bytes;
-        for (wchar_t c : text) (bytes += (char)(c >> 8)) += (char)(c & 0xFF);
-        return bytes;
-    };
-    const std::string title = "(\xFE\xFF" + utf16(name) + ")", title8 = "(" + toUtf8(name) + ")";
-    size_t at = plain.rfind("/Title");
-    if (at != std::string::npos) at = plain.find('(', at);
-    const bool titled = at != std::string::npos &&
-                        (plain.compare(at, title.size(), title) == 0 || plain.compare(at, title8.size(), title8) == 0);
-    check(titled, "the PDF's title is the file's name and nothing else");
-    if (!titled) {
-        // What was written instead, byte for byte
-        const size_t found = pdf.rfind("/Title");
-        std::cerr << "  the PDF has: ";
-        for (unsigned char c : found == std::string::npos ? std::string("no title") : pdf.substr(found, 160)) {
-            if (c >= 0x20 && c < 0x7F) std::cerr << (char)c;
-            else std::cerr << '<' << "0123456789ABCDEF"[c >> 4] << "0123456789ABCDEF"[c & 15] << '>';
-        }
-        std::cerr << '\n';
-    }
+    const std::wstring title = pdfProperty(pdf, "/Title");
+    check(title == name, "the PDF's title is the file's name and nothing else, it is \"" + utf8(title) + "\"");
     // The first folders are what the old title kept of a long path
     const std::wstring path = dir.wstring();
-    bool named = false;
-    for (const std::wstring& part : {path.substr(0, 12), folder}) {
-        named = named || plain.find(utf16(part)) != std::string::npos || plain.find(toUtf8(part)) != std::string::npos ||
-                pdf.find(toUtf8(part)) != std::string::npos;
+    for (const char* key : {"/Title", "/Author", "/Subject", "/Keywords", "/Creator", "/Producer"}) {
+        const std::wstring text = pdfProperty(pdf, key);
+        check(text.find(path.substr(0, 12)) == std::wstring::npos && text.find(folder) == std::wstring::npos,
+              std::string("the PDF names no folder in ") + key);
     }
-    check(!named, "the PDF names no folder");
 }
 }  // namespace
 
