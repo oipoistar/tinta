@@ -183,12 +183,16 @@ void renderContextMenu(App& app);
 // Hovering a local .md link for a beat previews the target's first lines
 void renderLinkPeek(App& app);
 
-// Image lightbox (click an inline image)
+// Image lightbox (click an inline image or UML diagram)
 void openLightbox(App& app, ID2D1Bitmap* bitmap);
 void closeLightbox(App& app);
 void renderLightbox(App& app);
 // Where the image currently draws, in screen coordinates
 D2D1_RECT_F lightboxImageRect(const App& app);
+// Bottom zoom toolbar pill in screen coordinates, and hit-test:
+// 0 = outside HUD, 1 = zoom out (-), 2 = reset (100%), 3 = zoom in (+), 4 = close (x), -1 = pill background
+D2D1_RECT_F lightboxHudRect(const App& app);
+int lightboxHudHitTest(const App& app, float x, float y);
 
 // Floating-panel language shared with the search results panel (#246)
 D2D1_COLOR_F promptChipSurface(const App& app);

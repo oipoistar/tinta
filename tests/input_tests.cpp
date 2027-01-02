@@ -1,9 +1,15 @@
 #include "input.h"
 #include "d2d_init.h"
+#include "editor.h"
+#include "export.h"
 #include "keystroke.h"
 #include "overlays.h"
+#include "render.h"
 #include "settings.h"
+#include "tabs.h"
+#include "utils.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -174,6 +180,137 @@ void settingsDismissal() {
     state.reset();
     CoUninitialize();
 }
+
+void diagramLightboxZoom() {
+    auto state = std::make_unique<App>();
+    App& app = *state;
+    app.hwnd = CreateWindowExW(0, L"STATIC", L"Diagram lightbox tests", WS_POPUP,
+        100, 100, 1050, 900, nullptr, nullptr, nullptr, nullptr);
+    if (!app.hwnd || !initD2D(app) || !createRenderTarget(app)) {
+        check(false, "diagram lightbox renderer initializes");
+        if (app.hwnd) DestroyWindow(app.hwnd);
+        return;
+    }
+    app.width = 1050;
+    app.height = 900;
+    ID2D1Bitmap* bmp = renderDiagramBitmap(app, "flowchart LR\n  A[Start] --> B[End]\n", 2.0f);
+    check(bmp != nullptr, "mermaid diagram rasterizes to an ID2D1Bitmap");
+    if (bmp) {
+        openLightbox(app, bmp);
+        bmp->Release();
+        check(app.showLightbox && app.lightboxZoom == 1.0f, "diagram opens in lightbox at 100%");
+
+        // Keyboard zoom, pan, and reset
+        stroke(app, VK_OEM_PLUS, '+');
+        check(app.lightboxZoom > 1.2f, "lightbox + key zooms in");
+        stroke(app, VK_RIGHT);
+        check(app.lightboxPanX < 0.0f, "lightbox arrow key pans");
+        stroke(app, '0', '0');
+        check(app.lightboxZoom == 1.0f && app.lightboxPanX == 0.0f && app.lightboxPanY == 0.0f,
+              "lightbox 0 key resets zoom and pan");
+        stroke(app, VK_OEM_MINUS, '-');
+        check(app.lightboxZoom < 0.9f, "lightbox - key zooms out");
+
+        // Bottom HUD hit-testing and clicks
+        D2D1_RECT_F pill = lightboxHudRect(app);
+        float midY = (pill.top + pill.bottom) * 0.5f;
+        float resetX = (pill.left + pill.right) * 0.5f - 10.0f;
+        check(lightboxHudHitTest(app, pill.left + 15.0f, midY) == 1, "HUD hit-tests zoom out button");
+        check(lightboxHudHitTest(app, resetX, midY) == 2, "HUD hit-tests reset button");
+        check(lightboxHudHitTest(app, pill.right - 52.0f, midY) == 3, "HUD hit-tests zoom in button");
+        check(lightboxHudHitTest(app, pill.right - 15.0f, midY) == 4, "HUD hit-tests close button");
+        check(lightboxHudHitTest(app, 10.0f, 10.0f) == 0, "outside HUD returns 0");
+
+        LPARAM resetPt = MAKELPARAM((int)resetX, (int)midY);
+        handleMouseDown(app, app.hwnd, MK_LBUTTON, resetPt);
+        handleMouseUp(app, app.hwnd, 0, resetPt);
+        check(app.showLightbox && app.lightboxZoom == 1.0f, "clicking HUD reset keeps lightbox open at 100%");
+
+        LPARAM closePt = MAKELPARAM((int)(pill.right - 15.0f), (int)midY);
+        handleMouseDown(app, app.hwnd, MK_LBUTTON, closePt);
+        handleMouseUp(app, app.hwnd, 0, closePt);
+        check(!app.showLightbox, "clicking HUD close dismisses lightbox");
+    }
+
+    // A diagram wider than a bitmap can be still opens, drawn smaller
+    std::string wide = "flowchart LR\n";
+    for (int i = 0; i < 160; ++i)
+        wide += "  N" + std::to_string(i) + "[Waypoint number " + std::to_string(i) + "] --> N" + std::to_string(i + 1) + "\n";
+    if (ID2D1Bitmap* large = renderDiagramBitmap(app, wide)) {
+        const D2D1_SIZE_U size = large->GetPixelSize();
+        check(size.width > 4096 && size.width <= 16000 && (double)size.width * size.height <= 41e6,
+              "a very wide diagram is drawn as large as a bitmap holds");
+        large->Release();
+    } else {
+        check(false, "a very wide diagram is drawn");
+    }
+
+    // The page: a click on a label selects, beside it the diagram opens
+    const auto path = std::filesystem::current_path() / "diagram-zoom-386.md";
+    std::ofstream(path, std::ios::binary) << "# Diagram\n\n```mermaid\nflowchart LR\n  A[Startlabel] --> B[Endlabel]\n"
+                                             "  B --> C[Another label] --> D[The last one]\n```\n\nText below.\n";
+    Settings settings;
+    settings.keyProfile = "windows";
+    applyKeymap(app, settings);
+    updateTextFormats(app);
+    check(openDocumentInViewer(app, path.wstring()), "the diagram document opens");
+    tabsInit(app);
+    ensureLayoutComplete(app);
+    const size_t at = app.docText.find(L"Startlabel");
+    const auto label = std::find_if(app.textRects.begin(), app.textRects.end(), [&](const App::TextRect& r) {
+        return at != std::wstring::npos && r.docStart <= at && at < r.docStart + r.docLength;
+    });
+    check(app.codeBlocks.size() == 1 && app.codeBlocks[0].isDiagram && label != app.textRects.end(),
+          "the diagram and its label are laid out");
+    if (app.codeBlocks.size() == 1 && label != app.textRects.end()) {
+        auto click = [&](float docX, float docY) {
+            const LPARAM point = MAKELPARAM((int)(documentViewportX(app) + docX - app.scrollX), (int)(docY - app.scrollY));
+            handleMouseMove(app, app.hwnd, point);
+            handleMouseDown(app, app.hwnd, MK_LBUTTON, point);
+            handleMouseUp(app, app.hwnd, 0, point);
+        };
+        const float x = (label->rect.left + label->rect.right) * 0.5f, y = (label->rect.top + label->rect.bottom) * 0.5f;
+        app.clickCount = 0;
+        app.lastClickTime = {};
+        click(x, y);
+        check(!app.showLightbox, "a click on a diagram's label does not open the lightbox");
+        click(x, y);
+        check(!app.showLightbox && app.hasSelection && app.selFocus > app.selAnchor,
+              "a double click still selects the word");
+        // The diagram's corner has no text
+        const D2D1_RECT_F bounds = app.codeBlocks[0].bounds;
+        const float cornerX = bounds.left + 3.0f, cornerY = bounds.bottom - 3.0f;
+        check(!findTextRectAt(app, (int)cornerX, (int)cornerY), "the diagram's corner is beside its text");
+        app.clickCount = 0;
+        app.lastClickTime = {};
+        click(cornerX, cornerY);
+        check(app.showLightbox, "a click beside the text opens the diagram");
+        closeLightbox(app);
+    }
+
+    // With the editor open beside the preview, the lightbox takes every key
+    enterEditMode(app);
+    const std::wstring text = app.editorText;
+    ID2D1Bitmap* again = renderDiagramBitmap(app, "flowchart LR\n  A --> B\n");
+    check(app.editMode && again, "the editor is open and the diagram rasterizes");
+    if (again) {
+        openLightbox(app, again);
+        again->Release();
+        stroke(app, VK_OEM_PLUS, '+');
+        stroke(app, VK_OEM_MINUS, '-');
+        stroke(app, '0', '0');
+        stroke(app, 'X', 'x');
+        check(app.showLightbox && app.editorText == text, "keys over the lightbox type nothing into the document");
+        stroke(app, VK_SPACE, ' ');
+        check(!app.showLightbox && app.editorText == text && !app.editorDirty, "nor does the Space that closes it");
+    }
+    app.editorDirty = false;
+    exitEditMode(app);
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+    DestroyWindow(app.hwnd);
+    app.hwnd = nullptr;
+}
 }
 
 int runTabDropTests();
@@ -317,6 +454,7 @@ int main(int argc, char** argv) {
     if (argc == 7 && std::string(argv[1]) == "--cascade") return runTabDropLaunchProbe();
     testsTypeThroughKeystrokes();
     settingsDismissal();
+    diagramLightboxZoom();
     auto state = std::make_unique<App>();
     App& app = *state;
     app.hwnd = CreateWindowExW(0, L"STATIC", L"Tinta input tests", 0,

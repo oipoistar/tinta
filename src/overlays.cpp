@@ -1718,6 +1718,36 @@ D2D1_RECT_F lightboxImageRect(const App& app) {
                        cy + h * 0.5f);
 }
 
+D2D1_RECT_F lightboxHudRect(const App& app) {
+    float pillW = dpi(app, 212.0f);
+    float pillH = dpi(app, 36.0f);
+    float cx = (float)app.width * 0.5f;
+    float bottom = (float)app.height - dpi(app, 22.0f);
+    return D2D1::RectF(cx - pillW * 0.5f, bottom - pillH,
+                       cx + pillW * 0.5f, bottom);
+}
+
+int lightboxHudHitTest(const App& app, float x, float y) {
+    if (!app.showLightbox) return 0;
+    D2D1_RECT_F pill = lightboxHudRect(app);
+    if (x < pill.left || x > pill.right || y < pill.top || y > pill.bottom) {
+        return 0;
+    }
+    float pad = dpi(app, 6.0f);
+    float btnW = dpi(app, 34.0f);
+    float pctW = dpi(app, 78.0f);
+    float gap = dpi(app, 4.0f);
+    float cur = pill.left + pad;
+    if (x >= cur && x <= cur + btnW) return 1;  // -
+    cur += btnW + gap;
+    if (x >= cur && x <= cur + pctW) return 2;  // 100% (reset)
+    cur += pctW + gap;
+    if (x >= cur && x <= cur + btnW) return 3;  // +
+    cur += btnW + gap;
+    if (x >= cur && x <= cur + btnW) return 4;  // close
+    return -1;
+}
+
 void renderLightbox(App& app) {
     if (!app.lightboxBitmap || !app.renderTarget || !app.brush) return;
     app.brush->SetColor(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.82f));
@@ -1730,6 +1760,56 @@ void renderLightbox(App& app) {
     // Thin border so light images do not bleed into the backdrop
     app.brush->SetColor(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.18f));
     app.renderTarget->DrawRectangle(dest, app.brush, 1.0f);
+
+    // Bottom zoom HUD pill: [ - ]  100%  [ + ]  [ x ]
+    D2D1_RECT_F pill = lightboxHudRect(app);
+    float radius = (pill.bottom - pill.top) * 0.5f;
+    app.brush->SetColor(D2D1::ColorF(0.11f, 0.11f, 0.13f, 0.88f));
+    app.renderTarget->FillRoundedRectangle(
+        D2D1::RoundedRect(pill, radius, radius), app.brush);
+    app.brush->SetColor(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.22f));
+    app.renderTarget->DrawRoundedRectangle(
+        D2D1::RoundedRect(pill, radius, radius), app.brush, 1.0f);
+
+    int hoverBtn = lightboxHudHitTest(app, (float)app.mouseX, (float)app.mouseY);
+    float pad = dpi(app, 6.0f);
+    float btnW = dpi(app, 34.0f);
+    float pctW = dpi(app, 78.0f);
+    float gap = dpi(app, 4.0f);
+    float topPad = dpi(app, 4.0f);
+    float cur = pill.left + pad;
+
+    wchar_t pctBuf[32];
+    int pctVal = (int)std::lround(app.lightboxZoom * 100.0f);
+    swprintf_s(pctBuf, L"%d%%", pctVal);
+
+    const wchar_t* labels[4] = {L"\u2212", pctBuf, L"+", L"\u00D7"};
+    float widths[4] = {btnW, pctW, btnW, btnW};
+    for (int i = 0; i < 4; ++i) {
+        D2D1_RECT_F r = D2D1::RectF(cur, pill.top + topPad,
+                                    cur + widths[i], pill.bottom - topPad);
+        if (hoverBtn == i + 1) {
+            app.brush->SetColor(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.16f));
+            float br = (r.bottom - r.top) * 0.5f;
+            app.renderTarget->FillRoundedRectangle(
+                D2D1::RoundedRect(r, br, br), app.brush);
+        }
+        app.brush->SetColor(D2D1::ColorF(0.95f, 0.95f, 0.97f, 0.95f));
+        IDWriteTextLayout* tl = nullptr;
+        if (app.dwriteFactory && app.codeFormat) {
+            app.dwriteFactory->CreateTextLayout(
+                labels[i], (UINT32)wcslen(labels[i]), app.codeFormat,
+                widths[i], r.bottom - r.top, &tl);
+            if (tl) {
+                tl->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+                tl->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                app.renderTarget->DrawTextLayout(
+                    D2D1::Point2F(r.left, r.top), tl, app.brush);
+                tl->Release();
+            }
+        }
+        cur += widths[i] + gap;
+    }
 }
 
 float tocPanelX(const App& app, float panelWidth) {

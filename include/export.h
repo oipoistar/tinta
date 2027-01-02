@@ -41,6 +41,11 @@ mermaidext::Built buildFlowchartPrims(App& app, const std::string& sourceUtf8,
 bool copyDiagramImage(App& app, HWND hwnd, const std::string& sourceUtf8,
                       bool* held = nullptr);
 
+// Rasterizes a native Mermaid diagram into a high-DPI ID2D1Bitmap for the
+// viewer lightbox (caller owns the returned reference). (export_docx.cpp)
+ID2D1Bitmap* renderDiagramBitmap(App& app, const std::string& sourceUtf8,
+                                 float scale = 3.0f);
+
 // Puts a rendered PlantUML PNG (the queue's cached file) on the clipboard
 // at 2x, composited over the active theme background (export_docx.cpp)
 bool copyPlantumlImageToClipboard(App& app, const std::wstring& pngPath,

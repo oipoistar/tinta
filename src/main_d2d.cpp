@@ -661,11 +661,13 @@ render_document:
             if (cb.isDiagram) {
                 float pngW = dpi(app, 52.0f);
                 float pngX = btnX - pngW - dpi(app, 6.0f);
+                float leftOfButtons = pngX;
 
                 // Oversized diagrams add the fit-to-width toggle
                 if (cb.fitCandidate) {
                     float fitW = dpi(app, 44.0f);
                     float fitX = pngX - fitW - dpi(app, 6.0f);
+                    leftOfButtons = fitX;
                     app.brush->SetColor(D2D1::ColorF(
                         app.theme.isDark ? 0.3f : 0.85f,
                         app.theme.isDark ? 0.3f : 0.85f,
@@ -696,6 +698,43 @@ render_document:
                             D2D1::Point2F(fitX, btnY), fitLayout,
                             app.brush);
                         fitLayout->Release();
+                    }
+                }
+
+                // Zoom button to open any UML/Mermaid diagram in the lightbox.
+                // A narrow diagram has no room for it: outside the diagram it
+                // would go as the pointer reached for it
+                float zoomW = dpi(app, 56.0f);
+                float zoomX = leftOfButtons - zoomW - dpi(app, 6.0f);
+                if (zoomX + app.scrollX >= cb.bounds.left) {
+                    app.brush->SetColor(D2D1::ColorF(
+                        app.theme.isDark ? 0.3f : 0.85f,
+                        app.theme.isDark ? 0.3f : 0.85f,
+                        app.theme.isDark ? 0.3f : 0.85f,
+                        0.9f));
+                    app.renderTarget->FillRoundedRectangle(
+                        D2D1::RoundedRect(
+                            D2D1::RectF(zoomX, btnY, zoomX + zoomW, btnY + btnH),
+                            4, 4),
+                        app.brush);
+                    app.brush->SetColor(D2D1::ColorF(
+                        app.theme.isDark ? 0.9f : 0.15f,
+                        app.theme.isDark ? 0.9f : 0.15f,
+                        app.theme.isDark ? 0.9f : 0.15f,
+                        1.0f));
+                    IDWriteTextLayout* zoomLayout = nullptr;
+                    const wchar_t* zoomLabel = tr(app, "diagram.zoom");
+                    app.dwriteFactory->CreateTextLayout(
+                        zoomLabel, (UINT32)wcslen(zoomLabel), app.codeFormat,
+                        zoomW, btnH, &zoomLayout);
+                    if (zoomLayout) {
+                        useUiFontFallback(app, zoomLayout);
+                        zoomLayout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+                        zoomLayout->SetParagraphAlignment(
+                            DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                        app.renderTarget->DrawTextLayout(
+                            D2D1::Point2F(zoomX, btnY), zoomLayout, app.brush);
+                        zoomLayout->Release();
                     }
                 }
                 app.brush->SetColor(D2D1::ColorF(
