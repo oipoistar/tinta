@@ -321,12 +321,14 @@ void budget(App& app, const fs::path& work) {
     app.layoutDirty = true;
     const double before = privateMb();
     layoutDocument(app);
-    const double unbounded = privateMb() - before;
+    // Both from the same start. What the process held right before is no
+    // measure: on Arm it is at times 50 MB that were freed and not given back
+    const double unbounded = privateMb() - atStart;
     check(app.layoutTextRuns.size() == runs && shapedRuns(app) == runs, "without a budget every layout stays shaped");
     check(unbounded > bounded + 100.0, "the budget saves memory: " + std::to_string((int)bounded) + " MB with it, " +
-                                           std::to_string((int)unbounded) + " MB more without it");
-    std::cout << "long document: " << runs << " runs, " << (int)bounded << " MB with the budget, +" << (int)unbounded
-              << " MB without\n";
+                                           std::to_string((int)unbounded) + " MB without it");
+    std::cout << "long document: " << runs << " runs, " << (int)bounded << " MB with the budget, " << (int)(before - atStart)
+              << " MB before it was lifted, " << (int)unbounded << " MB without\n";
     app.scrollY = app.targetScrollY = app.contentHeight * 0.5f;
     check(saveFramePreview(app, work / "middle-shaped.png", [] {}), "the same frame is drawn from layouts never rested");
     check(sameBytes(work / "middle-rested.png", work / "middle-shaped.png"), "and the two frames are the same picture");
