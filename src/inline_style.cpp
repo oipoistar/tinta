@@ -1,4 +1,5 @@
 #include "inline_style.h"
+#include "input.h"
 #include "link_target.h"
 #include "network_path.h"
 
@@ -185,6 +186,7 @@ void flattenInline(App& app, const std::vector<ElementPtr>& elements,
     for (const auto& elem : elements) {
         InlineStyle st = inherited;
         bool ghost = false;  // a link to a file that is not there: drawn fainter
+        bool visited = false;  // a link opened before (input.h, linkVisited)
         // A CSS theme's word on this span (page_style.h)
         page::Style css;
         if (inherited.css && elem->type != ElementType::Text && elem->type != ElementType::SoftBreak &&
@@ -307,6 +309,10 @@ void flattenInline(App& app, const std::vector<ElementPtr>& elements,
                     ghost = !exists;
                     if (ghost) st.color.a *= 0.45f;
                 }
+                // One opened before, in the visited colour; paper does not
+                // show where the reader has been
+                visited = !app.printLayout && linkVisited(app, st.linkUrl);
+                if (visited) st.color = themeVisitedLinkColor(app.theme, st.color);
                 break;
             }
 
@@ -318,6 +324,8 @@ void flattenInline(App& app, const std::vector<ElementPtr>& elements,
             applyCss(app, *elem, css, inherited, st);
             // A theme's colour for links is fainter too on one that leads nowhere
             if (ghost && recoloured) st.color.a *= 0.45f;
+            // and turns to visited as Tinta's own does
+            if (visited && recoloured) st.color = themeVisitedLinkColor(app.theme, st.color);
             // A key or figure that is not there stays in the warning colour
             if ((elem->type == ElementType::Citation || elem->type == ElementType::CrossReference) && elem->level) {
                 st.color = app.theme.isDark ? hexColor(0xF0C27A) : hexColor(0xA66A12);

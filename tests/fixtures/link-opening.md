@@ -24,3 +24,28 @@ address ask first, with the target in full.
 ```text
 Links in code stay text: run.cmd
 ```
+
+## Visited links
+
+A link you have opened turns a muted shade of the link color, closer to the
+text color, until Tinta closes. Click **The web** in the table: it changes
+color there and in the quote above, and *nothing moves*. Then open
+[the pictures](pics) and check it changes too. Links not opened yet keep the
+link color. A jump within the page, such as
+[back to the top](#links-a-document-may-open), never changes.
+
+| Theme | The visited color |
+|:------|:------------------|
+| Light | darker than the link color |
+| Dark | paler than the link color |
+
+A link is known by the file it opens, not by its text:
+
+- [[link-opening-note]] opens the note beside this file. Come back: it has
+  changed color, and so has **[[LINK-OPENING-NOTE|the same note]]**.
+- [[no-such-note]] opens nothing, so it never changes.
+- [The other folder](link-opening-other/links.md) has a note of the same
+  name. Its link there keeps the link color until *that* note is opened.
+
+Check at a narrow width as well, and print the page: printouts and exports
+show every link in the link color.

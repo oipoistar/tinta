@@ -1,9 +1,15 @@
 #include "inline_style.h"
+#include "input.h"
 
+#include <cmath>
 #include <iostream>
 #include <memory>
 #include <string>
 #include <vector>
+
+// input.cpp is not part of this test: a link here is visited by its address.
+// Which file a link leads to is checked in link_open_tests.cpp
+bool linkVisited(const App& app, const std::string& url) { return app.visitedLinks.count(url) != 0; }
 
 namespace {
 
@@ -169,6 +175,48 @@ int main() {
         auto runs = flattenFirstBlock(app, parser, "[![alt](img.png)](https://example.com)\n");
         const StyledRun* image = firstOfType(runs, ElementType::Image);
         check(image != nullptr && image->style.isLink, "an image inside a link is reached");
+    }
+
+    // A link opened before is in the visited colour, the spans inside it
+    // too; another link is not, and paper shows none as visited
+    {
+        const D2D1_COLOR_F text = app.theme.text;
+        app.theme.text = D2D1::ColorF(0.1f, 0.1f, 0.1f);
+        const D2D1_COLOR_F visited = themeVisitedLinkColor(app.theme, app.theme.link);
+        auto same = [](D2D1_COLOR_F a, D2D1_COLOR_F b) {
+            return std::fabs(a.r - b.r) < 0.001f && std::fabs(a.g - b.g) < 0.001f && std::fabs(a.b - b.b) < 0.001f &&
+                   std::fabs(a.a - b.a) < 0.001f;
+        };
+        check(!same(visited, app.theme.link) && visited.b < app.theme.link.b && visited.a == app.theme.link.a,
+              "the visited colour is the link colour taken toward the text, as opaque");
+        app.visitedLinks.insert("https://example.com/seen");
+        const std::string markdown = "[seen **bold `code`**](https://example.com/seen) and [new](https://example.com/new)\n";
+        auto runs = flattenFirstBlock(app, parser, markdown);
+        const StyledRun *seen = nullptr, *bold = nullptr, *fresh = nullptr, *after = nullptr;
+        for (const auto& run : runs) {
+            if (textOf(run) == "seen ") seen = &run;
+            if (textOf(run) == "bold ") bold = &run;
+            if (textOf(run) == "new") fresh = &run;
+            if (textOf(run) == " and ") after = &run;
+        }
+        const StyledRun* code = firstOfType(runs, ElementType::Code);
+        check(seen && seen->style.isLink && same(seen->style.color, visited), "a visited link is in the visited colour");
+        check(bold && bold->style.bold && same(bold->style.color, visited) && code && code->style.isLink &&
+                  same(code->style.color, visited),
+              "bold and code inside a visited link are visited too");
+        check(fresh && fresh->style.isLink && same(fresh->style.color, app.theme.link),
+              "a link not opened keeps the link colour");
+        check(after && !after->style.isLink && !same(after->style.color, visited), "the text between them is not a link");
+        app.printLayout = true;
+        runs = flattenFirstBlock(app, parser, markdown);
+        bool linkColour = true;
+        for (const auto& run : runs) {
+            if (run.style.isLink && !same(run.style.color, app.theme.link)) linkColour = false;
+        }
+        check(linkColour, "printed, every link is in the link colour");
+        app.printLayout = false;
+        app.visitedLinks.clear();
+        app.theme.text = text;
     }
 
     // Obsidian/Typora spans

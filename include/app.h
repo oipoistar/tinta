@@ -234,6 +234,14 @@ inline std::optional<D2D1_COLOR_F> themeEmphasisColor(const D2DTheme& theme, boo
     }
     return bold ? theme.boldText : italic ? theme.italicText : std::nullopt;
 }
+// A link already opened (App::visitedLinks): its colour taken part of the
+// way to the text's, so it reads as followed on a light page and on a dark
+// one, and keeps the place and width of the link it was
+inline D2D1_COLOR_F themeVisitedLinkColor(const D2DTheme& theme, D2D1_COLOR_F link) {
+    constexpr float toText = 0.45f;
+    return D2D1::ColorF(link.r + (theme.text.r - link.r) * toText, link.g + (theme.text.g - link.g) * toText,
+                        link.b + (theme.text.b - link.b) * toText, link.a);
+}
 inline D2D1_COLOR_F themeRuleColor(const D2DTheme& theme) {
     return theme.rule.value_or(theme.blockquoteBorder);
 }
@@ -1510,6 +1518,10 @@ struct App {
     std::unordered_map<std::string, std::string> citationKeys;
     std::vector<LinkRect> linkRects;
     std::string hoveredLink;
+    // What links have opened since Tinta started: a file by its full path,
+    // anything else by its address (input.h, linkVisited). Links to them
+    // draw in themeVisitedLinkColor
+    std::unordered_set<std::string> visitedLinks;
 
     // Code block info - tracked for copy button
     struct CodeBlockInfo {

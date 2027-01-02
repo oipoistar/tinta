@@ -109,3 +109,54 @@ The full suite, without the three tests that use the clipboard
   checked by the rules and the build only, not by a click on a sheet.
 - The Russian, Chinese, Japanese and Korean texts are mine and were not
   read by a speaker.
+
+## Visited links
+
+Added 2026-12-29. A link that was clicked is drawn in
+`themeVisitedLinkColor` (`app.h`): the link colour taken 45% of the way
+to the text colour, at the same opacity. On a light page it is darker,
+on a dark page paler, and the hue stays close to the link's.
+`markVisited` (`input.cpp`) records what opened, where it opens: a file, a
+folder or a note by its full path in any case, anything else by its
+address. `linkVisited` works out where a link leads as a click would and
+looks that up, so every link to the same file turns, on the page and in
+other documents, and the same name in another folder does not. A link that
+opens nothing (a wiki link to a note that is not there, a dialog that is
+cancelled) is not recorded. The next layout gives the link its new colour (`inline_style.cpp`, after the
+theme's or page's own CSS colour), and nothing moves. Jumps within the
+page (`#…`), a missing file's offer to create it and Tinta's own chips
+never turn visited. Printing and PDF export (`printLayout`) show every
+link in the link colour. HTML and Word export do not use the screen layout
+and never show the mark. The marks are kept only
+until Tinta closes.
+
+Fixture: the "Visited links" section of `fixtures/link-opening.md`, with
+`link-opening-note.md` beside it and a note of the same name in
+`link-opening-other/`.
+
+Automated checks:
+
+- `inline_styles` (`inline_style_tests.cpp`): a visited link and the bold
+  and code inside it are in the visited colour; a second link is not;
+  with `printLayout` every link is in the link colour.
+- `link_opening` (`link_open_tests.cpp`): before any click every link is
+  in the link colour. After the web address is clicked, both of its
+  places (table and quote) are in the visited colour, in the same place.
+  The PDF turns only after its own click, in the table and the list. In
+  Paper and Midnight at 1050 and 560 px, the opened links are in the
+  visited colour beside an unopened one. `#…` and `tinta:` addresses never
+  are visited. The script turns after Enter in its dialog, not after Esc.
+  A wiki link to a missing note stays in the link colour. A note opened by
+  a wiki link turns, also written in capitals and as a plain link from
+  another folder; the note and the folder of the same name in another
+  folder do not, until opened there.
+
+Limitations:
+
+- Not built or run in this session (the local compiler cannot build the
+  tree). The checks run in CI, and the frames have not been looked at.
+- The Live editor draws its links itself and does not show the mark. A
+  link followed from Live is marked for the preview and the reading view.
+- Links on a sheet do not show the mark. A file opened from a sheet by its
+  own application, or an address, counts as opened for a document's links.
+- Links to two sections of one file turn together: the file is what opened.

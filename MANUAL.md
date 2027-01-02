@@ -41,6 +41,13 @@ Hover over a local Markdown link or wiki link to preview it. Plain paths such
 as `docs/plan.md` also work. A faded path points to a missing file. Click it
 to create the file.
 
+A link you have opened turns a muted shade of the link color, closer to
+the text color, so you can see which ones you have already followed. This
+covers web pages, files, folders and other notes, wherever a link leads to
+the same one. Jumps within the page and links that open nothing stay as they
+are. The marks last until you
+close Tinta and stay out of printouts and exports.
+
 After following a link in reading view, press the mouse **Back** button or
 `Alt+←` to return to the exact place you were reading. This works for a
 heading in the same file and for links between files. Use **Forward** or

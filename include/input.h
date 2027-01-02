@@ -73,6 +73,10 @@ LinkOpening pathOpening(const std::wstring& fullPath, const std::wstring& docume
 // Opens it, or asks first in the dialog a missing file's link asks in
 void openFromDocument(App& app, HWND hwnd, const std::string& address, const std::wstring& documentFolder);
 void openFileFromDocument(App& app, HWND hwnd, const std::wstring& fullPath, const std::wstring& documentFolder);
+// Whether what this link leads to was opened from a link since Tinta
+// started. A note or a file is known by its full path, so the same name in
+// another folder is another file; one that is not there was never opened
+bool linkVisited(const App& app, const std::string& url);
 // Tests take what would go to the shell
 std::function<void(const std::wstring&)>& shellOpenHook();
 // themes.ini edited while Tinta runs (#310): the themes load again, and the
