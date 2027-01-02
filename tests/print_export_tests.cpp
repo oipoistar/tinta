@@ -659,13 +659,17 @@ void codeBlockPageBreak(App& app) {
             const float pageW = app.printPreviewPageW, pageH = app.printPreviewPageH;
             const auto& bounds = app.printPreviewBounds;
 
+            // A page's clip holds its stretch and the padding a cut card
+            // closes and opens with, and no more; all of it between the margins
+            const float cardPad = 16.0f;
             bool clipped = (int)app.printPreviewFrames.size() == pages;
             for (const auto& frame : app.printPreviewFrames) {
                 const float bottom = frame.y + (frame.yEnd - frame.yStart);
                 clipped = clipped && frame.clip.left <= 0.0f && frame.clip.right >= pageW &&
-                          std::abs(frame.clip.top - frame.y) < 0.01f && std::abs(frame.clip.bottom - bottom) < 0.01f &&
-                          std::abs(frame.y - margin) < 0.01f &&
-                          (frame.yEnd > app.contentHeight || bottom <= pageH - margin + 0.01f);
+                          std::abs(frame.clip.top - margin) < 0.01f && frame.y >= margin - 0.01f &&
+                          frame.y <= margin + cardPad + 0.01f && frame.clip.bottom >= bottom - 0.01f &&
+                          frame.clip.bottom <= bottom + cardPad + 0.01f &&
+                          (frame.yEnd > app.contentHeight || frame.clip.bottom <= pageH - margin + 0.01f);
             }
             check(clipped, context + ": every page's stretch is clipped to itself, between the margins");
 
@@ -714,15 +718,28 @@ void codeBlockPageBreak(App& app) {
                 check(darkIn(after, w, h, above.left, at80 - rowH + 1, above.right, at80 - 1, ink) == 0,
                       at + ": the row above the cut is not drawn again over the next page");
 
-                // On the pages: the card runs to the cut and from it
+                // On the pages: the card runs to the cut and closes under it
+                // with its padding, and opens the next page with its padding
+                // over the first row, all inside the page's text area
+                const auto& foot = app.printPreviewFrames[i - 1];
+                const auto& head = app.printPreviewFrames[i];
+                const float cutY = foot.y + (cut - foot.yStart), lead = head.y - margin;
                 const float cardX = margin + block->bounds.left + 3.0f;
+                const float textX = margin + below.left, textR = margin + below.right;
+                check(foot.clip.bottom > cutY + 4.0f && lead > 4.0f,
+                      at + ": the page under the cut keeps room for the card's padding on both sides");
                 printPreviewSetPage(app, i - 1);
-                check(previewDarkIn(app, cardX, margin + (cut - bounds[i - 1]) - 5.0f, cardX + 8.0f,
-                                    margin + (cut - bounds[i - 1]) - 1.0f, notPaper) > 0,
+                check(previewDarkIn(app, cardX, cutY - 5.0f, cardX + 8.0f, cutY - 1.0f, notPaper) > 0,
                       at + ": the card runs down to the cut");
+                check(previewDarkIn(app, cardX, cutY + 1.0f, cardX + 8.0f, foot.clip.bottom - 3.0f, notPaper) > 0 &&
+                          previewDarkIn(app, textX, cutY + 1.0f, textR, foot.clip.bottom - 1.0f, ink) == 0,
+                      at + ": the card closes under the cut with its padding, and no row is drawn there");
+                check(previewDarkIn(app, cardX, foot.clip.bottom + 2.0f, cardX + 8.0f, foot.clip.bottom + 8.0f, notPaper) == 0,
+                      at + ": nothing of the card is drawn under its closing edge");
                 printPreviewSetPage(app, i);
-                check(previewDarkIn(app, cardX, margin + 1.0f, cardX + 8.0f, margin + 5.0f, notPaper) > 0,
-                      at + ": the card runs on from the top of the next page");
+                check(previewDarkIn(app, cardX, margin + 3.0f, cardX + 8.0f, margin + lead - 1.0f, notPaper) > 0 &&
+                          previewDarkIn(app, textX, margin, textR, head.y - 1.0f, ink) == 0,
+                      at + ": the card opens the next page with its padding over the first row");
             }
             check(rowCuts >= 1, context + ": a page break falls between two rows of a code block");
 
@@ -737,6 +754,98 @@ void codeBlockPageBreak(App& app) {
             closePrintPreview(app, app.hwnd);
         }
     }
+    app.printMarginMm = savedMargin;
+}
+
+// With line wrap off, a code block with a line too long for the paper prints
+// shrunk, higher up than it was laid out. Its card closes at a page break and
+// opens after it around the rows as they print, and the rows a break leaves
+// on either page are counted there. The block grows and moves down a row at a
+// time, so the break comes to each row near its start and its end.
+void shrunkCardPages(App& app) {
+    const float savedMargin = app.printMarginMm;
+    app.printPreviewPaper = 0;
+    app.printPreviewLandscape = false;
+    app.printMarginMm = 19.05f;
+    app.wrapCode = false;
+    applyTheme(app, 5);
+    const int ink = 160, notPaper = 252;  // text; anything but the white page
+    int cuts = 0, few = 0, outside = 0, unclosed = 0, unopened = 0, loose = 0, lined = 0;
+    auto pages = [&](int rowsAbove, int rows) {
+        const std::string name = std::to_string(rowsAbove) + " rows above, " + std::to_string(rows) + " rows";
+        std::string text = "Code.\n\n";
+        if (rowsAbove) text += "```text\n";
+        for (int i = 0; i < rowsAbove; ++i) text += "above " + std::to_string(i) + "\n";
+        if (rowsAbove) text += "```\n\n";
+        text += "```text\n";
+        for (int i = 0; i < rows; ++i) text += "row " + std::to_string(i) + (i == 1 ? std::string(120, '-') + " far too long" : "") + "\n";
+        auto doc = app.parser.parse(text + "```\n\nThe last line.\n");
+        check(doc.success && doc.root, name + ": the code parses");
+        if (!doc.root) return;
+        app.root = doc.root;
+        openPrintPreview(app, app.hwnd);
+        const auto& frames = app.printPreviewFrames;
+        const bool shrunk = app.printShrinkBands.size() == 1 && !app.codeBlocks.empty() && app.printShrinkBands[0].scale < 0.8f;
+        check(shrunk, name + ": the block prints shrunk");
+        if (shrunk) {
+            const auto band = app.printShrinkBands[0];
+            const D2D1_RECT_F card = app.codeBlocks.back().bounds;
+            auto printed = [&](float y) { return band.top + (y - band.top) * band.scale; };
+            const float margin = app.printPreviewMarginMm * 96.0f / 25.4f;
+            const float pad = 6.0f * band.scale, cardX = margin + (card.left + 4.0f) * band.scale;
+            for (size_t i = 1; i < frames.size(); ++i) {
+                const float cut = frames[i].yStart;
+                if (printed(card.top) > cut - 0.1f || printed(card.bottom) < cut + 0.1f) continue;
+                ++cuts;
+                int before = 0, after = 0;
+                float lastRow = 0.0f, firstRow = app.printPreviewPageH;
+                for (const auto& run : app.layoutTextRuns) {
+                    if (!run.layout || run.bounds.top < card.top || run.bounds.bottom > card.bottom || run.bounds.left > card.left + 40.0f) continue;
+                    const float top = printed(run.bounds.top), bottom = printed(run.bounds.bottom);
+                    if (bottom <= cut + 0.1f) {
+                        ++before;
+                        lastRow = std::max(lastRow, frames[i - 1].y + bottom - frames[i - 1].yStart);
+                    } else if (top >= cut - 0.1f) {
+                        ++after;
+                        firstRow = std::min(firstRow, frames[i].y + top - cut);
+                    }
+                }
+                few += before < 2 || after < 2;
+                const float closes = frames[i - 1].clip.bottom;
+                outside += closes > app.printPreviewPageH - margin + 0.1f;
+                // The card with no row in its padding, and its edge line,
+                // which is darker than the card
+                auto padded = [&](float top, float bottom) {
+                    return bottom - top >= pad && previewDarkIn(app, cardX, top, cardX + 200.0f, bottom, notPaper) > 200 &&
+                           previewDarkIn(app, cardX, top, cardX + 200.0f, bottom, ink) == 0;
+                };
+                auto line = [&](float at) { return previewDarkIn(app, cardX + 20.0f, at - 4.0f, cardX + 200.0f, at + 4.0f, 240) > 100; };
+                printPreviewSetPage(app, (int)i - 1);
+                unclosed += !padded(lastRow, closes) || previewDarkIn(app, cardX, lastRow - 6.0f, cardX + 6.0f, lastRow, notPaper) == 0;
+                loose += previewDarkIn(app, 0.0f, closes + 1.5f, app.printPreviewPageW, app.printPreviewPageH, notPaper) > 0;
+                lined += line(closes);
+                printPreviewSetPage(app, (int)i);
+                unopened += !padded(margin, firstRow) || !line(margin) ||
+                            previewDarkIn(app, cardX, firstRow, cardX + 6.0f, firstRow + 6.0f, notPaper) == 0;
+            }
+        }
+        closePrintPreview(app, app.hwnd);
+    };
+    // A shrunk block that starts lower on the page moves to the next whole
+    for (int rows = 80; rows <= 92; ++rows) pages(0, rows);
+    for (int rows = 66; rows <= 80; ++rows) pages(4, rows);
+    for (int rows = 56; rows <= 72; ++rows) pages(9, rows);
+    pages(0, 180);
+    const std::string of = " of " + std::to_string(cuts) + " cuts through a shrunk block";
+    check(cuts >= 20, std::to_string(cuts) + " page breaks go through the shrunk blocks");
+    check(few == 0, std::to_string(few) + of + " leave less than two rows on a page");
+    check(outside == 0, std::to_string(outside) + of + " close the card below the page's margin");
+    check(unclosed == 0, std::to_string(unclosed) + of + " do not close the card under its last row");
+    check(loose == 0, std::to_string(loose) + of + " print something under the closed card");
+    check(unopened == 0, std::to_string(unopened) + of + " do not open the card over its first row");
+    // The preview is smaller than the paper and can round one of them away
+    check(lined * 2 > cuts, std::to_string(lined) + of + " have the card's line along its closing edge");
+    app.wrapCode = true;
     app.printMarginMm = savedMargin;
 }
 
@@ -805,15 +914,18 @@ void boxEdgesAtPageBreak(App& app) {
     check(bandText.top > band.top + 2.0f && band.bottom < at.card.top, "the table's header is set on a padded band");
     if (!at.ok) return;
 
-    const float rowH = at.first.bottom - at.first.top;
+    // A cut leaves at least two of the card's rows on either page: one
+    // alone on a page moves with the rest, or brings its neighbour along
+    const float rowH = at.first.bottom - at.first.top, lastButOne = at.last.top - rowH;
     struct Case { const char* name; float foot, cut; };
     const Case cases[] = {
         {"the header band's top padding", (band.top + bandText.top) / 2, band.top},
         {"the card's top padding", (at.card.top + at.first.top) / 2, at.card.top},
         {"the card's first row", at.first.top + rowH / 2, at.card.top},
-        {"the card's second row", at.first.bottom + rowH / 2, at.first.bottom},
-        {"the card's last row", at.last.top + rowH / 2, at.last.top},
-        {"the card's bottom padding", (at.last.bottom + at.card.bottom) / 2, at.last.top},
+        {"the card's second row", at.first.bottom + rowH / 2, at.card.top},
+        {"the card's third row", at.first.bottom + rowH * 1.5f, at.card.top},
+        {"the card's last row", at.last.top + rowH / 2, lastButOne},
+        {"the card's bottom padding", (at.last.bottom + at.card.bottom) / 2, lastButOne},
         {"the gap under the card", at.card.bottom + 3.0f, at.card.bottom + 3.0f},
     };
     for (const Case& c : cases) {
@@ -842,6 +954,61 @@ void boxEdgesAtPageBreak(App& app) {
             }
         }
         closePrintPreview(app, app.hwnd);
+    }
+    app.printMarginMm = savedMargin;
+}
+
+// A box of few lines can hold tall pictures. Keeping two of its lines on
+// each page must not pull a break so far up that the page is cut at its foot
+// instead, through a picture or a line of text.
+void picturesInBoxes(App& app) {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::current_path() / "pictures-in-boxes";
+    fs::create_directories(dir);
+    // A style prints its colours when it has a rule for print
+    std::ofstream(dir / "tinta.css") << "blockquote.alert-note { background-color: #dfe9f7; padding: 12px 16px; }\n"
+                                        "@media print { blockquote { color: #222222; } }\n";
+    auto picture = [&](const char* name, int width, int height) {
+        const int row = (width * 3 + 3) / 4 * 4;
+        std::string file(54 + (size_t)row * height, '\x60');
+        std::fill(file.begin(), file.begin() + 54, '\0');
+        auto put = [&](size_t at, unsigned value) { for (int i = 0; i < 4; ++i) file[at + i] = (char)(value >> (8 * i)); };
+        file[0] = 'B', file[1] = 'M', file[26] = 1, file[28] = 24;
+        put(2, (unsigned)file.size()), put(10, 54), put(14, 40), put(18, (unsigned)width), put(22, (unsigned)height);
+        std::ofstream(dir / name, std::ios::binary) << file;
+    };
+    picture("short.bmp", 560, 260);
+    picture("tall.bmp", 560, 600);
+    struct Case { const char* name; const char* text; size_t pictures; };
+    const Case cases[] = {
+        {"two pictures and a line", "> [!NOTE]\n> ![a](short.bmp)\n>\n> ![b](tall.bmp)\n>\n> The last line.\n", 2},
+        {"a picture between the last two lines",
+         "> [!NOTE]\n> The first line.\n>\n> The line above.\n>\n> ![a](tall.bmp)\n>\n> The last line.\n", 1},
+    };
+    applyTheme(app, 0);
+    const float savedMargin = app.printMarginMm;
+    app.printPreviewPaper = 0;
+    app.printPreviewLandscape = false;
+    for (const Case& c : cases) {
+        const fs::path file = dir / "boxed.md";
+        std::ofstream(file, std::ios::binary) << "# Pictures in a box\n\nBefore the box.\n\nStill before it.\n\n" << c.text << "\nAfter it.\n";
+        check(openDocumentInViewer(app, file.wstring()), std::string(c.name) + ": the document opens");
+        int cutBoxes = 0;
+        for (float mm = 12.0f; mm <= 30.0f; mm += 0.5f) {
+            app.printMarginMm = mm;
+            openPrintPreview(app, app.hwnd);
+            const std::string at = std::string(c.name) + ", margin " + std::to_string(mm);
+            check(app.layoutBitmaps.size() == c.pictures, at + ": the pictures are laid out");
+            for (size_t i = 1; i + 1 < app.printPreviewBounds.size(); ++i) {
+                const float cut = app.printPreviewBounds[i];
+                auto crosses = [&](const D2D1_RECT_F& r) { return r.top < cut - 0.5f && r.bottom > cut + 0.5f; };
+                for (const auto& rect : app.layoutRects) cutBoxes += rect.color.a > 0.0f && crosses(rect.rect);
+                for (const auto& bitmap : app.layoutBitmaps) check(!crosses(bitmap.destRect), at + ": no picture is cut in two");
+                for (const auto& run : app.layoutTextRuns) check(!crosses(run.bounds), at + ": no line of text is cut in two");
+            }
+            closePrintPreview(app, app.hwnd);
+        }
+        check(cutBoxes > 0, std::string(c.name) + ": some pages end inside the box");
     }
     app.printMarginMm = savedMargin;
 }
@@ -986,7 +1153,9 @@ int runPrintExportTests() {
     listMarkerPagination(app);
     shrunkBlockPages(app);
     codeBlockPageBreak(app);
+    shrunkCardPages(app);
     boxEdgesAtPageBreak(app);
+    picturesInBoxes(app);
     documentName(app);
     if (!installed(app, L"SimSun") || !installed(app, L"Courier New") ||
         !installed(app, L"Georgia") || !installed(app, L"Cambria")) {
