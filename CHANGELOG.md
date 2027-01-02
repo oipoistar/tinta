@@ -10,6 +10,7 @@
 - Click a Mermaid or PlantUML diagram, or press **Zoom** above it, to open it full size. Zoom with the wheel, `+` and `-`, and pan by dragging or with the arrow keys. Pictures have the same controls. By @ziminghua (#386)
 - Show Markdown source line numbers beside rendered blocks, list items and lines of code under Settings → Appearance. Suggested by @Nuqear (#374)
 - Press `F5` while editing to insert the date and time in Source, Live, a table cell or a sheet's card. Pick the format in Settings → Editor, or write your own in `settings.ini`. Change the key under Settings → General → Keyboard shortcuts. Suggested by @kaze-gif (#378)
+- Releases include `tinta_arm64.exe`, a native portable build for Windows on Arm. By @kim-fung (#387)
 - Mermaid flowcharts draw links that point both ways (`<-->`, `<==>`, `<-.->`), end in a circle or a cross (`--o`, `--x`) or stay invisible (`~~~`), and join several nodes with `&`. Databases have their cylinder shape. Reported by @vimbackground (#375)
 - Links you have opened turn a muted shade of the link color until Tinta closes, so you can see which ones you have already followed. By @sebvannistel (#381)
 

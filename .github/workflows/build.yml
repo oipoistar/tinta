@@ -62,7 +62,7 @@ jobs:
 
             ### Installation
             - Easiest: `winget install "Tinta Markdown Viewer" -s msstore` (Store-signed, no security prompts, auto-updates), or the [Microsoft Store page](https://apps.microsoft.com/detail/9MZ5MZ3L9RKF)
-            - Portable: download `tinta.exe` below and run it (SmartScreen may ask: "More info", then "Run anyway")
+            - Portable: download `tinta.exe` below (`tinta_arm64.exe` for Windows on Arm) and run it (SmartScreen may ask: "More info", then "Run anyway")
             - Optionally run `tinta.exe /register` to register Markdown, Mermaid and PlantUML files
 
             **Find patterns across your notes and replace text in a selection or the whole document.**
@@ -90,6 +90,35 @@ jobs:
           files: build/Release/tinta.exe
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # Adds the Arm64 executable once the x64 release is out, so a failure here
+  # holds nothing back. Needs an Arm64 runner: the build runs its own csl_pack.
+  build-arm64:
+    runs-on: windows-11-arm
+    needs: build
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Configure CMake
+        run: cmake -B build -A ARM64
+        env:
+          CFLAGS: /MP
+          CXXFLAGS: /MP
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Add to release
+        run: |
+          Copy-Item build/Release/tinta.exe tinta_arm64.exe
+          gh release upload $env:GITHUB_REF_NAME tinta_arm64.exe --clobber
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   # Publishes the release to the Microsoft Store (app 9MZ5MZ3L9RKF).
   # Skips itself until the MSSTORE_* secrets are configured — see packaging/msix/README notes.

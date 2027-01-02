@@ -121,6 +121,14 @@ process's memory.
   with the budget and 486 MB more without it, here); a frame from the middle of the document is the same
   PNG drawn from rested runs and from layouts never rested; in the editor
   nothing rests; the runs round a reading position to come back to stay.
+  Both figures are counted from the same start since 2027-01-02 (#387). The
+  second was counted from what the process held just before. On Arm that is at
+  times some 50 MB that were freed and not given back yet, and the check failed
+  there in 9 of 16 runs, 1 of them on #387 alone. Counted from one start, [60
+  runs](https://github.com/oipoistar/tinta/actions/runs/53306389896), 48 of them
+  on Arm, give 15 to 42 MB with the budget and at least 166 MB more without it.
+  Only the measurement changed: the 100 MB the check asks for are as they were,
+  though some 20 MB held before the second layout count toward them now.
 - **A document under the budget**, the 300-row table, which is many
   windows long: it keeps every layout it laid out.
 
